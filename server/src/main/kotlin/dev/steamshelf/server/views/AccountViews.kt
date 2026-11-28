@@ -1,12 +1,15 @@
 package dev.steamshelf.server.views
 
+import dev.steamshelf.data.LibraryImport
 import dev.steamshelf.data.SyncPrefs
 import dev.steamshelf.model.Account
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.SyncStatus
 import dev.steamshelf.server.Format
 import dev.steamshelf.server.STORE_LANGUAGES
 import dev.steamshelf.server.ServerPrefs
 import dev.steamshelf.server.label
+import dev.steamshelf.server.library.key
 import kotlinx.html.ButtonType
 import kotlinx.html.FlowContent
 import kotlinx.html.FormMethod
@@ -31,6 +34,7 @@ import kotlinx.html.select
 import kotlinx.html.span
 import kotlinx.html.strong
 import kotlinx.html.summary
+import kotlinx.html.textArea
 
 private const val API_KEY_PAGE = "https://steamcommunity.com/dev/apikey"
 
@@ -165,6 +169,9 @@ data class SettingsModel(
     val version: String,
     val now: Long,
     val keyError: String? = null,
+    val importedCounts: Map<LibrarySource, Int> = emptyMap(),
+    val heroicAvailable: Boolean = false,
+    val heroicResult: String? = null,
 )
 
 fun HTML.settingsPage(model: SettingsModel, chrome: PageChrome) {
@@ -247,6 +254,39 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                     attributes["hx-confirm"] =
                         "Sign out? This removes your API key and all cached library data from this server, including your game statuses and hand-picked HowLongToBeat matches."
                     +"Sign out"
+                }
+            }
+        }
+
+        section("card") {
+            id = "platform-libraries"
+            h2 { +"Other game libraries" }
+            if (model.heroicAvailable) {
+                val path = "/settings/libraries/heroic"
+                form(action = path, method = FormMethod.post) {
+                    attributes["aria-label"] = "Heroic libraries"
+                    attributes["hx-post"] = path
+                    attributes["hx-disabled-elt"] = "find button"
+                    settingsTarget()
+                    p("hint") { +"Sync replaces your Epic and GOG lists with the latest copies saved by Heroic on the server." }
+                    div("actions") {
+                        button(type = ButtonType.submit, classes = "btn") { +"Sync from Heroic" }
+                    }
+                    model.heroicResult?.let { result -> p("hint") { +result } }
+                }
+            }
+            p("hint") { +"You can also import a list from Playnite or enter your titles." }
+            LibrarySource.importable.forEach { source ->
+                val count = model.importedCounts[source]
+                div("setting-line") {
+                    div {
+                        strong { +source.label }
+                        p("hint") { +if (count == null) "No games imported" else "$count ${if (count == 1) "game" else "games"}" }
+                    }
+                    a(href = "/settings/libraries/${source.key}", classes = "btn") {
+                        attributes["aria-label"] = "${if (count == null) "Import" else "Edit"} ${source.label} library"
+                        +if (count == null) "Import" else "Edit"
+                    }
                 }
             }
         }
@@ -356,6 +396,62 @@ fun HTML.errorPage(chrome: PageChrome, title: String, message: String) {
             h1 { +title }
             p("lead") { +message }
             a(href = "/", classes = "btn primary") { +"Back to the library" }
+        }
+    }
+}
+
+fun HTML.libraryImportPage(chrome: PageChrome, source: LibrarySource, games: String, saved: Boolean, error: String? = null) {
+    val path = "/settings/libraries/${source.key}"
+    page("${source.label} library", chrome, "page-settings") {
+        div("settings") {
+            a(href = "/settings#platform-libraries", classes = "back-link") {
+                icon("arrow-left")
+                span { +"Settings" }
+            }
+            h1 {
+                id = "import-title"
+                +"${source.label} library"
+            }
+            section("card") {
+                form(action = path, method = FormMethod.post, classes = "inline-form") {
+                    attributes["aria-labelledby"] = "import-title"
+                    div("field") {
+                        label { attributes["for"] = "import-games"; +"Game list (required)" }
+                        p("hint") {
+                            id = "import-hint"
+                            +"Paste a Playnite export or enter one title per line. A tab followed by total minutes played is optional. Saving replaces this platform’s list."
+                        }
+                        textArea(rows = "10") {
+                            id = "import-games"
+                            name = "games"
+                            attributes["required"] = "required"
+                            attributes["maxlength"] = LibraryImport.MAX_CHARS.toString()
+                            attributes["aria-describedby"] = if (error == null) "import-hint" else "import-hint import-error"
+                            if (error != null) {
+                                attributes["aria-invalid"] = "true"
+                                attributes["autofocus"] = "autofocus"
+                            }
+                            +games
+                        }
+                        if (error != null) p("error-text") { id = "import-error"; +error }
+                    }
+                    div("actions") {
+                        button(type = ButtonType.submit, classes = "btn primary") { +"Save library" }
+                    }
+                }
+            }
+            if (saved) {
+                details("card") {
+                    summary { +"Remove imported library" }
+                    form(action = "$path/remove", method = FormMethod.post) {
+                        attributes["aria-label"] = "Remove ${source.label} library"
+                        p("hint") { +"Remove all imported ${source.label} titles from your library?" }
+                        div("actions") {
+                            button(type = ButtonType.submit, classes = "btn danger") { +"Remove ${source.label} library" }
+                        }
+                    }
+                }
+            }
         }
     }
 }

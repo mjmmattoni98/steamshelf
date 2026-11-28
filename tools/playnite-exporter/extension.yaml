@@ -1,0 +1,6 @@
+Id: SteamShelfLibraryExporter
+Name: SteamShelf Library Exporter
+Author: SteamShelf
+Version: 1.0
+Module: SteamShelfExporter.psm1
+Type: Script

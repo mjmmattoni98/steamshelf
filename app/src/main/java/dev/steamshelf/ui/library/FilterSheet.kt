@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import dev.steamshelf.R
 import dev.steamshelf.model.DeckFilter
 import dev.steamshelf.model.LengthFilter
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.LibraryFilter
 import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.PlayerModeFilter
@@ -85,6 +86,14 @@ fun FilterSheet(
                 }
                 Chip(stringResource(R.string.filter_show_hidden), filter.showHidden) {
                     onUpdate { it.copy(showHidden = !it.showHidden) }
+                }
+            }
+
+            ChipSection(stringResource(R.string.filter_library_source)) {
+                LibrarySource.entries.forEach { source ->
+                    Chip(source.label, source in filter.sources) {
+                        onUpdate { it.copy(sources = it.sources.toggle(source)) }
+                    }
                 }
             }
 

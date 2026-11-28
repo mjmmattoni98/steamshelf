@@ -34,6 +34,7 @@ import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.SortField
 import dev.steamshelf.ui.common.DeckPill
 import dev.steamshelf.ui.common.HltbPill
+import dev.steamshelf.ui.common.LibrarySourcePill
 import dev.steamshelf.ui.common.ProtonPill
 import dev.steamshelf.ui.common.StatusPill
 import dev.steamshelf.ui.common.SteamImage
@@ -79,6 +80,7 @@ fun GameRow(item: GameItem, sortField: SortField, onClick: () -> Unit, modifier:
                     overflow = TextOverflow.Ellipsis,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LibrarySourcePill(item.source)
                     StatusPill(item.status)
                     ProtonPill(item.protonTier, item.linuxNative)
                     DeckPill(item.deck, showLabelPrefix = false)
@@ -103,7 +105,8 @@ fun GameRow(item: GameItem, sortField: SortField, onClick: () -> Unit, modifier:
 
 /** What the second line shows depends on the sort, so the number you're sorting by is visible. */
 private fun subtitle(res: Resources, item: GameItem, sortField: SortField): String {
-    val played = formatMinutes(res, item.game.playtimeForever)
+    val played = if (item.game.playtimeKnown) formatMinutes(res, item.game.playtimeForever)
+    else res.getString(R.string.playtime_unavailable)
     return when (sortField) {
         SortField.LAST_PLAYED ->
             if (item.game.lastPlayed > 0) res.getString(R.string.subtitle_last_played, relativeDate(res, item.game.lastPlayed))
@@ -146,6 +149,7 @@ fun GameGridCell(item: GameItem, onClick: () -> Unit, modifier: Modifier = Modif
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    LibrarySourcePill(item.source)
                     StatusPill(item.status)
                     ProtonPill(item.protonTier, item.linuxNative)
                     HltbPill(item.beatHours, uncertain = item.hltbNeedsReview)

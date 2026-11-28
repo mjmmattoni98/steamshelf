@@ -127,7 +127,7 @@ class GameDetails(
      * last minute. True while a fetch for it is running.
      */
     fun loading(item: GameItem): Boolean {
-        val missing = item.store == null || item.proton == null || item.hltb == null
+        val missing = item.hltb == null || (item.source.isSteam && (item.store == null || item.proton == null))
         val fetch = if (!missing) {
             fetches[item.appId]
         } else {

@@ -28,6 +28,7 @@ fun main(args: Array<String>) {
         port = System.getenv("STEAMSHELF_PORT")?.toIntOrNull() ?: 8080,
         dataDir = dataDir,
         allowHttp = true,
+        heroicCache = ServerConfig.fromEnvironment().heroicCache,
     )
     val container = ServerContainer(config, httpClient = FakeBackend.routingClient(fake))
     val sessionKey = runBlocking { container.serverSettings.sessionKey() }

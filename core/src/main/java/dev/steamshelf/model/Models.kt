@@ -2,7 +2,7 @@ package dev.steamshelf.model
 
 import kotlinx.serialization.Serializable
 
-/** A game in the user's Steam library, as returned by IPlayerService/GetOwnedGames. Times are minutes. */
+/** A library entry. Steam uses its AppID, and imported libraries use negative local IDs. Times are minutes. */
 @Serializable
 data class OwnedGame(
     val appId: Int,
@@ -13,6 +13,8 @@ data class OwnedGame(
     val lastPlayed: Long = 0,
     val playtimeLinux: Int = 0,
     val playtimeDeck: Int = 0,
+    val source: LibrarySource = LibrarySource.STEAM,
+    val playtimeKnown: Boolean = true,
 )
 
 /** Store metadata from IStoreBrowseService/GetItems. */

@@ -18,6 +18,7 @@ data class GameItem(
 ) {
     val appId: Int get() = game.appId
     val name: String get() = game.name
+    val source: LibrarySource get() = game.source
     val searchKey: String = TextNormalizer.normalize(game.name)
 
     val playtimeHours: Double = game.playtimeForever / 60.0
@@ -34,19 +35,19 @@ data class GameItem(
     val beaten: Boolean = when (status) {
         PlayStatus.FINISHED -> true
         PlayStatus.DROPPED -> false
-        else -> beatHours != null && playtimeHours >= beatHours
+        else -> game.playtimeKnown && beatHours != null && playtimeHours >= beatHours
     }
 
     /** Hours left on the backlog: none once finished, and not counted at all for dropped games. */
     val remainingHours: Double? = when (status) {
         PlayStatus.FINISHED -> 0.0
         PlayStatus.DROPPED -> null
-        else -> beatHours?.let { max(0.0, it - playtimeHours) }
+        else -> beatHours?.takeIf { game.playtimeKnown }?.let { max(0.0, it - playtimeHours) }
     }
 
     /** Share of a typical main-story run already played, capped at 1; full once marked finished. */
     val progress: Float? = if (status == PlayStatus.FINISHED) 1f
-    else beatHours?.takeIf { it > 0 }?.let { (playtimeHours / it).coerceIn(0.0, 1.0).toFloat() }
+    else beatHours?.takeIf { game.playtimeKnown && it > 0 }?.let { (playtimeHours / it).coerceIn(0.0, 1.0).toFloat() }
 
     /** The HLTB match is automatic and only a fuzzy fit. */
     val hltbNeedsReview: Boolean get() = hltb?.needsReview == true
@@ -61,18 +62,21 @@ data class GameItem(
 
     val headerUrls: List<String> = listOfNotNull(
         store?.headerImage,
-        "$STEAM_ASSETS/${game.appId}/header.jpg",
+        steamAsset("header.jpg"),
     ).distinct()
 
     val capsuleUrls: List<String> = (listOfNotNull(
         store?.capsuleImage,
-        "$STEAM_ASSETS/${game.appId}/library_600x900.jpg",
+        steamAsset("library_600x900.jpg"),
     ) + headerUrls).distinct()
 
     val heroUrls: List<String> = (listOfNotNull(
         store?.heroImage,
-        "$STEAM_ASSETS/${game.appId}/library_hero.jpg",
+        steamAsset("library_hero.jpg"),
     ) + headerUrls).distinct()
+
+    private fun steamAsset(file: String): String? =
+        if (source.isSteam) "$STEAM_ASSETS/${game.appId}/$file" else null
 }
 
 object TextNormalizer {

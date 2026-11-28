@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.steamshelf.R
 import dev.steamshelf.model.DeckCompat
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonTier
 
@@ -136,6 +137,12 @@ object Palette {
 }
 
 /** ProtonDB tier or native Linux; [labelFormat] wraps the label, e.g. "ProtonDB %1$s". */
+@Composable
+fun LibrarySourcePill(source: LibrarySource) {
+    if (source.isSteam) return
+    Pill(source.label, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
+}
+
 @Composable
 fun ProtonPill(tier: ProtonTier?, linuxNative: Boolean, modifier: Modifier = Modifier, @StringRes labelFormat: Int? = null) {
     @Composable

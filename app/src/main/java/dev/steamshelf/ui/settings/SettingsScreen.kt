@@ -54,6 +54,9 @@ import coil3.compose.AsyncImage
 import dev.steamshelf.BuildConfig
 import dev.steamshelf.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+import dev.steamshelf.data.LibraryImport
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.ui.common.labelRes
 import dev.steamshelf.ui.common.SectionCard
 import dev.steamshelf.ui.common.openUrl
@@ -66,10 +69,14 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val sync by viewModel.sync.collectAsStateWithLifecycle()
     val keyError by viewModel.keyError.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val importedGames by viewModel.importedGames.collectAsStateWithLifecycle()
+    val libraryBusy by viewModel.libraryBusy.collectAsStateWithLifecycle()
+    val libraryError by viewModel.libraryError.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var editingKey by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    var editingSource by rememberSaveable { mutableStateOf<LibrarySource?>(null) }
 
     val res = LocalResources.current
     LaunchedEffect(message) {
@@ -143,6 +150,27 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 }
             }
 
+            SectionCard(stringResource(R.string.settings_other_libraries)) {
+                Text(
+                    stringResource(R.string.settings_other_libraries_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                val counts = importedGames.groupingBy { it.source }.eachCount()
+                LibrarySource.importable.forEach { source ->
+                    val count = counts[source] ?: 0
+                    SettingRow(
+                        title = source.label,
+                        subtitle = if (count == 0) stringResource(R.string.settings_library_empty)
+                        else pluralStringResource(R.plurals.settings_library_count, count, count),
+                        trailing = {
+                            TextButton(onClick = { editingSource = source }) {
+                                Text(stringResource(if (count == 0) R.string.settings_library_import else R.string.change))
+                            }
+                        },
+                    )
+                }
+            }
+
             SectionCard(stringResource(R.string.settings_data_sources)) {
                 SwitchRow(
                     stringResource(R.string.settings_protondb),
@@ -201,6 +229,74 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     TextButton(onClick = { openUrl(context, "https://howlongtobeat.com") }) { Text(stringResource(R.string.settings_link_hltb)) }
                 }
             }
+        }
+    }
+
+    editingSource?.let { source ->
+        val games = importedGames.filter { it.source == source }
+        var draft by rememberSaveable(source) { mutableStateOf(LibraryImport.format(games)) }
+        var removing by rememberSaveable(source) { mutableStateOf(false) }
+        fun closeEditor() {
+            viewModel.clearLibraryError()
+            editingSource = null
+        }
+        if (removing) {
+            AlertDialog(
+                onDismissRequest = { if (!libraryBusy) removing = false },
+                title = { Text(stringResource(R.string.settings_library_remove_title)) },
+                text = {
+                    Text(libraryError?.resolve(res) ?: stringResource(R.string.settings_library_remove_hint, source.label))
+                },
+                confirmButton = {
+                    TextButton(enabled = !libraryBusy, onClick = { viewModel.removeLibrary(source, ::closeEditor) }) {
+                        Text(stringResource(R.string.settings_library_remove), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !libraryBusy, onClick = {
+                        viewModel.clearLibraryError()
+                        removing = false
+                    }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { if (!libraryBusy) closeEditor() },
+                title = { Text(stringResource(R.string.settings_library_title, source.label)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.settings_library_format), style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = {
+                                draft = it.take(LibraryImport.MAX_CHARS + 1)
+                                viewModel.clearLibraryError()
+                            },
+                            label = { Text(stringResource(R.string.settings_library_titles)) },
+                            minLines = 3,
+                            maxLines = 6,
+                            enabled = !libraryBusy,
+                            isError = libraryError != null,
+                            supportingText = libraryError?.let { error -> { Text(error.resolve(res)) } },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (games.isNotEmpty()) {
+                            TextButton(enabled = !libraryBusy, onClick = {
+                                viewModel.clearLibraryError()
+                                removing = true
+                            }) { Text(stringResource(R.string.settings_library_remove)) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = !libraryBusy, onClick = { viewModel.saveLibrary(source, draft, ::closeEditor) }) {
+                        Text(stringResource(R.string.save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !libraryBusy, onClick = ::closeEditor) { Text(stringResource(R.string.cancel)) }
+                },
+            )
         }
     }
 

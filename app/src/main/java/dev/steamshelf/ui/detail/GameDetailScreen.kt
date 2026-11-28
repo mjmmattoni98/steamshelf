@@ -59,6 +59,7 @@ import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.ui.common.DeckPill
+import dev.steamshelf.ui.common.LibrarySourcePill
 import dev.steamshelf.ui.common.Palette
 import dev.steamshelf.ui.common.Pill
 import dev.steamshelf.ui.common.ProtonPill
@@ -121,12 +122,14 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
                 onConfirmMatch = viewModel::confirmMatch,
                 onOpen = { id -> openUrl(context, HltbApi.pageUrl(id)) },
             )
-            ProtonCard(game, loading, onOpen = { openUrl(context, ProtonDbApi.pageUrl(game.appId)) })
-            StoreCard(game, tagNames)
-            Links(
-                onStore = { openUrl(context, "https://store.steampowered.com/app/${game.appId}", externalApp = true) },
-                onSteamDb = { openUrl(context, "https://steamdb.info/app/${game.appId}/") },
-            )
+            if (game.source.isSteam) {
+                ProtonCard(game, loading, onOpen = { openUrl(context, ProtonDbApi.pageUrl(game.appId)) })
+                StoreCard(game, tagNames)
+                Links(
+                    onStore = { openUrl(context, "https://store.steampowered.com/app/${game.appId}", externalApp = true) },
+                    onSteamDb = { openUrl(context, "https://steamdb.info/app/${game.appId}/") },
+                )
+            }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -166,6 +169,7 @@ private fun Header(game: GameItem) {
             Text(byline, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LibrarySourcePill(game.source)
             ProtonPill(game.protonTier, linuxNative = false, labelFormat = R.string.proton_pill_protondb)
             if (game.linuxNative) ProtonPill(null, linuxNative = true, labelFormat = R.string.proton_pill_linux)
             DeckPill(game.deck)
@@ -187,10 +191,16 @@ private fun Header(game: GameItem) {
 private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
     val res = LocalResources.current
     SectionCard(stringResource(R.string.playtime_title)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile(formatHours(res, game.playtimeHours), stringResource(R.string.playtime_total), Modifier.weight(1f))
-            StatTile(formatHours(res, game.game.playtime2Weeks / 60.0), stringResource(R.string.playtime_two_weeks), Modifier.weight(1f))
-            StatTile(shortRelativeDate(res, game.game.lastPlayed), stringResource(R.string.playtime_last_played), Modifier.weight(1f))
+        if (game.game.playtimeKnown) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile(formatHours(res, game.playtimeHours), stringResource(R.string.playtime_total), Modifier.weight(1f))
+                if (game.source.isSteam) {
+                    StatTile(formatHours(res, game.game.playtime2Weeks / 60.0), stringResource(R.string.playtime_two_weeks), Modifier.weight(1f))
+                    StatTile(shortRelativeDate(res, game.game.lastPlayed), stringResource(R.string.playtime_last_played), Modifier.weight(1f))
+                }
+            }
+        } else {
+            Text(stringResource(R.string.playtime_unavailable), style = MaterialTheme.typography.bodyMedium)
         }
         if (game.game.playtimeDeck > 0 || game.game.playtimeLinux > 0) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

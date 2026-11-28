@@ -69,12 +69,14 @@ fun FlowContent.gameContent(item: GameItem, tagNames: Map<Int, String>, loading:
                 playtimeCard(item, now)
                 hltbCard(item, loading)
             }
-            div("game-column") {
-                protonCard(item, loading)
-                storeCard(item, tagNames)
-                div("link-row") {
-                    externalLink("https://store.steampowered.com/app/${item.appId}", "Steam store", "btn")
-                    externalLink("https://steamdb.info/app/${item.appId}/", "SteamDB", "btn")
+            if (item.source.isSteam) {
+                div("game-column") {
+                    protonCard(item, loading)
+                    storeCard(item, tagNames)
+                    div("link-row") {
+                        externalLink("https://store.steampowered.com/app/${item.appId}", "Steam store", "btn")
+                        externalLink("https://steamdb.info/app/${item.appId}/", "SteamDB", "btn")
+                    }
                 }
             }
         }
@@ -92,6 +94,7 @@ private fun FlowContent.gameHeader(item: GameItem) {
             ).joinToString(" · ")
             if (byline.isNotEmpty()) p("byline") { +byline }
             div("pills") {
+                if (!item.source.isSteam) pill(item.source.label, "neutral")
                 protonPill(item.protonTier, linuxNative = false) { "ProtonDB $it" }
                 if (item.linuxNative) protonPill(null, linuxNative = true) { "Linux $it" }
                 deckPill(item.deck)
@@ -124,9 +127,11 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long) {
     val game = item.game
     card("Your playtime") {
         div("tiles") {
-            tile(Format.hours(item.playtimeHours), "Total")
-            tile(Format.hours(game.playtime2Weeks / 60.0), "Last 2 weeks")
-            tile(Format.shortRelativeDate(game.lastPlayed, now), "Last played")
+            tile(if (game.playtimeKnown) Format.hours(item.playtimeHours) else "Unavailable", "Total")
+            if (item.source.isSteam) {
+                tile(Format.hours(game.playtime2Weeks / 60.0), "Last 2 weeks")
+                tile(Format.shortRelativeDate(game.lastPlayed, now), "Last played")
+            }
         }
         if (game.playtimeDeck > 0 || game.playtimeLinux > 0) {
             div("tiles") {

@@ -6,6 +6,8 @@ An Android app, and a web app you host yourself, for browsing your Steam library
 ## Features
 
 - **Sign in through Steam** (OpenID, on Steam's own login page) or paste your SteamID / profile URL.
+- **Other game libraries**: import Ubisoft Connect, GOG, Epic Games, PlayStation and Nintendo Switch
+  into the same library. Filter by source and use HowLongToBeat and custom game statuses on imported titles.
 - **Library**: list or grid of every game you own, with playtime, last played, ProtonDB tier,
   Steam Deck status and HowLongToBeat time on each card, plus a progress bar showing how much of a
   typical main-story run you've played.
@@ -61,6 +63,54 @@ The library refreshes when you open the app (or return to it) and the last sync 
 old, or when the device language changed. Turning ProtonDB or HowLongToBeat on in Settings fetches it
 straight away, and changing "Include free games" reloads the library; if a sync is running, it does an
 extra pass at the end to pick the change up. Turning a source off stops it mid-sync.
+
+## Import other libraries
+
+After Steam setup, open **Settings → Other game libraries** on Android or web. Choose Ubisoft Connect,
+GOG, Epic Games, PlayStation or Nintendo Switch, then enter one title per line. You can add a tab and the
+total minutes played after a title. Omit the minutes if you don't have playtime data.
+
+To import a connected library in bulk from [Playnite](https://api.playnite.link/docs/) on Windows:
+
+1. Set up the provider under **Add-ons → Extension settings → Libraries** and update your Playnite
+   library. The Epic Games, GOG and Ubisoft Connect integrations are available as Playnite library
+   add-ons. For consoles, use the [PlayStation](https://github.com/XenorPLxx/playnite-library-psn)
+   or [Nintendo](https://github.com/XenorPLxx/playnite-library-nintendo) library add-on.
+2. Copy [tools/playnite-exporter](tools/playnite-exporter) into `%AppData%\Playnite\Extensions` (or
+   the `Extensions` folder next to a portable Playnite install), then restart Playnite.
+3. In Playnite's desktop view, filter by **Library** to one provider. Select the games to import,
+   right-click the selection, and choose **Copy game list for SteamShelf**.
+4. Paste the list into the corresponding platform in SteamShelf and save it. To import on Android,
+   transfer the copied text to your phone first.
+
+Each import replaces that platform's list. Titles that are still present keep their game statuses and
+hand-picked HowLongToBeat matches. Repeat the export when the provider's library changes. SteamShelf
+stores library snapshots and doesn't sign in to these providers. Steam-specific store details, ProtonDB,
+and Steam Deck data are available for Steam titles.
+
+### Sync Epic and GOG from Heroic
+
+Sign into Epic Games and GOG in Heroic and refresh its library. In SteamShelf's **web** app, open
+**Settings → Other game libraries → Sync from Heroic**. A server running on the same Linux machine
+automatically detects Heroic's native or Flatpak cache. Click again after refreshing Heroic to update
+SteamShelf. Existing statuses, HowLongToBeat matches and known playtime are kept for titles still in
+the cache. Missing, empty or unreadable caches are skipped.
+
+The SteamShelf server needs access to Heroic's `store_cache` directory. If Heroic runs on a different
+machine, copy or mirror only `legendary_library.json` and `gog_library.json` to a directory on the server.
+Set `STEAMSHELF_HEROIC_CACHE_DIR` to that directory. For Docker, add a `compose.override.yml` and change
+`/path/to/store_cache` to the absolute path on the Docker host:
+
+```yaml
+services:
+  steamshelf:
+    environment:
+      STEAMSHELF_HEROIC_CACHE_DIR: /heroic-cache
+    volumes:
+      - /path/to/store_cache:/heroic-cache:ro
+```
+
+Restart the server after configuring the path. The web app works from your phone's browser as well.
 
 ## Web app (Raspberry Pi + Tailscale)
 

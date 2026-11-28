@@ -15,7 +15,7 @@ enum class PlayStateFilter {
         val minutes = item.game.playtimeForever
         return when (this) {
             // A game the user has finished or given up on isn't backlog, even with no playtime on Steam.
-            UNPLAYED -> minutes == 0 && item.status != PlayStatus.FINISHED && !item.dropped
+            UNPLAYED -> item.game.playtimeKnown && minutes == 0 && item.status != PlayStatus.FINISHED && !item.dropped
             TRIED -> minutes in 1 until 120
             IN_PROGRESS -> minutes > 0 && !item.beaten && !item.dropped
             BEATEN -> item.beaten
@@ -35,7 +35,7 @@ enum class ProtonFilter {
     BORKED,
     NO_REPORTS;
 
-    fun matches(item: GameItem): Boolean = when (this) {
+    fun matches(item: GameItem): Boolean = item.source.isSteam && when (this) {
         NATIVE -> item.linuxNative
         PLATINUM -> item.protonTier == ProtonTier.PLATINUM
         GOLD -> item.protonTier == ProtonTier.GOLD
@@ -53,7 +53,7 @@ enum class DeckFilter(val compat: DeckCompat) {
     UNSUPPORTED(DeckCompat.UNSUPPORTED),
     UNKNOWN(DeckCompat.UNKNOWN);
 
-    fun matches(item: GameItem): Boolean = item.deck == compat
+    fun matches(item: GameItem): Boolean = item.source.isSteam && item.deck == compat
 }
 
 @Serializable
@@ -100,13 +100,15 @@ data class LibraryFilter(
     val hltbNeedsReview: Boolean = false,
     /** Include games the user marked as hidden. */
     val showHidden: Boolean = false,
+    val sources: Set<LibrarySource> = emptySet(),
 ) {
     val activeCount: Int
-        get() = listOf(playStates, proton, deck, length, playerModes, tags).count { it.isNotEmpty() } +
+        get() = listOf(playStates, proton, deck, length, playerModes, tags, sources).count { it.isNotEmpty() } +
             listOf(minReviewPercent > 0, fullControllerSupport, hltbNeedsReview, showHidden).count { it }
 
     fun matches(item: GameItem): Boolean {
         if (item.hidden && !showHidden) return false
+        if (sources.isNotEmpty() && item.source !in sources) return false
         if (hltbNeedsReview && !item.hltbNeedsReview) return false
         if (playStates.isNotEmpty() && playStates.none { it.matches(item) }) return false
         if (proton.isNotEmpty() && proton.none { it.matches(item) }) return false
@@ -161,7 +163,7 @@ object LibraryQuery {
         val byName = Comparator<GameItem> { a, b -> String.CASE_INSENSITIVE_ORDER.compare(a.name, b.name) }
         val primary: Comparator<GameItem> = when (sort.field) {
             SortField.NAME -> if (sort.descending) byName.reversed() else byName
-            SortField.PLAYTIME -> keyed(sort.descending) { it.game.playtimeForever }
+            SortField.PLAYTIME -> keyed(sort.descending) { item -> item.game.playtimeForever.takeIf { item.game.playtimeKnown } }
             SortField.LAST_PLAYED -> keyed(sort.descending) { it.game.lastPlayed.takeIf { t -> t > 0 } }
             SortField.TIME_TO_BEAT -> keyed(sort.descending) { it.beatHours }
             SortField.TIME_LEFT -> keyed(sort.descending) { it.remainingHours }
@@ -205,7 +207,7 @@ data class LibraryStats(
             playedHours = items.sumOf { it.playtimeHours },
             remainingHours = items.sumOf { it.remainingHours ?: 0.0 },
             withHltb = items.count { it.beatHours != null },
-            unplayed = items.count { it.game.playtimeForever == 0 },
+            unplayed = items.count { it.game.playtimeKnown && it.game.playtimeForever == 0 },
         )
     }
 }

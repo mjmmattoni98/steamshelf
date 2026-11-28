@@ -315,4 +315,22 @@
     <string name="login_connect">Connect</string>
     <string name="login_key_privacy">Your key stays on this device and is only sent to api.steampowered.com.</string>
     <string name="login_error_no_id">Sign in through Steam, or enter your SteamID64 or profile URL.</string>
+    <string name="settings_other_libraries">Other game libraries</string>
+    <string name="settings_other_libraries_hint">Import a game list from Playnite or enter your titles. Re-import to update a platform.</string>
+    <string name="settings_library_empty">No games imported</string>
+    <plurals name="settings_library_count">
+        <item quantity="one">%d game</item>
+        <item quantity="other">%d games</item>
+    </plurals>
+    <string name="settings_library_import">Import</string>
+    <string name="settings_library_title">%s library</string>
+    <string name="settings_library_format">Paste a Playnite export or enter one title per line. A tab followed by total minutes played is optional. Saving replaces this platform’s list.</string>
+    <string name="settings_library_titles">Game list</string>
+    <string name="settings_library_error">%s</string>
+    <string name="settings_library_save_failed">Couldn’t save the game library.</string>
+    <string name="settings_library_remove_title">Remove imported library?</string>
+    <string name="settings_library_remove_hint">Remove all imported %s titles from your library?</string>
+    <string name="settings_library_remove">Remove library</string>
+    <string name="filter_library_source">Library source</string>
+    <string name="playtime_unavailable">Playtime unavailable</string>
 </resources>

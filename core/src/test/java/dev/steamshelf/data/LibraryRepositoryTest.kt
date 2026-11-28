@@ -7,6 +7,7 @@ import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.HltbInfo
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonInfo
@@ -104,6 +105,26 @@ class LibraryRepositoryTest {
         val items = repository.items.first().associateBy { it.appId }
         assertEquals(now, items.getValue(2).store!!.fetchedAt)
         assertEquals(36_000L, items.getValue(2).hltb!!.mainSeconds)
+    }
+
+    @Test
+    fun `platform games get HowLongToBeat matches without querying Steam or ProtonDB for their local IDs`() = runTest {
+        seedThreeGames()
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.PLAYSTATION, "Game One\t150")
+        repository.runSync(force = false)
+
+        assertEquals(setOf(2, 3), backend.storeRequests.toSet())
+        assertEquals(setOf(2, 3), backend.protonRequests.toSet())
+        assertEquals(setOf("Game One", "Game Two"), backend.hltbSearches.toSet())
+
+        val reloaded = newRepository()
+        reloaded.awaitLoaded()
+        val imported = reloaded.items.first().single { it.source == LibrarySource.PLAYSTATION }
+        assertTrue(imported.appId < 0)
+        assertEquals(150, imported.game.playtimeForever)
+        assertEquals(36_000L, imported.hltb?.mainSeconds)
+        assertTrue(imported.headerUrls.isEmpty())
     }
 
     @Test

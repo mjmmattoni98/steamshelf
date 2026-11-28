@@ -1,5 +1,6 @@
 package dev.steamshelf.server
 
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.fake.FakeBackend
 import dev.steamshelf.server.fake.FakeOpenId
@@ -31,6 +32,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /** The web app end to end: Ktor's test engine in front, a fake Steam/ProtonDB/HowLongToBeat behind. */
 class ServerTest {
@@ -40,12 +42,17 @@ class ServerTest {
     private val backend = FakeBackend(SampleLibrary.small)
     private val steam = MockWebServer()
     private lateinit var container: ServerContainer
+    private lateinit var heroicCache: File
 
     @Before
     fun setUp() {
         steam.dispatcher = backend
         steam.start()
-        container = ServerContainer(ServerConfig(dataDir = tmp.root, allowHttp = true), httpClient = FakeBackend.routingClient(steam))
+        heroicCache = tmp.newFolder("heroic")
+        container = ServerContainer(
+            ServerConfig(dataDir = tmp.root, allowHttp = true, heroicCache = heroicCache),
+            httpClient = FakeBackend.routingClient(steam),
+        )
         // HLTB lookups are paced for politeness; the tests that need HLTB search it directly.
         runBlocking { container.settings.setAutoHltb(false) }
     }
@@ -188,6 +195,99 @@ class ServerTest {
     }
 
     @Test
+    fun `Heroic refresh updates both providers and skips malformed or empty caches`() = app {
+        val client = browser()
+        client.setUpOwner()
+        val path = "/settings/libraries/heroic"
+        assertTrue(client.get("/settings").bodyAsText().contains("Sync from Heroic"))
+        client.submitForm("/settings/libraries/gog", parameters { append("games", "Fallout\t120") })
+        val gogBefore = container.settings.importedGames.first().single()
+        heroicCache.resolve("gog_library.json").writeText("""{"games":[{"title":"Fallout"},{"title":"The Witcher"}]}""")
+        heroicCache.resolve("legendary_library.json").writeText("""{"library":[{"title":"Alan Wake 2"}]}""")
+
+        val foreign = client.post(path) { header(HttpHeaders.Origin, "https://other.example") }
+        assertEquals(HttpStatusCode.Forbidden, foreign.status)
+        assertEquals(listOf(gogBefore), container.settings.importedGames.first())
+        val result = client.post(path).bodyAsText()
+        assertTrue(result.contains("Updated Epic Games (1), GOG (2)."))
+        val imported = container.settings.importedGames.first()
+        assertEquals(gogBefore, imported.single { it.name == "Fallout" })
+        assertEquals(LibrarySource.EPIC_GAMES, imported.single { it.name == "Alan Wake 2" }.source)
+        assertFalse(imported.single { it.name == "The Witcher" }.playtimeKnown)
+
+        heroicCache.resolve("legendary_library.json").writeText("""{"library":[{}]}""")
+        heroicCache.resolve("gog_library.json").writeText("""{"games":[{"title":"Fallout"}]}""")
+        val partial = client.post(path).bodyAsText()
+        assertTrue(partial.contains("Updated GOG (1)."))
+        assertTrue(partial.contains("No readable, non-empty Heroic library for Epic Games."))
+        val afterPartial = container.settings.importedGames.first()
+        assertEquals(setOf("Alan Wake 2", "Fallout"), afterPartial.map { it.name }.toSet())
+        assertEquals(gogBefore, afterPartial.single { it.source == LibrarySource.GOG })
+
+        heroicCache.resolve("gog_library.json").writeText("""{"games":[]}""")
+        assertTrue(client.post(path).bodyAsText().contains("No readable, non-empty Heroic library for Epic Games, GOG."))
+        assertEquals(afterPartial, container.settings.importedGames.first())
+    }
+
+    @Test
+    fun `platform imports appear in the library and keep game details when updated`() = app {
+        val client = browser()
+        client.setUpOwner()
+
+        val settings = client.get("/settings").bodyAsText()
+        val sources = mapOf(
+            "ubisoft_connect" to "Beyond Good & Evil",
+            "gog" to "Hollow Knight",
+            "epic_games" to "Alan Wake 2",
+            "playstation" to "Astro Bot",
+            "nintendo_switch" to "Super Mario Odyssey",
+        )
+        for ((source, name) in sources) {
+            val path = "/settings/libraries/$source"
+            assertTrue(settings.contains(path))
+            assertTrue(client.get(path).bodyAsText().contains("Save library"))
+            val response = client.submitForm(path, parameters { append("games", name) })
+            assertEquals("/settings#platform-libraries", response.headers[HttpHeaders.Location])
+        }
+        assertEquals(8, container.repository.items.first().size)
+        val imported = container.repository.items.first().single { it.source == LibrarySource.GOG }
+        assertTrue(imported.appId < 0)
+
+        val filtered = client.get("/?source=gog").bodyAsText()
+        assertTrue(filtered.contains("Hollow Knight"))
+        assertTrue(filtered.contains("Playtime unavailable"))
+        assertFalse(filtered.contains("Alan Wake 2"))
+        assertFalse(filtered.contains("/games/367520"))
+        assertFalse(client.get("/?source=gog&play=unplayed").bodyAsText().contains("Hollow Knight"))
+
+        val gamePath = "/games/${imported.appId}"
+        assertFalse(client.get(gamePath).bodyAsText().contains("store.steampowered.com"))
+        assertEquals(HttpStatusCode.OK, client.submitForm(gamePath + "/status", parameters { append("status", "finished") }).status)
+        assertEquals(HttpStatusCode.OK, client.post(gamePath + "/hltb/none").status)
+
+        val gogPath = "/settings/libraries/gog"
+        val invalid = client.submitForm(gogPath, parameters { append("games", "Hollow Knight\t-80") })
+        assertEquals(HttpStatusCode.UnprocessableEntity, invalid.status)
+        assertTrue(invalid.bodyAsText().contains("whole number of minutes"))
+        assertTrue(client.get(gogPath).bodyAsText().contains("Hollow Knight"))
+        assertFalse(container.settings.importedGames.first().single { it.source == LibrarySource.GOG }.playtimeKnown)
+
+        val updated = client.submitForm(gogPath, parameters { append("games", "Hollow Knight\t120\r\nHollow Knight\t90") })
+        assertEquals(HttpStatusCode.Found, updated.status)
+        val entry = container.repository.items.first().single { it.source == LibrarySource.GOG }
+        assertEquals(imported.appId, entry.appId)
+        assertEquals(120, entry.game.playtimeForever)
+        assertEquals(PlayStatus.FINISHED, entry.status)
+        assertTrue(entry.hltb?.manual == true)
+        assertEquals(HttpStatusCode.Forbidden, client.post("$gogPath/remove") {
+            header(HttpHeaders.Origin, "https://other.example")
+        }.status)
+        assertEquals(HttpStatusCode.Found, client.post("$gogPath/remove").status)
+        assertEquals(HttpStatusCode.NotFound, client.get(gamePath).status)
+        assertEquals(7, container.repository.items.first().size)
+    }
+
+    @Test
     fun `the game page sets a status and fixes the HowLongToBeat match`() = app {
         val client = browser()
         client.setUpOwner()
@@ -236,6 +336,8 @@ class ServerTest {
     fun `signing out forgets the account and the browser's session`() = app {
         val client = browser()
         client.setUpOwner()
+        client.submitForm("/settings/libraries/gog", parameters { append("games", "Hollow Knight") })
+        assertTrue(container.settings.importedGames.first().isNotEmpty())
         val response = client.post("/settings/sign-out")
         assertEquals("/login", response.headers["HX-Redirect"])
         assertEquals(null, container.settings.account.first())

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibraryPrefs
+import dev.steamshelf.model.LibrarySource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -34,6 +35,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
         val INCLUDE_FREE = booleanPreferencesKey("include_free_games")
         val LAST_SYNC = longPreferencesKey("last_library_sync")
         val LIBRARY_PREFS = stringPreferencesKey("library_prefs")
+        val IMPORTED_LIBRARIES = stringPreferencesKey("imported_libraries")
     }
 
     val account: Flow<Account?> = store.data.map { p ->
@@ -57,6 +59,23 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
             ?: LibraryPrefs()
     }.distinctUntilChanged()
 
+    val importedGames = store.data.map { it[Keys.IMPORTED_LIBRARIES] }.distinctUntilChanged()
+        .map { decodeImportedLibraries(it).games }
+
+    private fun decodeImportedLibraries(encoded: String?): ImportedLibraries =
+        encoded?.let { json.decodeFromString<ImportedLibraries>(it) } ?: ImportedLibraries()
+
+    internal suspend fun replaceImportedLibraries(lists: Map<LibrarySource, List<ImportedTitle>>, keepKnownPlaytime: Boolean = false) {
+        require(LibrarySource.STEAM !in lists)
+        store.edit { prefs ->
+            check(!prefs[Keys.STEAM_ID].isNullOrBlank() && !prefs[Keys.API_KEY].isNullOrBlank())
+            val libraries = lists.entries.fold(decodeImportedLibraries(prefs[Keys.IMPORTED_LIBRARIES])) { libraries, (source, titles) ->
+                libraries.replace(source, titles, keepKnownPlaytime)
+            }
+            prefs[Keys.IMPORTED_LIBRARIES] = json.encodeToString(libraries)
+        }
+    }
+
     suspend fun saveAccount(account: Account) = store.edit { p ->
         p[Keys.STEAM_ID] = account.steamId
         p[Keys.API_KEY] = account.apiKey
@@ -66,7 +85,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
     }
 
     suspend fun clearAccount() = store.edit { p ->
-        listOf(Keys.STEAM_ID, Keys.API_KEY, Keys.PERSONA, Keys.AVATAR, Keys.PROFILE, Keys.LAST_SYNC)
+        listOf(Keys.STEAM_ID, Keys.API_KEY, Keys.PERSONA, Keys.AVATAR, Keys.PROFILE, Keys.LAST_SYNC, Keys.IMPORTED_LIBRARIES)
             .forEach { p.remove(it) }
     }
 

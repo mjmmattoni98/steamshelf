@@ -3,6 +3,7 @@ package dev.steamshelf.server.views
 import dev.steamshelf.model.DeckFilter
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.LengthFilter
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
@@ -160,6 +161,9 @@ private fun FlowContent.filtersPanel(page: LibraryPage, swap: LibrarySwap) {
         div("filters-body") {
             id = "filters-body"
             oobAttribute(swap, swap.filtersChanged)
+            filterGroup("Library source") {
+                chips(LibraryParams.SOURCE, LibrarySource.entries, filter.sources) { it.label }
+            }
             filterGroup("Play status") {
                 chips(LibraryParams.PLAY, PlayStateFilter.entries, filter.playStates) { it.label }
                 switchRow("Show hidden games", LibraryParams.HIDDEN, filter.showHidden)
@@ -422,6 +426,7 @@ private fun FlowContent.gameRow(item: GameItem, sortField: SortField, now: Long)
             h3("name") { +item.name }
             p("sub") { +subtitle(item, sortField, now) }
             div("pills") {
+                if (!item.source.isSteam) pill(item.source.label, "neutral")
                 statusPill(item.status)
                 protonPill(item.protonTier, item.linuxNative)
                 deckPill(item.deck, withPrefix = false)
@@ -439,6 +444,7 @@ private fun FlowContent.gameCell(item: GameItem) {
         div("cover") {
             steamImage(item.capsuleUrls, "art", alt = item.name)
             div("pills") {
+                if (!item.source.isSteam) pill(item.source.label, "neutral")
                 statusPill(item.status)
                 protonPill(item.protonTier, item.linuxNative)
                 hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
@@ -451,7 +457,7 @@ private fun FlowContent.gameCell(item: GameItem) {
 
 /** What the second line shows depends on the sort, so the number you're sorting by is visible. */
 private fun subtitle(item: GameItem, sortField: SortField, now: Long): String {
-    val played = Format.minutes(item.game.playtimeForever)
+    val played = if (item.game.playtimeKnown) Format.minutes(item.game.playtimeForever) else "Playtime unavailable"
     return when (sortField) {
         SortField.LAST_PLAYED ->
             if (item.game.lastPlayed > 0) "Last played ${Format.shortRelativeDate(item.game.lastPlayed, now).lowercase()}" else played

@@ -1,18 +1,23 @@
 package dev.steamshelf.server.routes
 
+import dev.steamshelf.data.LibraryImport
 import dev.steamshelf.model.Account
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.server.BuildInfo
+import dev.steamshelf.server.HeroicLibraries
 import dev.steamshelf.server.PendingOwner
 import dev.steamshelf.server.STORE_LANGUAGES
 import dev.steamshelf.server.ServerContainer
 import dev.steamshelf.server.WebSession
 import dev.steamshelf.server.label
 import dev.steamshelf.server.message
+import dev.steamshelf.server.library.key
 import dev.steamshelf.server.owner
 import dev.steamshelf.server.storeDefaultsFor
 import dev.steamshelf.server.userMessage
 import dev.steamshelf.server.views.PageChrome
 import dev.steamshelf.server.views.SettingsModel
+import dev.steamshelf.server.views.libraryImportPage
 import dev.steamshelf.server.views.respondHtmlPage
 import dev.steamshelf.server.views.settingsPage
 import dev.steamshelf.server.views.setupPage
@@ -29,6 +34,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.sessions.clear
 import io.ktor.server.sessions.sessions
 import io.ktor.server.sse.heartbeat
@@ -88,7 +94,7 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     val settings = container.settings
     val repository = container.repository
 
-    suspend fun RoutingContext.respondSettings(toast: String? = null, keyError: String? = null) {
+    suspend fun RoutingContext.respondSettings(toast: String? = null, keyError: String? = null, heroicResult: String? = null) {
         if (toast != null) call.response.header("HX-Trigger", hxTrigger(toast = toast))
         val model = SettingsModel(
             account = settings.account.first() ?: call.owner().account,
@@ -98,6 +104,9 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
             version = BuildInfo.version,
             now = container.clock(),
             keyError = keyError,
+            importedCounts = settings.importedGames.first().groupingBy { it.source }.eachCount(),
+            heroicAvailable = container.config.heroicCache != null,
+            heroicResult = heroicResult,
         )
         val chromeValue = call.chrome()
         call.respondHtmlPage(if (keyError != null) HttpStatusCode.UnprocessableEntity else HttpStatusCode.OK) {
@@ -106,6 +115,55 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     }
 
     get("/settings") { respondSettings() }
+
+    post("/settings/libraries/heroic") {
+        val dir = container.config.heroicCache ?: return@post call.respond(HttpStatusCode.NotFound)
+        val result = HeroicLibraries.read(dir)
+        repository.importLibraries(result.libraries, keepKnownPlaytime = true)
+        val message = buildList {
+            if (result.libraries.isNotEmpty()) {
+                val updated = result.libraries.entries.joinToString { (source, titles) -> "${source.label} (${titles.size})" }
+                add("Updated $updated.")
+            }
+            if (result.unavailable.isNotEmpty()) {
+                val unavailable = result.unavailable.joinToString { it.label }
+                add("No readable, non-empty Heroic library for $unavailable. Refresh those libraries in Heroic and try again.")
+            }
+        }.joinToString(" ")
+        respondSettings(toast = message, heroicResult = message)
+    }
+
+    route("/settings/libraries/{source}") {
+        fun RoutingContext.source() = LibrarySource.importable.firstOrNull { it.key == call.parameters["source"] }
+
+        get {
+            val source = source() ?: return@get call.respond(HttpStatusCode.NotFound)
+            val games = settings.importedGames.first().filter { it.source == source }
+            val chromeValue = call.chrome()
+            call.respondHtmlPage { libraryImportPage(chromeValue, source, LibraryImport.format(games), games.isNotEmpty()) }
+        }
+
+        post {
+            val source = source() ?: return@post call.respond(HttpStatusCode.NotFound)
+            val text = call.receiveParameters()["games"].orEmpty()
+            try {
+                repository.importLibrary(source, text)
+            } catch (e: IllegalArgumentException) {
+                val chromeValue = call.chrome()
+                val saved = settings.importedGames.first().any { it.source == source }
+                return@post call.respondHtmlPage(HttpStatusCode.UnprocessableEntity) {
+                    libraryImportPage(chromeValue, source, text.take(LibraryImport.MAX_CHARS), saved, e.message)
+                }
+            }
+            call.respondRedirect("/settings#platform-libraries")
+        }
+
+        post("/remove") {
+            val source = source() ?: return@post call.respond(HttpStatusCode.NotFound)
+            repository.removeImportedLibrary(source)
+            call.respondRedirect("/settings#platform-libraries")
+        }
+    }
 
     post("/settings/sources") {
         val form = call.receiveParameters()

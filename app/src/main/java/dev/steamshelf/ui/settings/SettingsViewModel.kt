@@ -9,6 +9,7 @@ import dev.steamshelf.data.SettingsStore
 import dev.steamshelf.data.SyncPrefs
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.SyncStatus
 import dev.steamshelf.ui.common.UiText
 import kotlinx.coroutines.CancellationException
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 class SettingsViewModel(
     private val settings: SettingsStore,
@@ -31,6 +33,40 @@ class SettingsViewModel(
     val syncPrefs: StateFlow<SyncPrefs> = settings.syncPrefs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncPrefs())
     val sync: StateFlow<SyncStatus> = repository.sync
+    val importedGames = settings.importedGames.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _libraryBusy = MutableStateFlow(false)
+    val libraryBusy = _libraryBusy.asStateFlow()
+
+    private val _libraryError = MutableStateFlow<UiText?>(null)
+    val libraryError = _libraryError.asStateFlow()
+
+    fun saveLibrary(source: LibrarySource, text: String, onSaved: () -> Unit) = changeLibrary(onSaved) {
+        repository.importLibrary(source, text)
+    }
+
+    fun removeLibrary(source: LibrarySource, onRemoved: () -> Unit) = changeLibrary(onRemoved) {
+        repository.removeImportedLibrary(source)
+    }
+
+    private fun changeLibrary(onSuccess: () -> Unit, write: suspend () -> Unit) = viewModelScope.launch {
+        if (!_libraryBusy.compareAndSet(expect = false, update = true)) return@launch
+        try {
+            write()
+            clearLibraryError()
+            onSuccess()
+        } catch (e: IllegalArgumentException) {
+            _libraryError.value = UiText.Res(R.string.settings_library_error, e.message.orEmpty())
+        } catch (_: IOException) {
+            _libraryError.value = UiText.Res(R.string.settings_library_save_failed)
+        } finally {
+            _libraryBusy.value = false
+        }
+    }
+
+    fun clearLibraryError() {
+        _libraryError.value = null
+    }
 
     private val _keyError = MutableStateFlow<UiText?>(null)
     val keyError: StateFlow<UiText?> = _keyError.asStateFlow()

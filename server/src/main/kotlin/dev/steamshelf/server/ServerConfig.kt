@@ -18,6 +18,7 @@ data class ServerConfig(
      * Secure flag; leave it off when SteamShelf is reached through HTTPS.
      */
     val allowHttp: Boolean = false,
+    val heroicCache: File? = null,
 ) {
     companion object {
         fun fromEnvironment(env: Map<String, String> = System.getenv()): ServerConfig = ServerConfig(
@@ -26,6 +27,8 @@ data class ServerConfig(
             dataDir = File(env["STEAMSHELF_DATA_DIR"]?.takeIf { it.isNotBlank() } ?: "data"),
             publicUrl = env["STEAMSHELF_PUBLIC_URL"]?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() },
             allowHttp = env["STEAMSHELF_ALLOW_HTTP"]?.trim()?.lowercase() in setOf("1", "true", "yes"),
+            heroicCache = env["STEAMSHELF_HEROIC_CACHE_DIR"]?.takeIf { it.isNotBlank() }?.let(::File)
+                ?: HeroicLibraries.findCache(env),
         )
     }
 }

@@ -9,6 +9,7 @@ import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.data.steam.SteamLanguage
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.HltbInfo
+import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonInfo
@@ -18,6 +19,7 @@ import dev.steamshelf.model.SyncProblem
 import dev.steamshelf.model.SyncStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -89,9 +91,28 @@ class LibraryRepository(
     val sync: StateFlow<SyncStatus> = _sync.asStateFlow()
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
-    val items: Flow<List<GameItem>> = combine(games, store, proton, hltbTimes, statuses) { owned, s, p, h, st ->
+    private val allGames = combine(games, settings.importedGames) { steamGames, imported -> steamGames + imported }
+
+    val items: Flow<List<GameItem>> = combine(allGames, store, proton, hltbTimes, statuses) { owned, s, p, h, st ->
         owned.map { GameItem(it, s[it.appId], p[it.appId], h[it.appId], st[it.appId]) }
     }
+
+    suspend fun importLibrary(source: LibrarySource, text: String) {
+        val titles = withContext(Dispatchers.Default) { LibraryImport.parse(text) }
+        importLibraries(mapOf(source to titles))
+    }
+
+    suspend fun importLibraries(libraries: Map<LibrarySource, List<ImportedTitle>>, keepKnownPlaytime: Boolean = false) {
+        if (libraries.isEmpty()) return
+        settings.replaceImportedLibraries(libraries, keepKnownPlaytime)
+        if (settings.syncPrefs.first().autoHltb) requestSyncPass()
+    }
+
+    suspend fun removeImportedLibrary(source: LibrarySource) = settings.replaceImportedLibraries(mapOf(source to emptyList()))
+
+    private suspend fun findGame(appId: Int): OwnedGame? =
+        if (appId < 0) settings.importedGames.first().firstOrNull { it.appId == appId }
+        else games.value.firstOrNull { it.appId == appId }
 
     private val launcher: SyncLauncher = launcher ?: InProcessLauncher()
 
@@ -208,10 +229,9 @@ class LibraryRepository(
             activeSync = null
             val again = synchronized(syncLock) {
                 syncing = false
+                finish(outcome)
                 followUp.also { followUp = false }
             }
-            // Published only now, so a sync() that sees "not running" can always start a new one.
-            finish(outcome)
             run.complete()
             withContext(NonCancellable) { flush() }
             // A setting changed right as the last pass ended.
@@ -243,6 +263,7 @@ class LibraryRepository(
     private suspend fun runPass(refreshBefore: Long?, problems: MutableList<SyncProblem>): Boolean {
         val account = settings.account.first() ?: return false
         val prefs = settings.syncPrefs.first()
+        val imported = settings.importedGames.first()
         setPhase(SyncPhase.LIBRARY, 0, 0)
         val owned = try {
             steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames).also { fresh ->
@@ -253,7 +274,7 @@ class LibraryRepository(
             throw e
         } catch (e: Exception) {
             // Steam down or offline: keep going with the cached library so ratings still refresh.
-            if (games.value.isEmpty()) throw e
+            if (games.value.isEmpty() && imported.isEmpty()) throw e
             problems += SyncProblem.LibraryNotRefreshed(e)
             games.value
         }
@@ -267,28 +288,30 @@ class LibraryRepository(
         }
         syncStore(owned, refreshBefore, language)?.let(problems::add)
         if (prefs.autoProtonDb) syncProton(owned, refreshBefore)?.let(problems::add)
-        if (prefs.autoHltb) syncHltb(owned, refreshBefore)?.let(problems::add)
+        if (prefs.autoHltb) syncHltb(owned + imported, refreshBefore)?.let(problems::add)
         return true
     }
 
     /** Fetches whatever is missing for one game right away (used by the detail screen). */
     suspend fun ensureDetails(appId: Int) = coroutineScope {
-        val game = games.value.firstOrNull { it.appId == appId } ?: return@coroutineScope
+        val game = findGame(appId) ?: return@coroutineScope
         val now = clock()
         launch {
-            if (store.value[appId] == null) {
+            if (game.source.isSteam && store.value[appId] == null) {
                 attempt { steam.getStoreItems(listOf(appId), country(), now, storeLanguage()) }
                     ?.let { infos -> store.update { it + infos.associateBy(StoreInfo::appId) } }
             }
         }
         launch {
-            if (proton.value[appId] == null) {
+            if (game.source.isSteam && proton.value[appId] == null) {
                 attempt { protonDb.summary(appId, now) }?.let { info -> proton.update { it + (appId to info) } }
             }
         }
         launch {
             if (hltbTimes.value[appId] == null) {
-                attempt { lookupHltb(game) }?.let { info -> hltbTimes.update { it + (appId to info) } }
+                attempt { lookupHltb(game) }?.let { info ->
+                    hltbTimes.update { current -> if (appId in current) current else current + (appId to info) }
+                }
             }
         }
     }
@@ -313,7 +336,7 @@ class LibraryRepository(
 
     /** Throws away the cached match (manual or not) and runs automatic matching again. */
     suspend fun rematchHltb(appId: Int) {
-        val game = games.value.firstOrNull { it.appId == appId } ?: return
+        val game = findGame(appId) ?: return
         val info = lookupHltb(game)
         hltbTimes.update { it + (appId to info) }
     }
@@ -538,14 +561,16 @@ class LibraryRepository(
                     (prefs.autoHltb && !old.autoHltb) ||
                     prefs.includeFreeGames != old.includeFreeGames
                 )
-            if (needsSync && settings.account.first() != null) {
-                val running = synchronized(syncLock) {
-                    if (syncing) followUp = true
-                    syncing
-                }
-                if (!running) sync()
-            }
+            if (needsSync && settings.account.first() != null) requestSyncPass()
         }
+    }
+
+    private fun requestSyncPass() {
+        val running = synchronized(syncLock) {
+            if (syncing) followUp = true
+            syncing
+        }
+        if (!running) sync()
     }
 
     private fun setPhase(phase: SyncPhase, done: Int, total: Int) =
