@@ -1,0 +1,225 @@
+package dev.steamshelf.data.server
+
+import dev.steamshelf.data.hltb.HltbGame
+import dev.steamshelf.data.hltb.HltbRateLimitedException
+import dev.steamshelf.data.net.fetch
+import dev.steamshelf.model.HltbInfo
+import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.OwnedGame
+import dev.steamshelf.model.PlayStatus
+import dev.steamshelf.model.ProtonInfo
+import dev.steamshelf.model.ServerConnection
+import dev.steamshelf.model.StoreInfo
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+
+class ServerApiException(
+    val reason: Reason,
+    val detail: String? = null,
+) : IOException(detail ?: reason.name) {
+    enum class Reason {
+        INVALID_URL,
+        UNAUTHORIZED,
+        NOT_FOUND,
+        ACCOUNT_MISMATCH,
+        HTTP_ERROR,
+        INVALID_RESPONSE,
+    }
+}
+
+@Serializable
+data class RemoteAccount(
+    val steamId: String,
+    val personaName: String = "",
+    val avatarUrl: String? = null,
+    val profileUrl: String? = null,
+)
+
+@Serializable
+data class LibrarySnapshot(
+    val account: RemoteAccount,
+    val games: List<OwnedGame> = emptyList(),
+    val store: List<StoreInfo> = emptyList(),
+    val proton: List<ProtonInfo> = emptyList(),
+    val hltb: List<HltbInfo> = emptyList(),
+    val statuses: Map<Int, PlayStatus> = emptyMap(),
+    val tagNames: Map<Int, String> = emptyMap(),
+    val lastLibrarySync: Long = 0,
+)
+
+@Serializable
+data class PlayStatusUpdate(val status: PlayStatus? = null)
+
+@Serializable
+enum class HltbAction { CONFIRM, NONE, AUTO, PICK }
+
+@Serializable
+data class HltbUpdate(
+    val action: HltbAction,
+    val match: HltbGame? = null,
+)
+
+@Serializable
+data class HltbResponse(val hltb: HltbInfo? = null)
+
+@Serializable
+data class GameDetailsResponse(
+    val store: StoreInfo? = null,
+    val proton: ProtonInfo? = null,
+    val hltb: HltbInfo? = null,
+)
+
+@Serializable
+data class ImportedGameOverride(
+    val source: LibrarySource,
+    val name: String,
+    val status: PlayStatus? = null,
+    val hltb: HltbInfo? = null,
+)
+
+@Serializable
+data class UserOverridesImport(
+    val statuses: Map<Int, PlayStatus> = emptyMap(),
+    val manualHltb: List<HltbInfo> = emptyList(),
+    val imported: List<ImportedGameOverride> = emptyList(),
+)
+
+object ServerUrl {
+    private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")
+
+    /**
+     * Normalizes a user-entered server address (defaulting to HTTPS, trimming trailing slashes).
+     * Plain HTTP is only accepted for loopback addresses so bearer tokens aren't sent in cleartext.
+     */
+    fun normalize(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return null
+        val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
+        val parsed = withScheme.toHttpUrlOrNull() ?: return null
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
+        if (parsed.query != null || parsed.fragment != null) return null
+        val allowedScheme = parsed.scheme == "https" ||
+            (parsed.scheme == "http" && parsed.host.lowercase() in LOOPBACK_HOSTS)
+        if (!allowedScheme) return null
+        return parsed.toString().trimEnd('/')
+    }
+}
+
+/** Client for a self-hosted SteamShelf server's JSON API. */
+class ServerApi(
+    baseClient: OkHttpClient,
+    private val json: Json,
+) {
+    // API endpoints never redirect; disabling redirects avoids forwarding bearer tokens or reading HTML login pages.
+    private val http: OkHttpClient = baseClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    suspend fun getLibrary(connection: ServerConnection): LibrarySnapshot {
+        val request = request(connection, "api/v1/library").get().build()
+        return executeJson(request, LibrarySnapshot.serializer())
+    }
+
+    suspend fun setPlayStatus(connection: ServerConnection, appId: Int, status: PlayStatus?) {
+        val body = json.encodeToString(PlayStatusUpdate.serializer(), PlayStatusUpdate(status))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/games/$appId/status").put(body).build()
+        executeEmpty(request)
+    }
+
+    suspend fun updateHltb(connection: ServerConnection, appId: Int, update: HltbUpdate): HltbInfo? {
+        val body = json.encodeToString(HltbUpdate.serializer(), update).toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/games/$appId/hltb").put(body).build()
+        return executeJson(request, HltbResponse.serializer()).hltb
+    }
+
+    suspend fun searchHltb(connection: ServerConnection, query: String): List<HltbGame> {
+        val url = endpoint(connection, "api/v1/hltb/search").newBuilder()
+            .addQueryParameter("q", query)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${connection.token}")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        return executeJson(request, ListSerializer(HltbGame.serializer()))
+    }
+
+    suspend fun ensureDetails(connection: ServerConnection, appId: Int): GameDetailsResponse {
+        val request = request(connection, "api/v1/games/$appId/ensure-details")
+            .post(EMPTY_BODY)
+            .build()
+        return executeJson(request, GameDetailsResponse.serializer())
+    }
+
+    suspend fun triggerSync(connection: ServerConnection, force: Boolean = false) {
+        val url = endpoint(connection, "api/v1/sync").newBuilder()
+            .apply { if (force) addQueryParameter("force", "true") }
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${connection.token}")
+            .post(EMPTY_BODY)
+            .build()
+        executeEmpty(request)
+    }
+
+    suspend fun mergeOverrides(connection: ServerConnection, overrides: UserOverridesImport): LibrarySnapshot {
+        val body = json.encodeToString(UserOverridesImport.serializer(), overrides)
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/overrides/merge").post(body).build()
+        return executeJson(request, LibrarySnapshot.serializer())
+    }
+
+    private fun endpoint(connection: ServerConnection, pathSegments: String) =
+        connection.url.toHttpUrl().newBuilder()
+            .addPathSegments(pathSegments)
+            .build()
+
+    private fun request(connection: ServerConnection, pathSegments: String): Request.Builder =
+        Request.Builder()
+            .url(endpoint(connection, pathSegments))
+            .header("Authorization", "Bearer ${connection.token}")
+            .header("Accept", "application/json")
+
+    private suspend fun <T> executeJson(request: Request, serializer: KSerializer<T>): T {
+        val result = http.fetch(request)
+        checkStatus(result.code)
+        return try {
+            json.decodeFromString(serializer, result.body)
+        } catch (e: Exception) {
+            throw ServerApiException(ServerApiException.Reason.INVALID_RESPONSE, e.message)
+        }
+    }
+
+    private suspend fun executeEmpty(request: Request) {
+        val result = http.fetch(request)
+        checkStatus(result.code)
+    }
+
+    private fun checkStatus(code: Int) {
+        if (code in 200..299) return
+        when (code) {
+            401, 403 -> throw ServerApiException(ServerApiException.Reason.UNAUTHORIZED, code.toString())
+            404 -> throw ServerApiException(ServerApiException.Reason.NOT_FOUND, code.toString())
+            429 -> throw HltbRateLimitedException()
+            else -> throw ServerApiException(ServerApiException.Reason.HTTP_ERROR, code.toString())
+        }
+    }
+
+    private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        val EMPTY_BODY = ByteArray(0).toRequestBody(null)
+    }
+}

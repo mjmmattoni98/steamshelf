@@ -1,0 +1,145 @@
+package dev.steamshelf.server.routes
+
+import dev.steamshelf.data.hltb.HltbGame
+import dev.steamshelf.data.hltb.HltbRateLimitedException
+import dev.steamshelf.data.server.GameDetailsResponse
+import dev.steamshelf.data.server.HltbAction
+import dev.steamshelf.data.server.HltbResponse
+import dev.steamshelf.data.server.HltbUpdate
+import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.UserOverridesImport
+import dev.steamshelf.server.ServerContainer
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.put
+import io.ktor.server.routing.route
+import io.ktor.utils.io.readBuffer
+import kotlinx.io.readByteArray
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+
+private const val SMALL_BODY_LIMIT = 16 * 1024L
+private const val OVERRIDES_BODY_LIMIT = 4 * 1024 * 1024L
+
+/** JSON API for the Android app and other tailnet clients using the server as their shared source of truth. */
+fun Route.apiRoutes(container: ServerContainer) {
+    val repository = container.repository
+    val details = container.details
+    val json = container.json
+
+    route("/api/v1") {
+        get("/library") {
+            val snapshot = repository.snapshot() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable)
+            call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+        }
+
+        put("/games/{appId}/status") {
+            val appId = call.parameters["appId"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
+            details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
+            val body = call.receiveJson(json, PlayStatusUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
+            repository.setPlayStatus(appId, body.status)
+            call.respond(HttpStatusCode.NoContent)
+        }
+
+        put("/games/{appId}/hltb") {
+            val appId = call.parameters["appId"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
+            details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
+            val body = call.receiveJson(json, HltbUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
+            when (body.action) {
+                HltbAction.CONFIRM -> repository.confirmHltbMatch(appId)
+                HltbAction.NONE -> repository.setNoHltbMatch(appId)
+                HltbAction.AUTO -> try {
+                    repository.rematchHltb(appId)
+                } catch (_: HltbRateLimitedException) {
+                    return@put call.respond(HttpStatusCode.TooManyRequests)
+                }
+                HltbAction.PICK -> {
+                    val match = body.match ?: return@put call.respond(HttpStatusCode.BadRequest)
+                    repository.setHltbMatch(appId, match)
+                }
+            }
+            val updated = details.item(appId)?.hltb
+            call.respondJson(json, HltbResponse.serializer(), HltbResponse(updated))
+        }
+
+        get("/hltb/search") {
+            val query = call.request.queryParameters["q"]?.trim().orEmpty()
+            if (query.isEmpty()) {
+                return@get call.respondJson(json, ListSerializer(HltbGame.serializer()), emptyList())
+            }
+            val results = try {
+                repository.searchHltb(query)
+            } catch (_: HltbRateLimitedException) {
+                return@get call.respond(HttpStatusCode.TooManyRequests)
+            }
+            call.respondJson(json, ListSerializer(HltbGame.serializer()), results)
+        }
+
+        post("/games/{appId}/ensure-details") {
+            val appId = call.parameters["appId"]?.toIntOrNull() ?: return@post call.respond(HttpStatusCode.BadRequest)
+            details.item(appId) ?: return@post call.respond(HttpStatusCode.NotFound)
+            repository.ensureDetails(appId)
+            val updated = details.item(appId)
+            call.respondJson(
+                json,
+                GameDetailsResponse.serializer(),
+                GameDetailsResponse(updated?.store, updated?.proton, updated?.hltb),
+            )
+        }
+
+        post("/sync") {
+            val force = call.request.queryParameters["force"] == "true"
+            repository.sync(force = force)
+            call.respond(HttpStatusCode.Accepted)
+        }
+
+        post("/overrides/merge") {
+            val body = call.receiveJson(json, UserOverridesImport.serializer(), OVERRIDES_BODY_LIMIT) ?: return@post
+            if (!repository.mergeUserOverrides(body)) {
+                return@post call.respond(HttpStatusCode.ServiceUnavailable)
+            }
+            val snapshot = repository.snapshot() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
+            call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+        }
+    }
+}
+
+private suspend fun <T> ApplicationCall.respondJson(
+    json: Json,
+    serializer: KSerializer<T>,
+    value: T,
+    status: HttpStatusCode = HttpStatusCode.OK,
+) {
+    respondText(json.encodeToString(serializer, value), ContentType.Application.Json, status)
+}
+
+private suspend fun <T> ApplicationCall.receiveJson(
+    json: Json,
+    serializer: KSerializer<T>,
+    maxBytes: Long,
+): T? {
+    val bytes = receiveChannel().readBuffer(maxBytes + 1).readByteArray()
+    if (bytes.size > maxBytes) {
+        respond(HttpStatusCode.PayloadTooLarge)
+        return null
+    }
+    return try {
+        json.decodeFromString(serializer, bytes.decodeToString(throwOnInvalidSequence = true))
+    } catch (_: SerializationException) {
+        respond(HttpStatusCode.BadRequest)
+        null
+    } catch (_: IllegalArgumentException) {
+        respond(HttpStatusCode.BadRequest)
+        null
+    }
+}

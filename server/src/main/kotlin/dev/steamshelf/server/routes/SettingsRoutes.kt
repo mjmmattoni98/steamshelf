@@ -9,6 +9,7 @@ import dev.steamshelf.server.PendingOwner
 import dev.steamshelf.server.STORE_LANGUAGES
 import dev.steamshelf.server.ServerContainer
 import dev.steamshelf.server.WebSession
+import dev.steamshelf.server.baseUrl
 import dev.steamshelf.server.label
 import dev.steamshelf.server.message
 import dev.steamshelf.server.library.key
@@ -94,7 +95,12 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     val settings = container.settings
     val repository = container.repository
 
-    suspend fun RoutingContext.respondSettings(toast: String? = null, keyError: String? = null, heroicResult: String? = null) {
+    suspend fun RoutingContext.respondSettings(
+        toast: String? = null,
+        keyError: String? = null,
+        heroicResult: String? = null,
+        newApiToken: String? = null,
+    ) {
         if (toast != null) call.response.header("HX-Trigger", hxTrigger(toast = toast))
         val model = SettingsModel(
             account = settings.account.first() ?: call.owner().account,
@@ -107,6 +113,8 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
             importedCounts = settings.importedGames.first().groupingBy { it.source }.eachCount(),
             heroicAvailable = container.config.heroicCache != null,
             heroicResult = heroicResult,
+            serverUrl = call.baseUrl(container.config),
+            newApiToken = newApiToken,
         )
         val chromeValue = call.chrome()
         call.respondHtmlPage(if (keyError != null) HttpStatusCode.UnprocessableEntity else HttpStatusCode.OK) {
@@ -115,6 +123,18 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     }
 
     get("/settings") { respondSettings() }
+
+    post("/settings/api-token") {
+        val token = container.serverSettings.generateApiToken()
+        container.serverSettings.prefs.first { it.hasApiToken }
+        respondSettings(toast = "App access token created. Copy it now — it won't be shown again.", newApiToken = token)
+    }
+
+    post("/settings/api-token/revoke") {
+        container.serverSettings.revokeApiToken()
+        container.serverSettings.prefs.first { !it.hasApiToken }
+        respondSettings(toast = "App access token revoked.")
+    }
 
     post("/settings/libraries/heroic") {
         val dir = container.config.heroicCache ?: return@post call.respond(HttpStatusCode.NotFound)
@@ -214,6 +234,7 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     post("/settings/sign-out") {
         repository.clearAll()
         settings.clearAccount()
+        container.serverSettings.revokeApiToken()
         container.serverSettings.invalidateSessions(container.clock())
         call.sessions.clear<WebSession>()
         call.response.header("HX-Redirect", "/login")

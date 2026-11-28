@@ -19,10 +19,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
+enum class LoginMode { STEAM, SERVER }
+
 data class LoginUiState(
+    val mode: LoginMode = LoginMode.STEAM,
     val steamIdInput: String = "",
     val apiKey: String = "",
     val signedInViaSteam: Boolean = false,
+    val serverUrl: String = "",
+    val serverToken: String = "",
     val busy: Boolean = false,
     val error: UiText? = null,
 )
@@ -37,10 +42,16 @@ class LoginViewModel(
     private val _state = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
+    fun onModeChange(mode: LoginMode) = _state.update { it.copy(mode = mode, error = null) }
+
     fun onSteamIdChange(value: String) =
         _state.update { it.copy(steamIdInput = value, signedInViaSteam = false, error = null) }
 
     fun onApiKeyChange(value: String) = _state.update { it.copy(apiKey = value.trim(), error = null) }
+
+    fun onServerUrlChange(value: String) = _state.update { it.copy(serverUrl = value.trim(), error = null) }
+
+    fun onServerTokenChange(value: String) = _state.update { it.copy(serverToken = value.trim(), error = null) }
 
     /** Called with the OpenID redirect the WebView intercepted. */
     fun onSteamSignIn(callbackUrl: String) = run {
@@ -48,6 +59,16 @@ class LoginViewModel(
         try {
             val steamId = SteamOpenId.verify(http, callbackUrl)
             _state.update { it.copy(steamIdInput = steamId, signedInViaSteam = true) }
+        } finally {
+            _state.update { it.copy(busy = false) }
+        }
+    }
+
+    fun connectToServer() = run {
+        val current = _state.value
+        _state.update { it.copy(busy = true, error = null) }
+        try {
+            repository.connectToServer(current.serverUrl, current.serverToken)
         } finally {
             _state.update { it.copy(busy = false) }
         }

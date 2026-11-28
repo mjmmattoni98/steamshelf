@@ -7,6 +7,7 @@ import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.SettingsStore
 import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.protondb.ProtonDbApi
+import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.sync.WorkManagerSyncLauncher
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,7 @@ class AppContainer(context: Context) {
     val steamApi = SteamApi(httpClient, json)
     private val protonDbApi = ProtonDbApi(httpClient, json)
     private val hltbApi = HltbApi(httpClient, json)
+    private val serverApi = ServerApi(httpClient, json)
 
     val repository = LibraryRepository(
         steam = steamApi,
@@ -49,5 +51,6 @@ class AppContainer(context: Context) {
         settings = settings,
         scope = appScope,
         launcher = WorkManagerSyncLauncher(context.applicationContext),
+        serverApi = serverApi,
     )
 }

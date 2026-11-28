@@ -107,7 +107,7 @@ fun LibraryScreen(
         val error = state.sync.error
         if (error != null && viewModel.consumeError(state.sync.errorId)) snackbar.showSnackbar(error.message(resources))
     }
-    NotificationPermissionRequest(syncRunning = state.sync.running)
+    NotificationPermissionRequest(syncRunning = state.sync.running && !state.connectedToServer)
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },

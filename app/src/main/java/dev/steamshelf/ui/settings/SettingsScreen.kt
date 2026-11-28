@@ -2,6 +2,8 @@ package dev.steamshelf.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +50,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -61,10 +64,13 @@ import dev.steamshelf.ui.common.labelRes
 import dev.steamshelf.ui.common.SectionCard
 import dev.steamshelf.ui.common.openUrl
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val account by viewModel.account.collectAsStateWithLifecycle()
+    val serverConnection by viewModel.serverConnection.collectAsStateWithLifecycle()
+    val serverBusy by viewModel.serverBusy.collectAsStateWithLifecycle()
+    val serverError by viewModel.serverError.collectAsStateWithLifecycle()
     val prefs by viewModel.syncPrefs.collectAsStateWithLifecycle()
     val sync by viewModel.sync.collectAsStateWithLifecycle()
     val keyError by viewModel.keyError.collectAsStateWithLifecycle()
@@ -75,6 +81,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var editingKey by rememberSaveable { mutableStateOf(false) }
+    var editingServer by rememberSaveable { mutableStateOf(false) }
+    var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var editingSource by rememberSaveable { mutableStateOf<LibrarySource?>(null) }
 
@@ -141,81 +149,139 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         }
                         OutlinedButton(onClick = { confirmSignOut = true }) { Text(stringResource(R.string.settings_sign_out)) }
                     }
-                    HorizontalDivider()
-                    SettingRow(
-                        title = stringResource(R.string.settings_api_key),
-                        subtitle = "••••••••••••" + acc.apiKey.takeLast(4),
-                        trailing = { TextButton(onClick = { editingKey = true }) { Text(stringResource(R.string.change)) } },
-                    )
-                }
-            }
-
-            SectionCard(stringResource(R.string.settings_other_libraries)) {
-                Text(
-                    stringResource(R.string.settings_other_libraries_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                val counts = importedGames.groupingBy { it.source }.eachCount()
-                LibrarySource.importable.forEach { source ->
-                    val count = counts[source] ?: 0
-                    SettingRow(
-                        title = source.label,
-                        subtitle = if (count == 0) stringResource(R.string.settings_library_empty)
-                        else pluralStringResource(R.plurals.settings_library_count, count, count),
-                        trailing = {
-                            TextButton(onClick = { editingSource = source }) {
-                                Text(stringResource(if (count == 0) R.string.settings_library_import else R.string.change))
-                            }
-                        },
-                    )
-                }
-            }
-
-            SectionCard(stringResource(R.string.settings_data_sources)) {
-                SwitchRow(
-                    stringResource(R.string.settings_protondb),
-                    stringResource(R.string.settings_protondb_hint),
-                    prefs.autoProtonDb,
-                    viewModel::setAutoProtonDb,
-                )
-                SwitchRow(
-                    stringResource(R.string.settings_hltb),
-                    stringResource(R.string.settings_hltb_hint),
-                    prefs.autoHltb,
-                    viewModel::setAutoHltb,
-                )
-                SwitchRow(
-                    stringResource(R.string.settings_free_games),
-                    stringResource(R.string.settings_free_games_hint),
-                    prefs.includeFreeGames,
-                    viewModel::setIncludeFreeGames,
-                )
-            }
-
-            SectionCard(stringResource(R.string.settings_sync)) {
-                val phase = stringResource(sync.phase?.labelRes() ?: R.string.sync_starting)
-                Text(
-                    when {
-                        sync.running && sync.total > 0 -> stringResource(R.string.settings_sync_running_count, phase, sync.done, sync.total)
-                        sync.running -> stringResource(R.string.settings_sync_running, phase)
-                        prefs.lastLibrarySync > 0 -> stringResource(
-                            R.string.settings_last_synced,
-                            android.text.format.DateUtils.getRelativeTimeSpanString(prefs.lastLibrarySync).toString(),
+                    if (serverConnection == null && acc.apiKey.isNotBlank()) {
+                        HorizontalDivider()
+                        SettingRow(
+                            title = stringResource(R.string.settings_api_key),
+                            subtitle = "••••••••••••" + acc.apiKey.takeLast(4),
+                            trailing = { TextButton(onClick = { editingKey = true }) { Text(stringResource(R.string.change)) } },
                         )
-                        else -> stringResource(R.string.settings_not_synced)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = viewModel::refreshEverything, enabled = !sync.running) { Text(stringResource(R.string.settings_refresh_everything)) }
-                    OutlinedButton(onClick = { viewModel.clearCachedData() }) { Text(stringResource(R.string.settings_clear_cache)) }
+                    }
                 }
-                Text(
-                    stringResource(R.string.settings_sync_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            }
+
+            SectionCard(stringResource(R.string.settings_server_title)) {
+                val connection = serverConnection
+                if (connection == null) {
+                    Text(
+                        stringResource(R.string.settings_server_disconnected_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = { editingServer = true }) {
+                        Text(stringResource(R.string.settings_server_connect))
+                    }
+                } else {
+                    Text(
+                        connection.url,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        when {
+                            sync.running -> stringResource(R.string.settings_sync_running, stringResource(R.string.sync_starting))
+                            prefs.lastLibrarySync > 0 -> stringResource(
+                                R.string.settings_last_synced,
+                                android.text.format.DateUtils.getRelativeTimeSpanString(prefs.lastLibrarySync).toString(),
+                            )
+                            else -> stringResource(R.string.settings_not_synced)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = viewModel::refreshFromServer, enabled = !sync.running && !serverBusy) {
+                            Text(stringResource(R.string.settings_server_refresh))
+                        }
+                        OutlinedButton(onClick = { viewModel.syncServer(force = false) }, enabled = !sync.running && !serverBusy) {
+                            Text(stringResource(R.string.settings_server_sync))
+                        }
+                        OutlinedButton(onClick = { openUrl(context, "${connection.url}/settings") }) {
+                            Text(stringResource(R.string.settings_server_open_web))
+                        }
+                        OutlinedButton(onClick = { editingServer = true }, enabled = !serverBusy) {
+                            Text(stringResource(R.string.settings_server_change))
+                        }
+                        OutlinedButton(onClick = { confirmDisconnect = true }, enabled = !serverBusy) {
+                            Text(stringResource(R.string.settings_server_disconnect))
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.settings_server_connected_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (serverConnection == null) {
+                SectionCard(stringResource(R.string.settings_other_libraries)) {
+                    Text(
+                        stringResource(R.string.settings_other_libraries_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val counts = importedGames.groupingBy { it.source }.eachCount()
+                    LibrarySource.importable.forEach { source ->
+                        val count = counts[source] ?: 0
+                        SettingRow(
+                            title = source.label,
+                            subtitle = if (count == 0) stringResource(R.string.settings_library_empty)
+                            else pluralStringResource(R.plurals.settings_library_count, count, count),
+                            trailing = {
+                                TextButton(onClick = { editingSource = source }) {
+                                    Text(stringResource(if (count == 0) R.string.settings_library_import else R.string.change))
+                                }
+                            },
+                        )
+                    }
+                }
+
+                SectionCard(stringResource(R.string.settings_data_sources)) {
+                    SwitchRow(
+                        stringResource(R.string.settings_protondb),
+                        stringResource(R.string.settings_protondb_hint),
+                        prefs.autoProtonDb,
+                        viewModel::setAutoProtonDb,
+                    )
+                    SwitchRow(
+                        stringResource(R.string.settings_hltb),
+                        stringResource(R.string.settings_hltb_hint),
+                        prefs.autoHltb,
+                        viewModel::setAutoHltb,
+                    )
+                    SwitchRow(
+                        stringResource(R.string.settings_free_games),
+                        stringResource(R.string.settings_free_games_hint),
+                        prefs.includeFreeGames,
+                        viewModel::setIncludeFreeGames,
+                    )
+                }
+
+                SectionCard(stringResource(R.string.settings_sync)) {
+                    val phase = stringResource(sync.phase?.labelRes() ?: R.string.sync_starting)
+                    Text(
+                        when {
+                            sync.running && sync.total > 0 -> stringResource(R.string.settings_sync_running_count, phase, sync.done, sync.total)
+                            sync.running -> stringResource(R.string.settings_sync_running, phase)
+                            prefs.lastLibrarySync > 0 -> stringResource(
+                                R.string.settings_last_synced,
+                                android.text.format.DateUtils.getRelativeTimeSpanString(prefs.lastLibrarySync).toString(),
+                            )
+                            else -> stringResource(R.string.settings_not_synced)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = viewModel::refreshEverything, enabled = !sync.running) { Text(stringResource(R.string.settings_refresh_everything)) }
+                        OutlinedButton(onClick = { viewModel.clearCachedData() }) { Text(stringResource(R.string.settings_clear_cache)) }
+                    }
+                    Text(
+                        stringResource(R.string.settings_sync_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             SectionCard(stringResource(R.string.settings_about)) {
@@ -332,6 +398,89 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     viewModel.clearKeyError()
                 }) { Text(stringResource(R.string.cancel)) }
             },
+        )
+    }
+
+    if (editingServer) {
+        var url by rememberSaveable { mutableStateOf(serverConnection?.url.orEmpty()) }
+        var token by rememberSaveable { mutableStateOf("") }
+        fun closeServerDialog() {
+            editingServer = false
+            viewModel.clearServerError()
+        }
+        AlertDialog(
+            onDismissRequest = { if (!serverBusy) closeServerDialog() },
+            title = { Text(stringResource(R.string.login_server_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.login_server_explanation),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = {
+                            url = it
+                            viewModel.clearServerError()
+                        },
+                        label = { Text(stringResource(R.string.login_server_url_label)) },
+                        placeholder = { Text(stringResource(R.string.login_server_url_placeholder)) },
+                        singleLine = true,
+                        enabled = !serverBusy,
+                        isError = serverError != null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = token,
+                        onValueChange = {
+                            token = it
+                            viewModel.clearServerError()
+                        },
+                        label = { Text(stringResource(R.string.login_server_token_label)) },
+                        singleLine = true,
+                        enabled = !serverBusy,
+                        isError = serverError != null,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    serverError?.let { Text(it.resolve(res), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !serverBusy && url.isNotBlank() && token.isNotBlank(),
+                    onClick = { viewModel.connectToServer(url, token, ::closeServerDialog) },
+                ) { Text(stringResource(R.string.login_connect)) }
+            },
+            dismissButton = {
+                TextButton(enabled = !serverBusy, onClick = ::closeServerDialog) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    if (confirmDisconnect) {
+        val hasLocalKey = account?.apiKey?.isNotBlank() == true
+        AlertDialog(
+            onDismissRequest = { confirmDisconnect = false },
+            title = { Text(stringResource(R.string.settings_server_disconnect_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (hasLocalKey) R.string.settings_server_disconnect_local_message
+                        else R.string.settings_server_disconnect_sign_out_message,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDisconnect = false
+                    viewModel.disconnectFromServer()
+                }) { Text(stringResource(R.string.settings_server_disconnect), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 

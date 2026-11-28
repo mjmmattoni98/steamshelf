@@ -10,6 +10,7 @@ import dev.steamshelf.data.SyncPrefs
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.ServerConnection
 import dev.steamshelf.model.SyncStatus
 import dev.steamshelf.ui.common.UiText
 import kotlinx.coroutines.CancellationException
@@ -30,10 +31,18 @@ class SettingsViewModel(
 
     val account: StateFlow<Account?> = settings.account
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val serverConnection: StateFlow<ServerConnection?> = settings.serverConnection
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val syncPrefs: StateFlow<SyncPrefs> = settings.syncPrefs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncPrefs())
     val sync: StateFlow<SyncStatus> = repository.sync
     val importedGames = settings.importedGames.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _serverBusy = MutableStateFlow(false)
+    val serverBusy: StateFlow<Boolean> = _serverBusy.asStateFlow()
+
+    private val _serverError = MutableStateFlow<UiText?>(null)
+    val serverError: StateFlow<UiText?> = _serverError.asStateFlow()
 
     private val _libraryBusy = MutableStateFlow(false)
     val libraryBusy = _libraryBusy.asStateFlow()
@@ -114,6 +123,50 @@ class SettingsViewModel(
 
     fun clearKeyError() {
         _keyError.value = null
+    }
+
+    fun connectToServer(url: String, token: String, onConnected: () -> Unit) = viewModelScope.launch {
+        if (!_serverBusy.compareAndSet(expect = false, update = true)) return@launch
+        try {
+            repository.connectToServer(url, token)
+            _serverError.value = null
+            _message.value = UiText.Res(R.string.settings_server_connected)
+            onConnected()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _serverError.value = UiText.Error(e)
+        } finally {
+            _serverBusy.value = false
+        }
+    }
+
+    fun clearServerError() {
+        _serverError.value = null
+    }
+
+    fun refreshFromServer() {
+        repository.sync()
+    }
+
+    fun syncServer(force: Boolean = false) = viewModelScope.launch {
+        if (!_serverBusy.compareAndSet(expect = false, update = true)) return@launch
+        try {
+            repository.triggerServerSync(force)
+            _message.value = UiText.Res(R.string.settings_server_sync_started)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiText.Error(e)
+        } finally {
+            _serverBusy.value = false
+        }
+    }
+
+    fun disconnectFromServer() = viewModelScope.launch {
+        val hadLocalKey = settings.hasLocalApiKey()
+        repository.disconnectFromServer()
+        if (hadLocalKey) _message.value = UiText.Res(R.string.settings_server_disconnected)
     }
 
     fun signOut() = viewModelScope.launch {

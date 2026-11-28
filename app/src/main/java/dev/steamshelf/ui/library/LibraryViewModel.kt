@@ -50,6 +50,7 @@ data class LibraryUiState(
     val content: LibraryContent = LibraryContent(),
     val sync: SyncStatus = SyncStatus(),
     val account: Account? = null,
+    val connectedToServer: Boolean = false,
 )
 
 @OptIn(FlowPreview::class)
@@ -86,8 +87,13 @@ class LibraryViewModel(
         )
     }.conflate().flowOn(Dispatchers.Default)
 
-    val state: StateFlow<LibraryUiState> = combine(content, repository.sync, settings.account) { c, sync, account ->
-        LibraryUiState(c, sync, account)
+    val state: StateFlow<LibraryUiState> = combine(
+        content,
+        repository.sync,
+        settings.account,
+        settings.serverConnection,
+    ) { c, sync, account, server ->
+        LibraryUiState(c, sync, account, connectedToServer = server != null)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
 
     init {

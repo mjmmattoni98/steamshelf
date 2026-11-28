@@ -5,6 +5,15 @@ import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.protondb.ProtonDbApi
+import dev.steamshelf.data.server.HltbAction
+import dev.steamshelf.data.server.HltbUpdate
+import dev.steamshelf.data.server.ImportedGameOverride
+import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.RemoteAccount
+import dev.steamshelf.data.server.ServerApi
+import dev.steamshelf.data.server.ServerApiException
+import dev.steamshelf.data.server.ServerUrl
+import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.data.steam.SteamLanguage
 import dev.steamshelf.model.GameItem
@@ -13,6 +22,7 @@ import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonInfo
+import dev.steamshelf.model.ServerConnection
 import dev.steamshelf.model.StoreInfo
 import dev.steamshelf.model.SyncPhase
 import dev.steamshelf.model.SyncProblem
@@ -76,6 +86,7 @@ class LibraryRepository(
     private val storeLanguage: () -> String = { SteamLanguage.forLocale(Locale.getDefault()) },
     /** Two-letter country the store data is requested for (availability differs by region). */
     private val storeCountry: () -> String = { Locale.getDefault().country.takeIf { it.length == 2 } ?: "US" },
+    private val serverApi: ServerApi? = null,
 ) {
     private val games = MutableStateFlow<List<OwnedGame>>(emptyList())
     private val store = MutableStateFlow<Map<Int, StoreInfo>>(emptyMap())
@@ -91,7 +102,9 @@ class LibraryRepository(
     val sync: StateFlow<SyncStatus> = _sync.asStateFlow()
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
-    private val allGames = combine(games, settings.importedGames) { steamGames, imported -> steamGames + imported }
+    private val allGames = combine(games, settings.importedGames, settings.serverConnection) { steamGames, imported, server ->
+        if (server != null) steamGames else steamGames + imported
+    }
 
     val items: Flow<List<GameItem>> = combine(allGames, store, proton, hltbTimes, statuses) { owned, s, p, h, st ->
         owned.map { GameItem(it, s[it.appId], p[it.appId], h[it.appId], st[it.appId]) }
@@ -110,9 +123,11 @@ class LibraryRepository(
 
     suspend fun removeImportedLibrary(source: LibrarySource) = settings.replaceImportedLibraries(mapOf(source to emptyList()))
 
-    private suspend fun findGame(appId: Int): OwnedGame? =
-        if (appId < 0) settings.importedGames.first().firstOrNull { it.appId == appId }
-        else games.value.firstOrNull { it.appId == appId }
+    private suspend fun findGame(appId: Int): OwnedGame? = when {
+        settings.serverConnection.first() != null -> games.value.firstOrNull { it.appId == appId }
+        appId < 0 -> settings.importedGames.first().firstOrNull { it.appId == appId }
+        else -> games.value.firstOrNull { it.appId == appId }
+    }
 
     private val launcher: SyncLauncher = launcher ?: InProcessLauncher()
 
@@ -127,6 +142,8 @@ class LibraryRepository(
 
     /** The sync options as they are now; a running sync checks them to stop a source the user turned off. */
     private val livePrefs = MutableStateFlow<SyncPrefs?>(null)
+    private val liveServerConnection = MutableStateFlow<ServerConnection?>(null)
+    @Volatile private var lastRemotePull: Long = 0L
 
     /** The sync options the repository has seen so far; lets tests wait for a settings change to arrive. */
     internal val observedSyncPrefs: StateFlow<SyncPrefs?> = livePrefs.asStateFlow()
@@ -141,13 +158,17 @@ class LibraryRepository(
         Persisted(tagLanguage, TAG_LANGUAGE_FILE, String.serializer()) { it ?: SteamLanguage.ENGLISH },
     )
     private val persistLock = Mutex()
+    // Serializes server snapshot pulls with server-backed edits so an older snapshot cannot overwrite a newer edit.
+    private val remoteSyncLock = Mutex()
 
     init {
         scope.launch {
             loadFromDisk()
+            liveServerConnection.value = settings.serverConnection.first()
             persisted.forEach { it.markWritten() }
             _loaded.value = true
             launch { writeChangesPeriodically() }
+            launch { settings.serverConnection.collect { liveServerConnection.value = it } }
             watchSyncPrefs()
         }
     }
@@ -159,13 +180,16 @@ class LibraryRepository(
     /** Checked whenever the app comes to the foreground. */
     suspend fun shouldAutoSync(): Boolean {
         awaitLoaded()
+        if (settings.serverConnection.first() != null) {
+            return games.value.isEmpty() || clock() - lastRemotePull > REMOTE_AUTO_SYNC_INTERVAL_MS
+        }
         if (settings.account.first() == null) return false
         val last = settings.syncPrefs.first().lastLibrarySync
         val languageChanged = _tagNames.value.isNotEmpty() && (tagLanguage.value ?: SteamLanguage.ENGLISH) != storeLanguage()
         return games.value.isEmpty() || clock() - last > AUTO_SYNC_INTERVAL_MS || languageChanged
     }
 
-    /** Reloads the library from Steam, then fills in anything missing or stale. No-op if already running. */
+    /** Reloads the library from Steam (or the connected server), then fills in anything missing or stale. No-op if already running. */
     fun sync(force: Boolean = false) {
         // Shown as running straight away, so the UI doesn't flicker while the work is being scheduled.
         while (true) {
@@ -173,7 +197,11 @@ class LibraryRepository(
             if (current.running) return
             if (_sync.compareAndSet(current, current.copy(running = true, phase = null, done = 0, total = 0))) break
         }
-        launcher.start(force)
+        if (liveServerConnection.value != null) {
+            scope.launch { runSync(force) }
+        } else {
+            launcher.start(force)
+        }
     }
 
     fun cancelSync() {
@@ -261,13 +289,19 @@ class LibraryRepository(
 
     /** One sync pass; false if there's no account to sync. */
     private suspend fun runPass(refreshBefore: Long?, problems: MutableList<SyncProblem>): Boolean {
-        val account = settings.account.first() ?: return false
+        val server = settings.serverConnection.first()
+        if (server != null) return runRemotePass(server, force = refreshBefore != null, problems)
+
+        val account = settings.account.first()?.takeIf { it.apiKey.isNotBlank() } ?: return false
         val prefs = settings.syncPrefs.first()
         val imported = settings.importedGames.first()
         setPhase(SyncPhase.LIBRARY, 0, 0)
         val owned = try {
             steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames).also { fresh ->
                 games.value = fresh.sortedBy { it.name.lowercase(Locale.ROOT) }
+                // Persist the owned-games cache before recording lastLibrarySync so a power loss
+                // can't leave a positive sync timestamp with an empty library on restart.
+                flush()
                 settings.setLastLibrarySync(clock())
             }
         } catch (e: CancellationException) {
@@ -292,9 +326,212 @@ class LibraryRepository(
         return true
     }
 
+    private suspend fun runRemotePass(
+        server: ServerConnection,
+        force: Boolean,
+        problems: MutableList<SyncProblem>,
+    ): Boolean {
+        val api = requireNotNull(serverApi) { "ServerApi is required when connected to a server" }
+        setPhase(SyncPhase.LIBRARY, 0, 0)
+        try {
+            if (force) api.triggerSync(server, force = true)
+            remoteSyncLock.withLock {
+                val current = settings.serverConnection.first() ?: return@withLock
+                applyRemoteSnapshot(api.getLibrary(current), updateProfile = true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (games.value.isEmpty()) throw e
+            problems += SyncProblem.LibraryNotRefreshed(e)
+        }
+        return true
+    }
+
+    /** Complete server-side library snapshot served to connected mobile clients. */
+    suspend fun snapshot(): LibrarySnapshot? {
+        awaitLoaded()
+        val account = settings.account.first() ?: return null
+        val imported = settings.importedGames.first()
+        val lastSync = settings.syncPrefs.first().lastLibrarySync
+        return LibrarySnapshot(
+            account = RemoteAccount(account.steamId, account.personaName, account.avatarUrl, account.profileUrl),
+            games = games.value + imported,
+            store = store.value.values.toList(),
+            proton = proton.value.values.toList(),
+            hltb = hltbTimes.value.values.toList(),
+            statuses = statuses.value,
+            tagNames = _tagNames.value,
+            lastLibrarySync = lastSync,
+        )
+    }
+
+    /**
+     * Merges a client's local statuses and manual HLTB matches into the server without overwriting
+     * existing server statuses or manual HLTB entries. Returns false if the server hasn't completed
+     * its initial Steam library sync yet, so the client can retry without losing local overrides.
+     */
+    suspend fun mergeUserOverrides(overrides: UserOverridesImport): Boolean {
+        awaitLoaded()
+        val ownedGames = games.value
+        if (settings.syncPrefs.first().lastLibrarySync <= 0L || ownedGames.isEmpty()) return false
+        val steamIds = ownedGames.mapTo(HashSet()) { it.appId }
+        val importedByKey = settings.importedGames.first().associateBy {
+            it.source to it.name.lowercase(Locale.ROOT)
+        }
+
+        val incomingStatuses = HashMap<Int, PlayStatus>()
+        for ((appId, status) in overrides.statuses) {
+            if (appId > 0 && appId in steamIds) incomingStatuses[appId] = status
+        }
+        val incomingHltb = HashMap<Int, HltbInfo>()
+        for (info in overrides.manualHltb) {
+            if (info.appId > 0 && info.appId in steamIds && info.manual) {
+                incomingHltb[info.appId] = info
+            }
+        }
+        for (entry in overrides.imported) {
+            val target = importedByKey[entry.source to entry.name.lowercase(Locale.ROOT)] ?: continue
+            entry.status?.let { incomingStatuses[target.appId] = it }
+            entry.hltb?.takeIf { it.manual }?.let { incomingHltb[target.appId] = it.copy(appId = target.appId) }
+        }
+
+        if (incomingStatuses.isNotEmpty()) {
+            statuses.update { current ->
+                val merged = HashMap(current)
+                for ((id, st) in incomingStatuses) merged.putIfAbsent(id, st)
+                merged
+            }
+        }
+        if (incomingHltb.isNotEmpty()) {
+            hltbTimes.update { current ->
+                val merged = HashMap(current)
+                for ((id, info) in incomingHltb) {
+                    if (merged[id]?.manual != true) merged[id] = info
+                }
+                merged
+            }
+        }
+        return true
+    }
+
+    /** Captures local statuses and manual HLTB matches to migrate when first connecting to a server. */
+    suspend fun exportUserOverrides(): UserOverridesImport {
+        awaitLoaded()
+        val currentStatuses = statuses.value
+        val currentHltb = hltbTimes.value
+        val steamStatuses = currentStatuses.filterKeys { it > 0 }
+        val steamHltb = currentHltb.values.filter { it.appId > 0 && it.manual }
+        val importedOverrides = settings.importedGames.first().mapNotNull { game ->
+            val st = currentStatuses[game.appId]
+            val h = currentHltb[game.appId]?.takeIf { it.manual }
+            if (st == null && h == null) null
+            else ImportedGameOverride(game.source, game.name, st, h)
+        }
+        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides)
+    }
+
+    /**
+     * Connects to a self-hosted SteamShelf server, preserving existing local statuses and manual
+     * HLTB matches for the same Steam account when switching from standalone mode.
+     */
+    suspend fun connectToServer(rawUrl: String, rawToken: String) {
+        val url = ServerUrl.normalize(rawUrl)
+            ?: throw ServerApiException(ServerApiException.Reason.INVALID_URL)
+        val token = rawToken.trim()
+        if (token.isEmpty()) throw ServerApiException(ServerApiException.Reason.UNAUTHORIZED)
+        val api = requireNotNull(serverApi) { "ServerApi is required to connect to a server" }
+        val connection = ServerConnection(url, token)
+
+        awaitLoaded()
+        stopSync()
+        remoteSyncLock.withLock {
+            val initial = api.getLibrary(connection)
+            val existingServer = settings.serverConnection.first()
+            val localAccount = settings.account.first()
+            if (localAccount != null && localAccount.steamId != initial.account.steamId) {
+                throw ServerApiException(ServerApiException.Reason.ACCOUNT_MISMATCH)
+            }
+            val shouldMerge = existingServer == null && localAccount != null
+            val snapshot = if (shouldMerge) {
+                val overrides = exportUserOverrides()
+                if (overrides.statuses.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty()) {
+                    api.mergeOverrides(connection, overrides)
+                } else {
+                    initial
+                }
+            } else {
+                initial
+            }
+
+            settings.saveServerConnection(connection, snapshot.account, snapshot.lastLibrarySync)
+            liveServerConnection.value = connection
+            applyRemoteSnapshot(snapshot, updateProfile = false)
+        }
+        flush()
+    }
+
+    /** Triggers a Steam/ProtonDB/HLTB sync on the connected server and pulls the latest library. */
+    suspend fun triggerServerSync(force: Boolean = false) {
+        val server = settings.serverConnection.first() ?: return
+        val api = requireNotNull(serverApi)
+        api.triggerSync(server, force)
+        remoteSyncLock.withLock {
+            val current = settings.serverConnection.first() ?: return@withLock
+            applyRemoteSnapshot(api.getLibrary(current), updateProfile = true)
+        }
+        flush()
+    }
+
+    /** Disconnects from the server; returns to standalone mode if a local API key exists, otherwise signs out. */
+    suspend fun disconnectFromServer() {
+        stopSync()
+        if (settings.hasLocalApiKey()) {
+            remoteSyncLock.withLock {
+                settings.clearServerConnection()
+                liveServerConnection.value = null
+                lastRemotePull = 0L
+                games.update { list -> list.filter { it.source.isSteam } }
+                statuses.update { map -> map.filterKeys { it > 0 } }
+                hltbTimes.update { map -> map.filterKeys { it > 0 } }
+            }
+            flush()
+            sync()
+        } else {
+            clearAll()
+            settings.clearAccount()
+        }
+    }
+
+    private suspend fun applyRemoteSnapshot(snapshot: LibrarySnapshot, updateProfile: Boolean) {
+        games.value = snapshot.games.sortedBy { it.name.lowercase(Locale.ROOT) }
+        store.value = snapshot.store.associateBy(StoreInfo::appId)
+        proton.value = snapshot.proton.associateBy(ProtonInfo::appId)
+        hltbTimes.value = snapshot.hltb.associateBy(HltbInfo::appId)
+        statuses.value = snapshot.statuses
+        _tagNames.value = snapshot.tagNames
+        if (updateProfile) settings.updateRemoteProfile(snapshot.account, snapshot.lastLibrarySync)
+        lastRemotePull = clock()
+    }
+
     /** Fetches whatever is missing for one game right away (used by the detail screen). */
     suspend fun ensureDetails(appId: Int) = coroutineScope {
         val game = findGame(appId) ?: return@coroutineScope
+        if (settings.serverConnection.first() != null) {
+            remoteSyncLock.withLock {
+                val server = settings.serverConnection.first() ?: return@withLock
+                val missing = hltbTimes.value[appId] == null ||
+                    (game.source.isSteam && (store.value[appId] == null || proton.value[appId] == null))
+                if (!missing) return@withLock
+                val api = requireNotNull(serverApi)
+                attempt { api.ensureDetails(server, appId) }?.let { details ->
+                    details.store?.let { info -> store.update { it + (appId to info) } }
+                    details.proton?.let { info -> proton.update { it + (appId to info) } }
+                    details.hltb?.let { info -> hltbTimes.update { it + (appId to info) } }
+                }
+            }
+            return@coroutineScope
+        }
         val now = clock()
         launch {
             if (game.source.isSteam && store.value[appId] == null) {
@@ -316,34 +553,76 @@ class LibraryRepository(
         }
     }
 
-    suspend fun searchHltb(query: String): List<HltbGame> = hltb.search(query, size = 20)
-
-    fun setHltbMatch(appId: Int, match: HltbGame) {
-        hltbTimes.update { it + (appId to match.toInfo(appId, clock(), similarity = 1.0, manual = true)) }
+    suspend fun searchHltb(query: String): List<HltbGame> {
+        val server = settings.serverConnection.first()
+        if (server != null) return requireNotNull(serverApi).searchHltb(server, query)
+        return hltb.search(query, size = 20)
     }
 
-    fun setNoHltbMatch(appId: Int) {
-        hltbTimes.update { it + (appId to HltbInfo(appId = appId, fetchedAt = clock(), manual = true)) }
+    suspend fun setHltbMatch(appId: Int, match: HltbGame) {
+        remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.PICK, match))
+                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                return
+            }
+            hltbTimes.update { it + (appId to match.toInfo(appId, clock(), similarity = 1.0, manual = true)) }
+        }
+    }
+
+    suspend fun setNoHltbMatch(appId: Int) {
+        remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.NONE))
+                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                return
+            }
+            hltbTimes.update { it + (appId to HltbInfo(appId = appId, fetchedAt = clock(), manual = true)) }
+        }
     }
 
     /** Accepts the current automatic match as correct, so it's no longer flagged and never replaced. */
-    fun confirmHltbMatch(appId: Int) {
-        hltbTimes.update { current ->
-            val info = current[appId]?.takeIf { it.found } ?: return@update current
-            current + (appId to info.copy(manual = true))
+    suspend fun confirmHltbMatch(appId: Int) {
+        remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.CONFIRM))
+                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                return
+            }
+            hltbTimes.update { current ->
+                val info = current[appId]?.takeIf { it.found } ?: return@update current
+                current + (appId to info.copy(manual = true))
+            }
         }
     }
 
     /** Throws away the cached match (manual or not) and runs automatic matching again. */
     suspend fun rematchHltb(appId: Int) {
+        if (settings.serverConnection.first() != null) {
+            remoteSyncLock.withLock {
+                val server = settings.serverConnection.first() ?: return@withLock
+                val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.AUTO))
+                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                return
+            }
+        }
         val game = findGame(appId) ?: return
         val info = lookupHltb(game)
         hltbTimes.update { it + (appId to info) }
     }
 
     /** Sets the user's status for a game; null goes back to automatic. */
-    fun setPlayStatus(appId: Int, status: PlayStatus?) {
-        statuses.update { if (status == null) it - appId else it + (appId to status) }
+    suspend fun setPlayStatus(appId: Int, status: PlayStatus?) {
+        remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                requireNotNull(serverApi).setPlayStatus(server, appId, status)
+            }
+            statuses.update { if (status == null) it - appId else it + (appId to status) }
+        }
     }
 
     /** Clears ratings, times and store data (keeping the user's own matches and statuses) and re-syncs. */
@@ -358,17 +637,21 @@ class LibraryRepository(
     /** Sign-out: stop syncing and forget everything about the account, including hand-made matches and statuses. */
     suspend fun clearAll() {
         stopSync()
-        persistLock.withLock {
-            games.value = emptyList()
-            store.value = emptyMap()
-            proton.value = emptyMap()
-            hltbTimes.value = emptyMap()
-            statuses.value = emptyMap()
-            _tagNames.value = emptyMap()
-            tagLanguage.value = null
-            // Marking the empty state as written keeps the periodic writer from recreating the files.
-            persisted.forEach { it.markWritten() }
-            cache.clear()
+        remoteSyncLock.withLock {
+            liveServerConnection.value = null
+            lastRemotePull = 0L
+            persistLock.withLock {
+                games.value = emptyList()
+                store.value = emptyMap()
+                proton.value = emptyMap()
+                hltbTimes.value = emptyMap()
+                statuses.value = emptyMap()
+                _tagNames.value = emptyMap()
+                tagLanguage.value = null
+                // Marking the empty state as written keeps the periodic writer from recreating the files.
+                persisted.forEach { it.markWritten() }
+                cache.clear()
+            }
         }
         _sync.value = SyncStatus()
     }
@@ -561,7 +844,7 @@ class LibraryRepository(
                     (prefs.autoHltb && !old.autoHltb) ||
                     prefs.includeFreeGames != old.includeFreeGames
                 )
-            if (needsSync && settings.account.first() != null) requestSyncPass()
+            if (needsSync && settings.serverConnection.first() == null && settings.account.first() != null) requestSyncPass()
         }
     }
 
@@ -681,6 +964,7 @@ class LibraryRepository(
 
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         const val AUTO_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        const val REMOTE_AUTO_SYNC_INTERVAL_MS = 30 * 1000L
         const val STORE_TTL_MS = 14 * DAY_MS
         const val STORE_MISS_TTL_MS = 7 * DAY_MS
         const val PROTON_TTL_MS = 7 * DAY_MS

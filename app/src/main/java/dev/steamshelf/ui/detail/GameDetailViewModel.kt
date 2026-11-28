@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class MatchSearchState(
     val query: String,
@@ -51,7 +53,11 @@ class GameDetailViewModel(
     private val _matchSearch = MutableStateFlow<MatchSearchState?>(null)
     val matchSearch: StateFlow<MatchSearchState?> = _matchSearch.asStateFlow()
 
+    private val _error = MutableStateFlow<UiText?>(null)
+    val error: StateFlow<UiText?> = _error.asStateFlow()
+
     private var searchJob: Job? = null
+    private val mutationLock = Mutex()
 
     init {
         viewModelScope.launch {
@@ -111,32 +117,52 @@ class GameDetailViewModel(
     }
 
     fun pick(match: HltbGame) {
-        repository.setHltbMatch(appId, match)
         closeMatchDialog()
+        mutate { repository.setHltbMatch(appId, match) }
     }
 
     /** The automatic match is right: stop flagging it and never replace it. */
-    fun confirmMatch() = repository.confirmHltbMatch(appId)
+    fun confirmMatch() = mutate { repository.confirmHltbMatch(appId) }
 
-    fun setStatus(status: PlayStatus?) = repository.setPlayStatus(appId, status)
+    fun setStatus(status: PlayStatus?) = mutate { repository.setPlayStatus(appId, status) }
 
     fun pickNoMatch() {
-        repository.setNoHltbMatch(appId)
         closeMatchDialog()
+        mutate { repository.setNoHltbMatch(appId) }
     }
 
     fun autoMatch() {
         closeMatchDialog()
         viewModelScope.launch {
-            _loading.value = true
-            try {
-                repository.rematchHltb(appId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // The card keeps showing the previous state; the user can retry.
-            } finally {
-                _loading.value = false
+            mutationLock.withLock {
+                _loading.value = true
+                try {
+                    repository.rematchHltb(appId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _error.value = UiText.Res(R.string.detail_save_failed, UiText.Error(e))
+                } finally {
+                    _loading.value = false
+                }
+            }
+        }
+    }
+
+    fun errorShown() {
+        _error.value = null
+    }
+
+    private fun mutate(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            mutationLock.withLock {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _error.value = UiText.Res(R.string.detail_save_failed, UiText.Error(e))
+                }
             }
         }
     }

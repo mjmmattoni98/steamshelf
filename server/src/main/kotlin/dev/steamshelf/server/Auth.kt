@@ -16,6 +16,7 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.bearer
 import io.ktor.server.auth.principal
 import io.ktor.server.auth.session
 import io.ktor.server.plugins.origin
@@ -53,6 +54,7 @@ data class PendingOwner(val steamId: String)
 
 const val OWNER_AUTH = "owner"
 const val SETUP_AUTH = "setup"
+const val API_AUTH = "api"
 private const val SESSION_COOKIE = "steamshelf_session"
 private const val SESSION_MAX_AGE_MS = 90L * 24 * 60 * 60 * 1000
 
@@ -95,6 +97,14 @@ fun Application.installAuth(container: ServerContainer, sessionKey: ByteArray) {
                 if (container.settings.account.first() != null) null else PendingOwner(session.steamId)
             }
             challenge { redirectToLogin(call) }
+        }
+        bearer(API_AUTH) {
+            realm = "SteamShelf"
+            authenticate { credential ->
+                if (!config.allowHttp && !baseUrl(config).startsWith("https://")) return@authenticate null
+                if (!container.serverSettings.verifyApiToken(credential.token)) return@authenticate null
+                container.settings.account.first()?.let(::Owner)
+            }
         }
     }
     installSameOriginCheck(config)

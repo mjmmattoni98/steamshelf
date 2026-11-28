@@ -120,8 +120,23 @@ hours whether or not a browser is open, and the slow first HowLongToBeat pass do
 
 Differences from the app: you sign in through Steam on Steam's own page, and that sign-in also guards the web
 app. The first Steam account that signs in owns the server; any other account is turned away. The store
-language and country are set in Settings, where the phone follows the device language. The web app keeps its
-own data, so statuses and HLTB matches set on the phone don't carry over.
+language and country are set in Settings, where the phone follows the device language.
+
+### Sharing the Raspberry Pi library with the Android app
+
+You can connect the Android app to your Raspberry Pi server (over Tailscale HTTPS) so the web app and phone
+share the same library, imported platforms, game statuses and HowLongToBeat matches:
+
+1. In the web app, open **Settings → Mobile app & API** and click **Create access token**. Copy the token
+   and note your server address (e.g. `https://raspberrypi.your-tailnet.ts.net`).
+2. In the Android app, either choose **SteamShelf server** on the sign-in screen, or open **Settings →
+   SteamShelf server → Connect to server** if you're already signed in.
+3. Paste your server address and access token and tap **Connect**.
+
+When connecting an existing Android setup for the same Steam account, local game statuses and manual
+HowLongToBeat matches are merged into the server without overwriting changes already saved on the server.
+While offline, the Android app shows the last downloaded library; editing requires a connection to the server.
+Revoking the token or signing out on the server immediately invalidates mobile access.
 
 **On the Raspberry Pi** (any 64-bit Raspberry Pi OS, or any Linux machine with Docker and Tailscale):
 

@@ -18,6 +18,7 @@ import kotlinx.html.HTMLTag
 import kotlinx.html.InputType
 import kotlinx.html.a
 import kotlinx.html.button
+import kotlinx.html.code
 import kotlinx.html.details
 import kotlinx.html.div
 import kotlinx.html.form
@@ -172,6 +173,8 @@ data class SettingsModel(
     val importedCounts: Map<LibrarySource, Int> = emptyMap(),
     val heroicAvailable: Boolean = false,
     val heroicResult: String? = null,
+    val serverUrl: String = "",
+    val newApiToken: String? = null,
 )
 
 fun HTML.settingsPage(model: SettingsModel, chrome: PageChrome) {
@@ -254,6 +257,57 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                     attributes["hx-confirm"] =
                         "Sign out? This removes your API key and all cached library data from this server, including your game statuses and hand-picked HowLongToBeat matches."
                     +"Sign out"
+                }
+            }
+        }
+
+        section("card") {
+            id = "mobile-sync"
+            h2 { +"Mobile app & API" }
+            p("hint") {
+                +"Connect the SteamShelf Android app to this server (for example over Tailscale) to share your library, game statuses, imported platforms and HowLongToBeat matches."
+            }
+            if (model.serverUrl.isNotBlank()) {
+                div("setting-line") {
+                    div {
+                        strong { +"Server address" }
+                        p("hint mono") { +model.serverUrl }
+                    }
+                }
+            }
+            model.newApiToken?.let { token ->
+                div("setting-line") {
+                    div {
+                        strong { +"New access token" }
+                        p("hint") { +"Copy this token into the Android app now. For your security it won't be shown again." }
+                        p("mono") {
+                            id = "api-token-value"
+                            code { +token }
+                        }
+                    }
+                }
+            }
+            p("hint") {
+                +if (model.serverPrefs.hasApiToken) "An access token is active." else "No access token created yet."
+            }
+            div("actions") {
+                form(action = "/settings/api-token", method = FormMethod.post) {
+                    attributes["hx-post"] = "/settings/api-token"
+                    if (model.serverPrefs.hasApiToken) {
+                        attributes["hx-confirm"] = "Generate a new access token? Devices using the current token will need the new one."
+                    }
+                    settingsTarget()
+                    button(type = ButtonType.submit, classes = "btn primary") {
+                        +if (model.serverPrefs.hasApiToken) "Regenerate token" else "Create access token"
+                    }
+                }
+                if (model.serverPrefs.hasApiToken) {
+                    form(action = "/settings/api-token/revoke", method = FormMethod.post) {
+                        attributes["hx-post"] = "/settings/api-token/revoke"
+                        attributes["hx-confirm"] = "Revoke the access token? Connected mobile apps will no longer be able to sync."
+                        settingsTarget()
+                        button(type = ButtonType.submit, classes = "btn danger") { +"Revoke token" }
+                    }
                 }
             }
         }

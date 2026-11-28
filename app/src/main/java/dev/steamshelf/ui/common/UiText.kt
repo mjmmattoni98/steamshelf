@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import dev.steamshelf.R
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.net.HttpStatusException
+import dev.steamshelf.data.server.ServerApiException
 import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamApiException.Reason
 import java.io.IOException
@@ -37,6 +38,14 @@ fun Throwable.userMessage(res: Resources): String = when (this) {
         Reason.SIGN_IN_UNEXPECTED -> res.getString(R.string.error_sign_in_unexpected)
         Reason.SIGN_IN_NO_STEAM_ID -> res.getString(R.string.error_sign_in_no_steam_id)
         Reason.SIGN_IN_NOT_VERIFIED -> res.getString(R.string.error_sign_in_not_verified)
+    }
+    is ServerApiException -> when (reason) {
+        ServerApiException.Reason.INVALID_URL -> res.getString(R.string.error_server_url)
+        ServerApiException.Reason.UNAUTHORIZED -> res.getString(R.string.error_server_unauthorized)
+        ServerApiException.Reason.NOT_FOUND -> res.getString(R.string.error_server_not_found)
+        ServerApiException.Reason.ACCOUNT_MISMATCH -> res.getString(R.string.error_server_account_mismatch)
+        ServerApiException.Reason.INVALID_RESPONSE -> res.getString(R.string.error_server_invalid_response)
+        ServerApiException.Reason.HTTP_ERROR -> res.getString(R.string.error_server_http, detail.orEmpty())
     }
     is HltbRateLimitedException -> res.getString(R.string.error_hltb_rate_limited)
     is HttpStatusException -> res.getString(R.string.error_http, code)

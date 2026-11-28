@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.HexFormat
 
 data class ServerPrefs(
@@ -21,6 +23,8 @@ data class ServerPrefs(
     val storeCountry: String = "US",
     /** Session cookies issued before this time (epoch millis) are refused; moved forward on sign-out. */
     val sessionsValidAfter: Long = 0,
+    /** Whether a bearer token for mobile / API clients is currently configured. */
+    val hasApiToken: Boolean = false,
 )
 
 /** Settings only the server has, stored next to the shared [dev.steamshelf.data.SettingsStore] in the data directory. */
@@ -33,6 +37,7 @@ class ServerSettings private constructor(
         val COUNTRY = stringPreferencesKey("store_country")
         val SESSIONS_VALID_AFTER = longPreferencesKey("sessions_valid_after")
         val SESSION_KEY = stringPreferencesKey("session_signing_key")
+        val API_TOKEN_HASH = stringPreferencesKey("api_token_hash")
     }
 
     suspend fun setStore(language: String, country: String) = store.edit {
@@ -42,6 +47,25 @@ class ServerSettings private constructor(
 
     /** Signs every browser out: their session cookies were issued before [epochMillis]. */
     suspend fun invalidateSessions(epochMillis: Long) = store.edit { it[Keys.SESSIONS_VALID_AFTER] = epochMillis }
+
+    /** Creates (or replaces) the bearer token used by the Android app; only its SHA-256 hash is stored. */
+    suspend fun generateApiToken(): String {
+        val bytes = ByteArray(32).also(SecureRandom()::nextBytes)
+        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val hash = sha256Hex(token)
+        store.edit { it[Keys.API_TOKEN_HASH] = hash }
+        return token
+    }
+
+    suspend fun revokeApiToken() = store.edit { it.remove(Keys.API_TOKEN_HASH) }
+
+    suspend fun verifyApiToken(candidate: String): Boolean {
+        if (candidate.isBlank()) return false
+        val storedHex = store.data.first()[Keys.API_TOKEN_HASH] ?: return false
+        val expected = runCatching { HexFormat.of().parseHex(storedHex) }.getOrNull() ?: return false
+        val actual = sha256(candidate)
+        return MessageDigest.isEqual(expected, actual)
+    }
 
     /** The key that signs session cookies; made on first start and kept, so restarts don't sign anyone out. */
     suspend fun sessionKey(): ByteArray {
@@ -56,6 +80,11 @@ class ServerSettings private constructor(
     }
 
     companion object {
+        private fun sha256(value: String): ByteArray =
+            MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+
+        private fun sha256Hex(value: String): String = HexFormat.of().formatHex(sha256(value))
+
         /** Opens the settings and waits for the first read, so [prefs] never shows defaults over stored values. */
         suspend fun open(store: DataStore<Preferences>, scope: CoroutineScope): ServerSettings {
             val prefs = store.data.map { p ->
@@ -63,6 +92,7 @@ class ServerSettings private constructor(
                     storeLanguage = p[Keys.LANGUAGE] ?: SteamLanguage.ENGLISH,
                     storeCountry = p[Keys.COUNTRY] ?: "US",
                     sessionsValidAfter = p[Keys.SESSIONS_VALID_AFTER] ?: 0,
+                    hasApiToken = !p[Keys.API_TOKEN_HASH].isNullOrBlank(),
                 )
             }.stateIn(scope)
             return ServerSettings(store, prefs)

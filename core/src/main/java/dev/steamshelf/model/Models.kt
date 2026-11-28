@@ -140,6 +140,14 @@ data class Account(
     val profileUrl: String?,
 )
 
+/** Connection to a self-hosted SteamShelf server acting as the shared source of truth. */
+data class ServerConnection(
+    /** Normalized base URL without a trailing slash, e.g. https://raspberrypi.tailnet.ts.net */
+    val url: String,
+    /** Bearer token created in the server's web settings. */
+    val token: String,
+)
+
 enum class SyncPhase { LIBRARY, STORE, PROTONDB, HLTB }
 
 /** What went wrong in a sync; the UI turns it into a message. */

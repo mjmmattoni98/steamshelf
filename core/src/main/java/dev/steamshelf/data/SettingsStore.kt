@@ -6,11 +6,14 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import dev.steamshelf.data.server.RemoteAccount
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibraryPrefs
 import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.ServerConnection
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
@@ -36,13 +39,22 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
         val LAST_SYNC = longPreferencesKey("last_library_sync")
         val LIBRARY_PREFS = stringPreferencesKey("library_prefs")
         val IMPORTED_LIBRARIES = stringPreferencesKey("imported_libraries")
+        val SERVER_URL = stringPreferencesKey("server_url")
+        val SERVER_TOKEN = stringPreferencesKey("server_token")
     }
+
+    val serverConnection: Flow<ServerConnection?> = store.data.map { p ->
+        val url = p[Keys.SERVER_URL]
+        val token = p[Keys.SERVER_TOKEN]
+        if (url.isNullOrBlank() || token.isNullOrBlank()) null else ServerConnection(url, token)
+    }.distinctUntilChanged()
 
     val account: Flow<Account?> = store.data.map { p ->
         val id = p[Keys.STEAM_ID]
         val key = p[Keys.API_KEY]
-        if (id.isNullOrBlank() || key.isNullOrBlank()) null
-        else Account(id, key, p[Keys.PERSONA].orEmpty(), p[Keys.AVATAR], p[Keys.PROFILE])
+        val hasServer = !p[Keys.SERVER_URL].isNullOrBlank() && !p[Keys.SERVER_TOKEN].isNullOrBlank()
+        if (id.isNullOrBlank() || (key.isNullOrBlank() && !hasServer)) null
+        else Account(id, key.orEmpty(), p[Keys.PERSONA].orEmpty(), p[Keys.AVATAR], p[Keys.PROFILE])
     }.distinctUntilChanged()
 
     val syncPrefs: Flow<SyncPrefs> = store.data.map { p ->
@@ -85,9 +97,44 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
     }
 
     suspend fun clearAccount() = store.edit { p ->
-        listOf(Keys.STEAM_ID, Keys.API_KEY, Keys.PERSONA, Keys.AVATAR, Keys.PROFILE, Keys.LAST_SYNC, Keys.IMPORTED_LIBRARIES)
-            .forEach { p.remove(it) }
+        listOf(
+            Keys.STEAM_ID,
+            Keys.API_KEY,
+            Keys.PERSONA,
+            Keys.AVATAR,
+            Keys.PROFILE,
+            Keys.LAST_SYNC,
+            Keys.IMPORTED_LIBRARIES,
+            Keys.SERVER_URL,
+            Keys.SERVER_TOKEN,
+        ).forEach { p.remove(it) }
     }
+
+    suspend fun saveServerConnection(connection: ServerConnection, remote: RemoteAccount, lastLibrarySync: Long) = store.edit { p ->
+        p[Keys.SERVER_URL] = connection.url
+        p[Keys.SERVER_TOKEN] = connection.token
+        p[Keys.STEAM_ID] = remote.steamId
+        p[Keys.PERSONA] = remote.personaName
+        p.setOrRemove(Keys.AVATAR, remote.avatarUrl)
+        p.setOrRemove(Keys.PROFILE, remote.profileUrl)
+        if (lastLibrarySync > 0) p[Keys.LAST_SYNC] = lastLibrarySync
+    }
+
+    suspend fun updateRemoteProfile(remote: RemoteAccount, lastLibrarySync: Long) = store.edit { p ->
+        if (p[Keys.SERVER_URL].isNullOrBlank() || p[Keys.SERVER_TOKEN].isNullOrBlank()) return@edit
+        p[Keys.STEAM_ID] = remote.steamId
+        p[Keys.PERSONA] = remote.personaName
+        p.setOrRemove(Keys.AVATAR, remote.avatarUrl)
+        p.setOrRemove(Keys.PROFILE, remote.profileUrl)
+        if (lastLibrarySync > 0) p[Keys.LAST_SYNC] = lastLibrarySync
+    }
+
+    suspend fun clearServerConnection() = store.edit { p ->
+        p.remove(Keys.SERVER_URL)
+        p.remove(Keys.SERVER_TOKEN)
+    }
+
+    suspend fun hasLocalApiKey(): Boolean = !store.data.first()[Keys.API_KEY].isNullOrBlank()
 
     suspend fun setAutoProtonDb(enabled: Boolean) = store.edit { it[Keys.AUTO_PROTON] = enabled }
     suspend fun setAutoHltb(enabled: Boolean) = store.edit { it[Keys.AUTO_HLTB] = enabled }

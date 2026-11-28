@@ -1,5 +1,16 @@
 package dev.steamshelf.server
 
+import dev.steamshelf.data.hltb.HltbGame
+import dev.steamshelf.data.server.GameDetailsResponse
+import dev.steamshelf.data.server.HltbAction
+import dev.steamshelf.data.server.HltbResponse
+import dev.steamshelf.data.server.HltbUpdate
+import dev.steamshelf.data.server.ImportedGameOverride
+import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.UserOverridesImport
+import dev.steamshelf.model.Account
+import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.fake.FakeBackend
@@ -11,12 +22,17 @@ import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.parameters
+import kotlinx.serialization.builtins.ListSerializer
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.delay
@@ -343,5 +359,149 @@ class ServerTest {
         assertEquals(null, container.settings.account.first())
         assertTrue(container.repository.items.first().isEmpty())
         assertEquals("/login", client.get("/").headers[HttpHeaders.Location])
+    }
+
+    @Test
+    fun `mobile API exposes the library, saves edits shared with web, and respects token revocation`() = app {
+        val web = browser()
+        web.setUpOwner()
+        web.submitForm("/settings/libraries/gog", parameters { append("games", "The Witcher\t90") })
+        val gogId = container.repository.items.first().single { it.source == LibrarySource.GOG }.appId
+
+        // Unauthenticated API requests get 401 rather than a redirect to /login.
+        val api = createClient { followRedirects = false }
+        assertEquals(HttpStatusCode.Unauthorized, api.get("/api/v1/library").status)
+
+        // Create an access token from Settings; shown once in the HTML response.
+        val tokenPage = web.post("/settings/api-token").bodyAsText()
+        val token = Regex("""id="api-token-value"[^>]*><code>([^<]+)</code>""").find(tokenPage)!!.groupValues[1]
+        assertFalse(web.get("/settings").bodyAsText().contains(token))
+
+        val libraryResponse = api.get("/api/v1/library") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.OK, libraryResponse.status)
+        val rawBody = libraryResponse.bodyAsText()
+        assertFalse("API response must never leak the Steam Web API key", rawBody.contains(SampleLibrary.API_KEY))
+        val snapshot = container.json.decodeFromString(LibrarySnapshot.serializer(), rawBody)
+        assertEquals(SampleLibrary.STEAM_ID, snapshot.account.steamId)
+        assertEquals(4, snapshot.games.size)
+        assertTrue(snapshot.games.any { it.appId == gogId && it.name == "The Witcher" })
+
+        // Updating status from mobile API updates the shared repository and is visible in the web app.
+        val statusRes = api.put("/api/v1/games/367520/status") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(PlayStatusUpdate.serializer(), PlayStatusUpdate(PlayStatus.FINISHED)))
+        }
+        assertEquals(HttpStatusCode.NoContent, statusRes.status)
+        assertEquals(PlayStatus.FINISHED, container.repository.items.first().single { it.appId == 367520 }.status)
+        assertTrue(web.get("/?play=beaten").bodyAsText().contains("Hollow Knight"))
+
+        // Cross-site API write is still blocked.
+        val crossSite = api.put("/api/v1/games/367520/status") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(HttpHeaders.Origin, "https://evil.example")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(PlayStatusUpdate.serializer(), PlayStatusUpdate(PlayStatus.DROPPED)))
+        }
+        assertEquals(HttpStatusCode.Forbidden, crossSite.status)
+
+        // HLTB search and manual pick via API.
+        val searchBody = api.get("/api/v1/hltb/search?q=Hollow") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }.bodyAsText()
+        val hits = container.json.decodeFromString(ListSerializer(HltbGame.serializer()), searchBody)
+        assertTrue(hits.isNotEmpty())
+        val hltbRes = api.put("/api/v1/games/367520/hltb") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(HltbUpdate.serializer(), HltbUpdate(HltbAction.PICK, hits.first())))
+        }
+        assertEquals(HttpStatusCode.OK, hltbRes.status)
+        val updatedHltb = container.json.decodeFromString(HltbResponse.serializer(), hltbRes.bodyAsText()).hltb
+        assertTrue(updatedHltb?.manual == true)
+
+        // Ensure-details and trigger sync endpoints.
+        val ensureRes = api.post("/api/v1/games/620/ensure-details") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.OK, ensureRes.status)
+        assertTrue(container.json.decodeFromString(GameDetailsResponse.serializer(), ensureRes.bodyAsText()).store != null)
+
+        assertEquals(
+            HttpStatusCode.Accepted,
+            api.post("/api/v1/sync") { header(HttpHeaders.Authorization, "Bearer $token") }.status,
+        )
+
+        // Merging mobile overrides preserves existing server status/manual HLTB and adds missing ones.
+        val mergeRes = api.post("/api/v1/overrides/merge") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(
+                container.json.encodeToString(
+                    UserOverridesImport.serializer(),
+                    UserOverridesImport(
+                        statuses = mapOf(367520 to PlayStatus.DROPPED, 620 to PlayStatus.HIDDEN),
+                        manualHltb = listOf(HltbInfo(appId = 620, fetchedAt = 1_000, manual = true)),
+                        imported = listOf(ImportedGameOverride(LibrarySource.GOG, "The Witcher", status = PlayStatus.FINISHED)),
+                    ),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.OK, mergeRes.status)
+        val merged = container.json.decodeFromString(LibrarySnapshot.serializer(), mergeRes.bodyAsText())
+        assertEquals(PlayStatus.FINISHED, merged.statuses[367520]) // server wins
+        assertEquals(PlayStatus.HIDDEN, merged.statuses[620]) // merged from mobile
+        assertEquals(PlayStatus.FINISHED, merged.statuses[gogId]) // matched imported game by source + name
+        assertTrue(merged.hltb.single { it.appId == 620 }.manual)
+
+        // Revoking the token immediately blocks API access.
+        assertEquals(HttpStatusCode.OK, web.post("/settings/api-token/revoke").status)
+        assertEquals(
+            HttpStatusCode.Unauthorized,
+            api.get("/api/v1/library") { header(HttpHeaders.Authorization, "Bearer $token") }.status,
+        )
+    }
+
+    @Test
+    fun `mobile API refuses plain HTTP when allowHttp is false`() {
+        container.close()
+        container = ServerContainer(ServerConfig(dataDir = tmp.newFolder(), allowHttp = false), httpClient = FakeBackend.routingClient(steam))
+        runBlocking { container.settings.setAutoHltb(false) }
+        app {
+            val proxied: io.ktor.client.request.HttpRequestBuilder.() -> Unit = {
+                header(HttpHeaders.Host, "raspberrypi.tail1234.ts.net")
+                header("X-Forwarded-Host", "raspberrypi.tail1234.ts.net")
+                header("X-Forwarded-Proto", "https")
+            }
+            val token = runBlocking {
+                container.settings.saveAccount(Account(SampleLibrary.STEAM_ID, SampleLibrary.API_KEY, "Player", null, null))
+                container.serverSettings.generateApiToken()
+            }
+
+            val api = createClient { followRedirects = false }
+            assertEquals(
+                HttpStatusCode.Unauthorized,
+                api.get("/api/v1/library") { header(HttpHeaders.Authorization, "Bearer $token") }.status,
+            )
+            assertEquals(
+                HttpStatusCode.OK,
+                api.get("/api/v1/library") {
+                    proxied()
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }.status,
+            )
+            // Before the server has completed its initial Steam sync, override merge returns 503 so clients keep local overrides.
+            assertEquals(
+                HttpStatusCode.ServiceUnavailable,
+                api.post("/api/v1/overrides/merge") {
+                    proxied()
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(container.json.encodeToString(UserOverridesImport.serializer(), UserOverridesImport(statuses = mapOf(367520 to PlayStatus.FINISHED))))
+                }.status,
+            )
+        }
     }
 }

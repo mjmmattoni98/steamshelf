@@ -1,0 +1,417 @@
+package dev.steamshelf.data
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.steamshelf.data.hltb.HltbApi
+import dev.steamshelf.data.hltb.HltbGame
+import dev.steamshelf.data.protondb.ProtonDbApi
+import dev.steamshelf.data.server.GameDetailsResponse
+import dev.steamshelf.data.server.HltbAction
+import dev.steamshelf.data.server.HltbResponse
+import dev.steamshelf.data.server.HltbUpdate
+import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.RemoteAccount
+import dev.steamshelf.data.server.ServerApi
+import dev.steamshelf.data.server.ServerApiException
+import dev.steamshelf.data.server.ServerUrl
+import dev.steamshelf.data.server.UserOverridesImport
+import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.model.Account
+import dev.steamshelf.model.HltbInfo
+import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.OwnedGame
+import dev.steamshelf.model.PlayStatus
+import dev.steamshelf.model.StoreInfo
+import dev.steamshelf.model.SyncProblem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class ServerSyncTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val server = MockWebServer()
+    private val http = OkHttpClient()
+    private val dataStoreScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private lateinit var settings: SettingsStore
+    private lateinit var cacheDir: File
+    private var now = 1_800_000_000_000L
+
+    @Before
+    fun setUp() {
+        server.start()
+        cacheDir = tmp.root.resolve("library-cache")
+        settings = SettingsStore(
+            PreferenceDataStoreFactory.create(scope = dataStoreScope) { tmp.root.resolve("settings.preferences_pb") },
+            testJson,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        dataStoreScope.cancel()
+        server.close()
+    }
+
+    @Test
+    fun `server URL normalization enforces HTTPS except for loopback`() {
+        assertEquals("https://pi.tailnet.ts.net", ServerUrl.normalize("pi.tailnet.ts.net/"))
+        assertEquals("https://pi.tailnet.ts.net:8443", ServerUrl.normalize("https://pi.tailnet.ts.net:8443/"))
+        assertEquals("http://localhost:8080", ServerUrl.normalize("http://localhost:8080/"))
+        assertEquals("http://127.0.0.1:8080", ServerUrl.normalize("http://127.0.0.1:8080"))
+        assertNull(ServerUrl.normalize("http://pi.tailnet.ts.net"))
+        assertNull(ServerUrl.normalize("https://user:pass@pi.tailnet.ts.net"))
+        assertNull(ServerUrl.normalize("https://pi.tailnet.ts.net?foo=bar"))
+        assertNull(ServerUrl.normalize("   "))
+    }
+
+    @Test
+    fun `fresh server connect loads library, caches offline, and syncs mutations`() = runTest {
+        val requests = CopyOnWriteArrayList<String>()
+        var failNext = false
+        val remoteSnapshot = LibrarySnapshot(
+            account = RemoteAccount(steamId = "76561198000000001", personaName = "PiPlayer"),
+            games = listOf(
+                OwnedGame(appId = 10, name = "Hollow Knight", playtimeForever = 120),
+                OwnedGame(appId = -1, name = "Alan Wake 2", playtimeForever = 0, source = LibrarySource.EPIC_GAMES, playtimeKnown = false),
+            ),
+            store = listOf(StoreInfo(appId = 10, fetchedAt = now, linux = true)),
+            statuses = mapOf(10 to PlayStatus.FINISHED),
+            tagNames = mapOf(1 to "Indie"),
+            lastLibrarySync = now - 5_000,
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += "${request.method} ${request.target}"
+                if (request.headers["Authorization"] != "Bearer secret-token") {
+                    return MockResponse(code = 401)
+                }
+                if (failNext) return MockResponse(code = 503)
+                return when {
+                    request.method == "GET" && request.target == "/api/v1/library" ->
+                        MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), remoteSnapshot))
+                    request.method == "PUT" && request.target == "/api/v1/games/10/status" -> {
+                        val update = testJson.decodeFromString(PlayStatusUpdate.serializer(), request.body!!.utf8())
+                        assertEquals(PlayStatus.DROPPED, update.status)
+                        MockResponse(code = 204)
+                    }
+                    request.method == "PUT" && request.target == "/api/v1/games/10/hltb" -> {
+                        val update = testJson.decodeFromString(HltbUpdate.serializer(), request.body!!.utf8())
+                        assertEquals(HltbAction.NONE, update.action)
+                        val info = HltbInfo(appId = 10, fetchedAt = now, manual = true)
+                        MockResponse(code = 200, body = testJson.encodeToString(HltbResponse.serializer(), HltbResponse(info)))
+                    }
+                    request.method == "GET" && request.target.startsWith("/api/v1/hltb/search") ->
+                        MockResponse(code = 200, body = testJson.encodeToString(ListSerializer(HltbGame.serializer()), listOf(HltbGame(id = 42, name = "Hollow Knight"))))
+                    request.method == "POST" && request.target == "/api/v1/games/-1/ensure-details" -> {
+                        val info = HltbInfo(appId = -1, fetchedAt = now, hltbId = 99, name = "Alan Wake 2", mainSeconds = 60_000)
+                        MockResponse(code = 200, body = testJson.encodeToString(GameDetailsResponse.serializer(), GameDetailsResponse(hltb = info)))
+                    }
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val repo = newRepository()
+        val baseUrl = server.url("").toString().trimEnd('/')
+        repo.connectToServer(baseUrl, "secret-token")
+
+        assertEquals(baseUrl, settings.serverConnection.first()?.url)
+        assertEquals("PiPlayer", settings.account.first()?.personaName)
+        assertEquals("", settings.account.first()?.apiKey)
+        assertEquals(2, repo.items.first().size)
+        assertEquals(PlayStatus.FINISHED, repo.items.first().single { it.appId == 10 }.status)
+
+        repo.setPlayStatus(10, PlayStatus.DROPPED)
+        assertEquals(PlayStatus.DROPPED, repo.items.first().single { it.appId == 10 }.status)
+
+        repo.setNoHltbMatch(10)
+        assertTrue(repo.items.first().single { it.appId == 10 }.hltb?.manual == true)
+
+        assertEquals(listOf(42), repo.searchHltb("Hollow").map { it.id })
+
+        repo.ensureDetails(-1)
+        assertEquals(99, repo.items.first().single { it.appId == -1 }.hltb?.hltbId)
+
+        // When offline, refresh keeps cached library and reports LibraryNotRefreshed,
+        // and status writes fail without mutating local state.
+        failNext = true
+        repo.runSync(force = false)
+        assertTrue(repo.sync.value.error is SyncProblem.LibraryNotRefreshed)
+        assertEquals(2, repo.items.first().size)
+
+        var failed = false
+        try {
+            repo.setPlayStatus(10, PlayStatus.HIDDEN)
+        } catch (e: ServerApiException) {
+            failed = e.reason == ServerApiException.Reason.HTTP_ERROR
+        }
+        assertTrue(failed)
+        assertEquals(PlayStatus.DROPPED, repo.items.first().single { it.appId == 10 }.status)
+
+        // Disconnecting without a local API key signs out cleanly.
+        repo.disconnectFromServer()
+        assertNull(settings.serverConnection.first())
+        assertNull(settings.account.first())
+        assertTrue(repo.items.first().isEmpty())
+    }
+
+    @Test
+    fun `connecting from standalone mode merges local statuses and manual HLTB matches`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "LocalUser", null, null))
+        val repo = newRepository()
+        repo.awaitLoaded()
+        repo.setPlayStatus(10, PlayStatus.FINISHED)
+        repo.setNoHltbMatch(10)
+        repo.importLibrary(LibrarySource.GOG, "The Witcher")
+        val localGogId = repo.items.first().single { it.source == LibrarySource.GOG }.appId
+        repo.setPlayStatus(localGogId, PlayStatus.DROPPED)
+
+        var receivedOverrides: UserOverridesImport? = null
+        val initialSnapshot = LibrarySnapshot(
+            account = RemoteAccount(steamId = "76561198000000001", personaName = "PiUser"),
+            games = listOf(
+                OwnedGame(appId = 10, name = "Hollow Knight"),
+                OwnedGame(appId = -5, name = "The Witcher", source = LibrarySource.GOG, playtimeKnown = false),
+            ),
+        )
+        val mergedSnapshot = initialSnapshot.copy(
+            statuses = mapOf(10 to PlayStatus.FINISHED, -5 to PlayStatus.DROPPED),
+            hltb = listOf(HltbInfo(appId = 10, fetchedAt = now, manual = true)),
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.target == "/api/v1/library" ->
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), initialSnapshot))
+                request.method == "POST" && request.target == "/api/v1/overrides/merge" -> {
+                    receivedOverrides = testJson.decodeFromString(UserOverridesImport.serializer(), request.body!!.utf8())
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), mergedSnapshot))
+                }
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        val baseUrl = server.url("").toString().trimEnd('/')
+        repo.connectToServer(baseUrl, "tok")
+
+        val overrides = receivedOverrides
+        assertNotNull(overrides)
+        assertEquals(mapOf(10 to PlayStatus.FINISHED), overrides!!.statuses)
+        assertEquals(listOf(10), overrides.manualHltb.map { it.appId })
+        assertEquals(1, overrides.imported.size)
+        assertEquals("The Witcher", overrides.imported.single().name)
+        assertEquals(PlayStatus.DROPPED, overrides.imported.single().status)
+
+        // Connected library shows the server's authoritative IDs (no duplicate local imported games).
+        assertEquals(setOf(10, -5), repo.items.first().map { it.appId }.toSet())
+        assertEquals(PlayStatus.DROPPED, repo.items.first().single { it.appId == -5 }.status)
+
+        // Disconnecting with a local API key returns to standalone mode instead of signing out.
+        repo.disconnectFromServer()
+        assertNull(settings.serverConnection.first())
+        assertNotNull(settings.account.first())
+        assertFalse(repo.items.first().any { it.appId == -5 })
+    }
+
+    @Test
+    fun `connecting keeps local overrides if server rejects merge before initial sync`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "LocalUser", null, null))
+        val repo = newRepository()
+        repo.awaitLoaded()
+        repo.setPlayStatus(10, PlayStatus.FINISHED)
+
+        val emptyInitial = LibrarySnapshot(account = RemoteAccount(steamId = "76561198000000001", personaName = "PiUser"))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.target == "/api/v1/library" ->
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), emptyInitial))
+                request.method == "POST" && request.target == "/api/v1/overrides/merge" ->
+                    MockResponse(code = 503)
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        val baseUrl = server.url("").toString().trimEnd('/')
+        var failed = false
+        try {
+            repo.connectToServer(baseUrl, "tok")
+        } catch (e: ServerApiException) {
+            failed = e.reason == ServerApiException.Reason.HTTP_ERROR && e.detail == "503"
+        }
+        assertTrue(failed)
+        assertNull(settings.serverConnection.first())
+        assertEquals(mapOf(10 to PlayStatus.FINISHED), repo.exportUserOverrides().statuses)
+    }
+
+    @Test
+    fun `connecting to a server for a different Steam account is refused without altering local account`() = runTest {
+        val local = Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "AccountA", null, null)
+        settings.saveAccount(local)
+        val repo = newRepository()
+        repo.awaitLoaded()
+
+        val otherAccountSnapshot = LibrarySnapshot(
+            account = RemoteAccount(steamId = "76561198000000999", personaName = "AccountB"),
+            games = listOf(OwnedGame(appId = 10, name = "Hollow Knight")),
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), otherAccountSnapshot))
+        }
+
+        val baseUrl = server.url("").toString().trimEnd('/')
+        var mismatch = false
+        try {
+            repo.connectToServer(baseUrl, "tok")
+        } catch (e: ServerApiException) {
+            mismatch = e.reason == ServerApiException.Reason.ACCOUNT_MISMATCH
+        }
+        assertTrue(mismatch)
+        assertNull(settings.serverConnection.first())
+        assertEquals(local, settings.account.first())
+    }
+
+    @Test
+    fun `concurrent library pull does not overwrite a newer remote status edit`() = runTest {
+        val pullStarted = CountDownLatch(1)
+        val allowPullToFinish = CountDownLatch(1)
+        var serverStatus: PlayStatus? = null
+        var pullCount = 0
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.target == "/api/v1/library" -> {
+                    val currentPull = ++pullCount
+                    val snapshot = LibrarySnapshot(
+                        account = RemoteAccount(steamId = "76561198000000001", personaName = "PiPlayer"),
+                        games = listOf(OwnedGame(appId = 10, name = "Hollow Knight")),
+                        statuses = serverStatus?.let { mapOf(10 to it) } ?: emptyMap(),
+                    )
+                    if (currentPull == 2) {
+                        pullStarted.countDown()
+                        allowPullToFinish.await(5, TimeUnit.SECONDS)
+                    }
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), snapshot))
+                }
+                request.method == "PUT" && request.target == "/api/v1/games/10/status" -> {
+                    val update = testJson.decodeFromString(PlayStatusUpdate.serializer(), request.body!!.utf8())
+                    serverStatus = update.status
+                    MockResponse(code = 204)
+                }
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        val repo = newRepository()
+        val baseUrl = server.url("").toString().trimEnd('/')
+        repo.connectToServer(baseUrl, "tok")
+
+        val pullJob = launch(Dispatchers.IO) { repo.runSync(force = false) }
+        assertTrue(pullStarted.await(5, TimeUnit.SECONDS))
+        val editJob = launch(Dispatchers.IO) { repo.setPlayStatus(10, PlayStatus.FINISHED) }
+        // Even after a brief delay, the edit must wait for the in-flight pull rather than completing first and getting clobbered.
+        Thread.sleep(50)
+        allowPullToFinish.countDown()
+        pullJob.join()
+        editJob.join()
+
+        assertEquals(PlayStatus.FINISHED, serverStatus)
+        assertEquals(PlayStatus.FINISHED, repo.items.first().single { it.appId == 10 }.status)
+    }
+
+    @Test
+    fun `mergeUserOverrides refuses merge when lastLibrarySync is set but owned games cache is empty`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "PiUser", null, null))
+        settings.setLastLibrarySync(now)
+        val repo = newRepository()
+        assertFalse(repo.mergeUserOverrides(UserOverridesImport(statuses = mapOf(10 to PlayStatus.FINISHED))))
+    }
+
+    @Test
+    fun `reconnecting with a new token while a status edit is in flight does not overwrite the edit`() = runTest {
+        val reconnectFetchStarted = CountDownLatch(1)
+        val allowReconnectFetchToFinish = CountDownLatch(1)
+        var serverStatus: PlayStatus? = null
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.target == "/api/v1/library" -> {
+                    val snapshot = LibrarySnapshot(
+                        account = RemoteAccount(steamId = "76561198000000001", personaName = "PiPlayer"),
+                        games = listOf(OwnedGame(appId = 10, name = "Hollow Knight")),
+                        statuses = serverStatus?.let { mapOf(10 to it) } ?: emptyMap(),
+                    )
+                    if (request.headers["Authorization"] == "Bearer tok-2") {
+                        reconnectFetchStarted.countDown()
+                        allowReconnectFetchToFinish.await(5, TimeUnit.SECONDS)
+                    }
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), snapshot))
+                }
+                request.method == "PUT" && request.target == "/api/v1/games/10/status" -> {
+                    val update = testJson.decodeFromString(PlayStatusUpdate.serializer(), request.body!!.utf8())
+                    serverStatus = update.status
+                    MockResponse(code = 204)
+                }
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        val repo = newRepository()
+        val baseUrl = server.url("").toString().trimEnd('/')
+        repo.connectToServer(baseUrl, "tok-1")
+
+        val reconnectJob = launch(Dispatchers.IO) { repo.connectToServer(baseUrl, "tok-2") }
+        assertTrue(reconnectFetchStarted.await(5, TimeUnit.SECONDS))
+        val editJob = launch(Dispatchers.IO) { repo.setPlayStatus(10, PlayStatus.FINISHED) }
+        Thread.sleep(50)
+        allowReconnectFetchToFinish.countDown()
+        reconnectJob.join()
+        editJob.join()
+
+        assertEquals("tok-2", settings.serverConnection.first()?.token)
+        assertEquals(PlayStatus.FINISHED, serverStatus)
+        assertEquals(PlayStatus.FINISHED, repo.items.first().single { it.appId == 10 }.status)
+    }
+
+    private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(
+        steam = SteamApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+        protonDb = ProtonDbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+        hltb = HltbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+        cache = CacheStore(cacheDir, testJson),
+        settings = settings,
+        scope = backgroundScope,
+        clock = { now },
+        launcher = object : SyncLauncher {
+            override fun start(force: Boolean) {}
+            override fun stop() {}
+        },
+        serverApi = ServerApi(http, testJson),
+    )
+}

@@ -1,5 +1,6 @@
 package dev.steamshelf.server
 
+import dev.steamshelf.server.routes.apiRoutes
 import dev.steamshelf.server.routes.gameRoutes
 import dev.steamshelf.server.routes.libraryRoutes
 import dev.steamshelf.server.routes.settingsRoutes
@@ -66,17 +67,29 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
     install(StatusPages) {
         exception<Throwable> { call, cause ->
             call.application.environment.log.error("Request failed: ${call.request.path()}", cause)
-            if (call.request.header("HX-Request") == "true") {
-                call.respondText("Something went wrong.", status = HttpStatusCode.InternalServerError)
-            } else {
-                val chrome = call.pageChrome(container)
-                call.respondHtmlPage(HttpStatusCode.InternalServerError) {
-                    errorPage(chrome, "Something went wrong", "The server couldn't show this page. Check its logs, then try again.")
+            when {
+                call.request.path().startsWith("/api/") -> {
+                    call.respondText(
+                        """{"error":"Something went wrong."}""",
+                        ContentType.Application.Json,
+                        HttpStatusCode.InternalServerError,
+                    )
+                }
+                call.request.header("HX-Request") == "true" -> {
+                    call.respondText("Something went wrong.", status = HttpStatusCode.InternalServerError)
+                }
+                else -> {
+                    val chrome = call.pageChrome(container)
+                    call.respondHtmlPage(HttpStatusCode.InternalServerError) {
+                        errorPage(chrome, "Something went wrong", "The server couldn't show this page. Check its logs, then try again.")
+                    }
                 }
             }
         }
         status(HttpStatusCode.NotFound) { call, _ ->
-            if (call.request.header("HX-Request") == "true") return@status call.respond(HttpStatusCode.NotFound)
+            if (call.request.header("HX-Request") == "true" || call.request.path().startsWith("/api/")) {
+                return@status call.respond(HttpStatusCode.NotFound)
+            }
             val chrome = call.pageChrome(container)
             call.respondHtmlPage(HttpStatusCode.NotFound) { errorPage(chrome, "Page not found", "There's nothing at this address.") }
         }
@@ -99,6 +112,10 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
         authRoutes(container) { PageChrome(assetVersion = BuildInfo.assetVersion) }
 
         authenticate(SETUP_AUTH) { setupRoutes(container, chrome) }
+
+        authenticate(API_AUTH) {
+            apiRoutes(container)
+        }
 
         authenticate(OWNER_AUTH) {
             libraryRoutes(container, chrome)

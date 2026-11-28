@@ -34,6 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +72,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
     val context = LocalContext.current
     var showWebLogin by rememberSaveable { mutableStateOf(false) }
     var keyVisible by rememberSaveable { mutableStateOf(false) }
+    var tokenVisible by rememberSaveable { mutableStateOf(false) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -97,82 +101,148 @@ fun LoginScreen(viewModel: LoginViewModel) {
                 modifier = Modifier.widthIn(max = 480.dp),
             )
 
-            StepCard(number = 1, title = stringResource(R.string.login_step_account)) {
-                if (state.signedInViaSteam) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.login_signed_in_via_steam), style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                state.steamIdInput,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+            SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+                SegmentedButton(
+                    selected = state.mode == LoginMode.STEAM,
+                    onClick = { viewModel.onModeChange(LoginMode.STEAM) },
+                    enabled = !state.busy,
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                ) { Text(stringResource(R.string.login_mode_steam)) }
+                SegmentedButton(
+                    selected = state.mode == LoginMode.SERVER,
+                    onClick = { viewModel.onModeChange(LoginMode.SERVER) },
+                    enabled = !state.busy,
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                ) { Text(stringResource(R.string.login_mode_server)) }
+            }
+
+            if (state.mode == LoginMode.STEAM) {
+                StepCard(number = 1, title = stringResource(R.string.login_step_account)) {
+                    if (state.signedInViaSteam) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.login_signed_in_via_steam), style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    state.steamIdInput,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { viewModel.onSteamIdChange("") }) { Text(stringResource(R.string.change)) }
                         }
-                        TextButton(onClick = { viewModel.onSteamIdChange("") }) { Text(stringResource(R.string.change)) }
-                    }
-                } else {
-                    Button(
-                        onClick = { showWebLogin = true },
-                        enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
-                        Spacer(Modifier.size(8.dp))
-                        Text(stringResource(R.string.login_sign_in_with_steam))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        HorizontalDivider(Modifier.weight(1f))
-                        Text(
-                            stringResource(R.string.login_or_enter_it),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                    } else {
+                        Button(
+                            onClick = { showWebLogin = true },
+                            enabled = !state.busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text(stringResource(R.string.login_sign_in_with_steam))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            HorizontalDivider(Modifier.weight(1f))
+                            Text(
+                                stringResource(R.string.login_or_enter_it),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                            HorizontalDivider(Modifier.weight(1f))
+                        }
+                        OutlinedTextField(
+                            value = state.steamIdInput,
+                            onValueChange = viewModel::onSteamIdChange,
+                            label = { Text(stringResource(R.string.login_steam_id_label)) },
+                            placeholder = { Text(stringResource(R.string.login_steam_id_placeholder)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        HorizontalDivider(Modifier.weight(1f))
+                    }
+                }
+
+                StepCard(number = 2, title = stringResource(R.string.login_step_key)) {
+                    Text(
+                        stringResource(R.string.login_key_explanation),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = { openUrl(context, API_KEY_PAGE) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text(stringResource(R.string.login_get_key))
                     }
                     OutlinedTextField(
-                        value = state.steamIdInput,
-                        onValueChange = viewModel::onSteamIdChange,
-                        label = { Text(stringResource(R.string.login_steam_id_label)) },
-                        placeholder = { Text(stringResource(R.string.login_steam_id_placeholder)) },
+                        value = state.apiKey,
+                        onValueChange = viewModel::onApiKeyChange,
+                        label = { Text(stringResource(R.string.login_key_label)) },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { viewModel.connect() }),
+                        trailingIcon = {
+                            IconButton(onClick = { keyVisible = !keyVisible }) {
+                                Icon(
+                                    if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = stringResource(if (keyVisible) R.string.login_hide_key else R.string.login_show_key),
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
-
-            StepCard(number = 2, title = stringResource(R.string.login_step_key)) {
-                Text(
-                    stringResource(R.string.login_key_explanation),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(onClick = { openUrl(context, API_KEY_PAGE) }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(R.string.login_get_key))
+            } else {
+                Card(
+                    modifier = Modifier
+                        .widthIn(max = 480.dp)
+                        .fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            stringResource(R.string.login_server_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            stringResource(R.string.login_server_explanation),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = state.serverUrl,
+                            onValueChange = viewModel::onServerUrlChange,
+                            label = { Text(stringResource(R.string.login_server_url_label)) },
+                            placeholder = { Text(stringResource(R.string.login_server_url_placeholder)) },
+                            singleLine = true,
+                            enabled = !state.busy,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = state.serverToken,
+                            onValueChange = viewModel::onServerTokenChange,
+                            label = { Text(stringResource(R.string.login_server_token_label)) },
+                            singleLine = true,
+                            enabled = !state.busy,
+                            visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { viewModel.connectToServer() }),
+                            trailingIcon = {
+                                IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                                    Icon(
+                                        if (tokenVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = stringResource(if (tokenVisible) R.string.login_hide_key else R.string.login_show_key),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
-                OutlinedTextField(
-                    value = state.apiKey,
-                    onValueChange = viewModel::onApiKeyChange,
-                    label = { Text(stringResource(R.string.login_key_label)) },
-                    singleLine = true,
-                    visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { viewModel.connect() }),
-                    trailingIcon = {
-                        IconButton(onClick = { keyVisible = !keyVisible }) {
-                            Icon(
-                                if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = stringResource(if (keyVisible) R.string.login_hide_key else R.string.login_show_key),
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
 
             state.error?.let {
@@ -185,9 +255,14 @@ fun LoginScreen(viewModel: LoginViewModel) {
                 )
             }
 
+            val canConnect = if (state.mode == LoginMode.STEAM) {
+                state.steamIdInput.isNotBlank() && state.apiKey.isNotBlank()
+            } else {
+                state.serverUrl.isNotBlank() && state.serverToken.isNotBlank()
+            }
             Button(
-                onClick = viewModel::connect,
-                enabled = !state.busy && state.steamIdInput.isNotBlank() && state.apiKey.isNotBlank(),
+                onClick = { if (state.mode == LoginMode.STEAM) viewModel.connect() else viewModel.connectToServer() },
+                enabled = !state.busy && canConnect,
                 modifier = Modifier
                     .widthIn(max = 480.dp)
                     .fillMaxWidth()
@@ -201,7 +276,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
             }
 
             Text(
-                stringResource(R.string.login_key_privacy),
+                stringResource(if (state.mode == LoginMode.STEAM) R.string.login_key_privacy else R.string.login_server_privacy),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
