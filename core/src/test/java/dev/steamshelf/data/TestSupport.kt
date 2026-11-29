@@ -20,3 +20,11 @@ val MockWebServer.baseUrl: String get() = url("/").toString().trimEnd('/')
 
 fun jsonResponse(body: String, code: Int = 200) =
     MockResponse(code, headersOf("Content-Type", "application/json"), body)
+
+/** A Steam sign-in token (an unsigned JWT is enough: the app only reads which account it belongs to). */
+fun testSignInToken(steamId: String): String {
+    val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
+    val header = encoder.encodeToString("""{"typ":"JWT","alg":"EdDSA"}""".toByteArray())
+    val payload = encoder.encodeToString("""{"iss":"r:1","sub":"$steamId","aud":["web:store"]}""".toByteArray())
+    return "$header.$payload.signature"
+}

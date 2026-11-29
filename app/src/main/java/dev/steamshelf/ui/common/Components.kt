@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Info
@@ -136,13 +137,21 @@ object Palette {
     }
 }
 
-/** ProtonDB tier or native Linux; [labelFormat] wraps the label, e.g. "ProtonDB %1$s". */
+/** Where a game comes from when it isn't your own Steam copy: another platform, or your Steam Family. */
 @Composable
-fun LibrarySourcePill(source: LibrarySource) {
-    if (source.isSteam) return
-    Pill(source.label, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
+fun LibrarySourcePill(source: LibrarySource, familyShared: Boolean = false) {
+    when {
+        familyShared -> Pill(
+            stringResource(R.string.family_badge),
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            icon = Icons.Default.Groups,
+        )
+        !source.isSteam -> Pill(source.label, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
+    }
 }
 
+/** ProtonDB tier or native Linux; [labelFormat] wraps the label, e.g. "ProtonDB %1$s". */
 @Composable
 fun ProtonPill(tier: ProtonTier?, linuxNative: Boolean, modifier: Modifier = Modifier, @StringRes labelFormat: Int? = null) {
     @Composable

@@ -3,6 +3,7 @@ package dev.steamshelf.server.routes
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.server.CreateListRequest
+import dev.steamshelf.data.server.FamilyImportRequest
 import dev.steamshelf.data.server.GameDetailsResponse
 import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbResponse
@@ -12,7 +13,9 @@ import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
 import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
+import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.model.GameList
+import dev.steamshelf.server.userMessage
 import dev.steamshelf.server.ServerContainer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -115,6 +118,27 @@ fun Route.apiRoutes(container: ServerContainer) {
             }
             val snapshot = repository.snapshot() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
             call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+        }
+
+        route("/family") {
+            post {
+                val body = call.receiveJson(json, FamilyImportRequest.serializer(), SMALL_BODY_LIMIT) ?: return@post
+                try {
+                    repository.importFamilyLibrary(body.accessToken)
+                } catch (e: SteamApiException) {
+                    return@post call.respondText(e.userMessage(), status = HttpStatusCode.UnprocessableEntity)
+                } catch (_: IllegalStateException) {
+                    return@post call.respond(HttpStatusCode.ServiceUnavailable)
+                }
+                val snapshot = repository.snapshot() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
+                call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+            }
+
+            delete {
+                repository.removeFamilyLibrary()
+                val snapshot = repository.snapshot() ?: return@delete call.respond(HttpStatusCode.ServiceUnavailable)
+                call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+            }
         }
 
         route("/lists") {

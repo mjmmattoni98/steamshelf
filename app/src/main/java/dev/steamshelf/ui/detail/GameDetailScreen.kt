@@ -219,7 +219,7 @@ private fun Header(game: GameItem) {
             Text(byline, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            LibrarySourcePill(game.source)
+            LibrarySourcePill(game.source, game.familyShared)
             ProtonPill(game.protonTier, linuxNative = false, labelFormat = R.string.proton_pill_protondb)
             if (game.linuxNative) ProtonPill(null, linuxNative = true, labelFormat = R.string.proton_pill_linux)
             DeckPill(game.deck)

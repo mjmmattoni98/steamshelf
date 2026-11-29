@@ -38,6 +38,42 @@ class SettingsViewModel(
     val sync: StateFlow<SyncStatus> = repository.sync
     val importedGames = settings.importedGames.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val familyGameCount: StateFlow<Int> = repository.familyGameCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    private val _familyBusy = MutableStateFlow(false)
+    val familyBusy: StateFlow<Boolean> = _familyBusy.asStateFlow()
+
+    /** Fetches the Steam Family library with a sign-in token that's used once and dropped. */
+    fun importFamily(token: String) = viewModelScope.launch {
+        if (!_familyBusy.compareAndSet(expect = false, update = true)) return@launch
+        try {
+            val count = repository.importFamilyLibrary(token)
+            _message.value = if (count == 0) UiText.Res(R.string.family_imported_none)
+            else UiText.Plural(R.plurals.family_imported, count, count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiText.Error(e)
+        } finally {
+            _familyBusy.value = false
+        }
+    }
+
+    fun removeFamily() = viewModelScope.launch {
+        if (!_familyBusy.compareAndSet(expect = false, update = true)) return@launch
+        try {
+            repository.removeFamilyLibrary()
+            _message.value = UiText.Res(R.string.family_removed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiText.Error(e)
+        } finally {
+            _familyBusy.value = false
+        }
+    }
+
     private val _serverBusy = MutableStateFlow(false)
     val serverBusy: StateFlow<Boolean> = _serverBusy.asStateFlow()
 

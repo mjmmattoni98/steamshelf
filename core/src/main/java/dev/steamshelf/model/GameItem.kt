@@ -19,6 +19,7 @@ data class GameItem(
     val appId: Int get() = game.appId
     val name: String get() = game.name
     val source: LibrarySource get() = game.source
+    val familyShared: Boolean get() = game.familyShared
     val searchKey: String = TextNormalizer.normalize(game.name)
 
     val playtimeHours: Double = game.playtimeForever / 60.0

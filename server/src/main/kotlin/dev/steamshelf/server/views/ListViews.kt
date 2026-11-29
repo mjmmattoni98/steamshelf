@@ -128,6 +128,7 @@ private fun FlowContent.listCard(model: ListCardModel) {
                             strong { +item.name }
                             div("pills") {
                                 if (!item.source.isSteam) pill(item.source.label, "neutral")
+                                if (item.familyShared) pill("Family", "neutral")
                                 statusPill(item.status)
                                 hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
                             }

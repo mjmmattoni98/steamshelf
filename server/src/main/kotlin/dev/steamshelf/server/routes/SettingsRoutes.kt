@@ -1,6 +1,7 @@
 package dev.steamshelf.server.routes
 
 import dev.steamshelf.data.LibraryImport
+import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.server.BuildInfo
@@ -100,6 +101,7 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
         keyError: String? = null,
         heroicResult: String? = null,
         newApiToken: String? = null,
+        familyError: String? = null,
     ) {
         if (toast != null) call.response.header("HX-Trigger", hxTrigger(toast = toast))
         val model = SettingsModel(
@@ -115,9 +117,12 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
             heroicResult = heroicResult,
             serverUrl = call.baseUrl(container.config),
             newApiToken = newApiToken,
+            familyCount = repository.familyGameCount.first(),
+            familyError = familyError,
         )
         val chromeValue = call.chrome()
-        call.respondHtmlPage(if (keyError != null) HttpStatusCode.UnprocessableEntity else HttpStatusCode.OK) {
+        val failed = keyError != null || familyError != null
+        call.respondHtmlPage(if (failed) HttpStatusCode.UnprocessableEntity else HttpStatusCode.OK) {
             settingsPage(model, chromeValue)
         }
     }
@@ -183,6 +188,26 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
             repository.removeImportedLibrary(source)
             call.respondRedirect("/settings#platform-libraries")
         }
+    }
+
+    post("/settings/family") {
+        val raw = call.receiveParameters()["token"]?.trim().orEmpty()
+        // Accept the whole page from the token URL as well as the bare token.
+        val token = SteamApi.parseStoreToken(raw) ?: raw
+        if (token.isEmpty()) return@post respondSettings(familyError = "Paste the sign-in token first.")
+        val count = try {
+            repository.importFamilyLibrary(token)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@post respondSettings(familyError = e.userMessage())
+        }
+        respondSettings(toast = if (count == 0) "No shared games found in your Steam Family." else "Imported $count Steam Family ${if (count == 1) "game" else "games"}.")
+    }
+
+    post("/settings/family/remove") {
+        repository.removeFamilyLibrary()
+        respondSettings(toast = "Steam Family games removed.")
     }
 
     post("/settings/sources") {

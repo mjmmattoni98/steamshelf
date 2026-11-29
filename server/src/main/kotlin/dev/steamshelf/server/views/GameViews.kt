@@ -113,6 +113,7 @@ private fun FlowContent.gameHeader(item: GameItem) {
             if (byline.isNotEmpty()) p("byline") { +byline }
             div("pills") {
                 if (!item.source.isSteam) pill(item.source.label, "neutral")
+                if (item.familyShared) pill("Family", "neutral")
                 protonPill(item.protonTier, linuxNative = false) { "ProtonDB $it" }
                 if (item.linuxNative) protonPill(null, linuxNative = true) { "Linux $it" }
                 deckPill(item.deck)

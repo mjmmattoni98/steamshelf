@@ -458,6 +458,7 @@ private fun FlowContent.gameRow(item: GameItem, sortField: SortField, now: Long)
             p("sub") { +subtitle(item, sortField, now) }
             div("pills") {
                 if (!item.source.isSteam) pill(item.source.label, "neutral")
+                if (item.familyShared) pill("Family", "neutral")
                 statusPill(item.status)
                 protonPill(item.protonTier, item.linuxNative)
                 deckPill(item.deck, withPrefix = false)
@@ -476,6 +477,7 @@ private fun FlowContent.gameCell(item: GameItem) {
             steamImage(item.capsuleUrls, "art", alt = item.name)
             div("pills") {
                 if (!item.source.isSteam) pill(item.source.label, "neutral")
+                if (item.familyShared) pill("Family", "neutral")
                 statusPill(item.status)
                 protonPill(item.protonTier, item.linuxNative)
                 hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)

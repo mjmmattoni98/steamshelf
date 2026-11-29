@@ -5,6 +5,7 @@
     <!-- Common -->
     <string name="back">Back</string>
     <string name="close">Close</string>
+    <string name="done">Done</string>
     <string name="cancel">Cancel</string>
     <string name="save">Save</string>
     <string name="change">Change</string>
@@ -381,9 +382,20 @@
     <string name="lists_empty_message">Create a list for the games you want to play next so you always know what to pick up.</string>
     <string name="lists_card_empty">No games in this list yet.</string>
     <string name="lists_add_game">Add game</string>
-    <string name="lists_add_game_title">Add game to %1$s</string>
+    <string name="lists_add_game_title">Add to %1$s</string>
+    <string name="lists_add_games">Add games</string>
     <string name="lists_add_game_search">Search your library</string>
-    <string name="lists_add_game_empty">No matching games left to add.</string>
+    <string name="lists_add_game_empty">No games match your search.</string>
+    <plurals name="lists_in_list">
+        <item quantity="one">%1$s game in this list · tap to add or remove</item>
+        <item quantity="other">%1$s games in this list · tap to add or remove</item>
+    </plurals>
+    <string name="lists_more_actions">More actions for %1$s</string>
+    <string name="lists_game_actions">More actions for %1$s</string>
+    <string name="lists_move_top">Move to top</string>
+    <string name="lists_move_bottom">Move to bottom</string>
+    <string name="lists_stat_left">≈ %1$s left</string>
+    <string name="lists_stat_played">%1$s played</string>
     <string name="lists_open_in_library">Open in library</string>
     <string name="lists_move_up">Move up</string>
     <string name="lists_move_down">Move down</string>
@@ -393,4 +405,27 @@
     <string name="lists_detail_hint">Tap a list to add or remove this game, or create a new list.</string>
     <string name="filter_section_lists">Custom lists</string>
     <string name="filter_lists_all">All games</string>
+
+    <!-- Steam Family -->
+    <string name="family_title">Steam Family</string>
+    <string name="family_hint">Show the games other members of your Steam Family share with you. Steam only lists them for a signed-in session, so you sign in on Steam\'s own page; the app keeps the list, not your password or token.</string>
+    <string name="family_games">Family games</string>
+    <string name="family_none">None imported</string>
+    <string name="family_import">Sign in and import</string>
+    <string name="family_refresh">Refresh</string>
+    <string name="family_remove">Remove</string>
+    <string name="family_remove_title">Remove family games?</string>
+    <string name="family_remove_message">The games shared by your Steam Family leave your library until you import them again. Their statuses and list positions are kept.</string>
+    <string name="family_removed">Steam Family games removed.</string>
+    <string name="family_imported_none">No shared games found in your Steam Family.</string>
+    <plurals name="family_imported">
+        <item quantity="one">Imported %1$d Steam Family game.</item>
+        <item quantity="other">Imported %1$d Steam Family games.</item>
+    </plurals>
+    <string name="family_badge">Family</string>
+    <string name="family_sign_in_title">Steam Family</string>
+    <string name="family_sign_in_hint">Sign in to the Steam store. The window closes by itself once the family library can be read.</string>
+    <string name="error_family_token">Steam didn\'t accept the sign-in. Sign in again and retry.</string>
+    <string name="error_family_wrong_account">You signed in to a different Steam account (%1$s). Sign in with the account this library belongs to.</string>
+    <string name="error_family_not_member">This Steam account isn\'t in a Steam Family.</string>
 </resources>

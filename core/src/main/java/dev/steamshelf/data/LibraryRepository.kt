@@ -44,6 +44,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
@@ -94,6 +96,8 @@ class LibraryRepository(
     private val serverApi: ServerApi? = null,
 ) {
     private val games = MutableStateFlow<List<OwnedGame>>(emptyList())
+    /** Steam Family games last fetched with a sign-in token; merged into [games] on every library sync. */
+    private val familyGames = MutableStateFlow<List<OwnedGame>>(emptyList())
     private val store = MutableStateFlow<Map<Int, StoreInfo>>(emptyMap())
     private val proton = MutableStateFlow<Map<Int, ProtonInfo>>(emptyMap())
     private val hltbTimes = MutableStateFlow<Map<Int, HltbInfo>>(emptyMap())
@@ -108,6 +112,9 @@ class LibraryRepository(
     val tagNames: StateFlow<Map<Int, String>> = _tagNames.asStateFlow()
     val sync: StateFlow<SyncStatus> = _sync.asStateFlow()
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    /** How many Steam Family games are in the library (also when they come from a connected server). */
+    val familyGameCount: Flow<Int> = games.map { list -> list.count { it.familyShared } }.distinctUntilChanged()
 
     private val allGames = combine(games, settings.importedGames, settings.serverConnection) { steamGames, imported, server ->
         if (server != null) steamGames else steamGames + imported
@@ -157,6 +164,7 @@ class LibraryRepository(
 
     private val persisted = listOf(
         Persisted(games, GAMES_FILE, ListSerializer(OwnedGame.serializer())) { it },
+        Persisted(familyGames, FAMILY_FILE, ListSerializer(OwnedGame.serializer())) { it },
         Persisted(store, STORE_FILE, ListSerializer(StoreInfo.serializer())) { it.values.toList() },
         Persisted(proton, PROTON_FILE, ListSerializer(ProtonInfo.serializer())) { it.values.toList() },
         Persisted(hltbTimes, HLTB_FILE, ListSerializer(HltbInfo.serializer())) { it.values.toList() },
@@ -307,8 +315,9 @@ class LibraryRepository(
         val imported = settings.importedGames.first()
         setPhase(SyncPhase.LIBRARY, 0, 0)
         val owned = try {
-            steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames).also { fresh ->
-                games.value = fresh.sortedBy { it.name.lowercase(Locale.ROOT) }
+            val fresh = steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames)
+            withFamily(fresh, familyGames.value).also { merged ->
+                games.value = merged
                 // Persist the owned-games cache before recording lastLibrarySync so a power loss
                 // can't leave a positive sync timestamp with an empty library on restart.
                 flush()
@@ -559,6 +568,53 @@ class LibraryRepository(
         _tagNames.value = snapshot.tagNames
         if (updateProfile) settings.updateRemoteProfile(snapshot.account, snapshot.lastLibrarySync)
         lastRemotePull = clock()
+    }
+
+    /**
+     * Replaces the Steam Family games with the ones shared with the account now. [accessToken] is a
+     * short-lived Steam sign-in token; it's used for this request only and never stored. When connected to
+     * a server, the server fetches and keeps the list. Returns how many family games the library now has.
+     */
+    suspend fun importFamilyLibrary(accessToken: String): Int {
+        awaitLoaded()
+        val server = settings.serverConnection.first()
+        if (server != null) {
+            val api = requireNotNull(serverApi)
+            remoteSyncLock.withLock {
+                val snapshot = api.importFamily(server, accessToken)
+                applyRemoteSnapshot(snapshot, updateProfile = true)
+            }
+            flush()
+            return games.value.count { it.familyShared }
+        }
+        val account = settings.account.first() ?: throw IllegalStateException("Sign in first.")
+        val shared = steam.getFamilySharedGames(accessToken, account.steamId)
+        familyGames.value = shared
+        games.update { current -> withFamily(current.filterNot { it.familyShared }, shared) }
+        flush()
+        // Fetch store details, ratings and times for the new games.
+        requestSyncPass()
+        return games.value.count { it.familyShared }
+    }
+
+    /** Takes the Steam Family games out of the library until they're imported again. */
+    suspend fun removeFamilyLibrary() {
+        awaitLoaded()
+        val server = settings.serverConnection.first()
+        if (server != null) {
+            val api = requireNotNull(serverApi)
+            remoteSyncLock.withLock { applyRemoteSnapshot(api.removeFamily(server), updateProfile = true) }
+        } else {
+            familyGames.value = emptyList()
+            games.update { current -> current.filterNot { it.familyShared } }
+        }
+        flush()
+    }
+
+    /** Owned games plus the family games the account doesn't own itself, sorted by name. */
+    private fun withFamily(owned: List<OwnedGame>, family: List<OwnedGame>): List<OwnedGame> {
+        val ownedIds = owned.mapTo(HashSet()) { it.appId }
+        return (owned + family.filter { it.appId !in ownedIds }).sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
     /** Fetches whatever is missing for one game right away (used by the detail screen). */
@@ -870,6 +926,7 @@ class LibraryRepository(
                 lastRemotePull = 0L
                 persistLock.withLock {
                     games.value = emptyList()
+                    familyGames.value = emptyList()
                     store.value = emptyMap()
                     proton.value = emptyMap()
                     hltbTimes.value = emptyMap()
@@ -1095,6 +1152,7 @@ class LibraryRepository(
 
     private suspend fun loadFromDisk() {
         cache.read(GAMES_FILE, ListSerializer(OwnedGame.serializer()))?.let { games.value = it }
+        cache.read(FAMILY_FILE, ListSerializer(OwnedGame.serializer()))?.let { familyGames.value = it }
         cache.read(STORE_FILE, ListSerializer(StoreInfo.serializer()))?.let { list -> store.value = list.associateBy { it.appId } }
         cache.read(PROTON_FILE, ListSerializer(ProtonInfo.serializer()))?.let { list -> proton.value = list.associateBy { it.appId } }
         cache.read(HLTB_FILE, ListSerializer(HltbInfo.serializer()))?.let { list -> hltbTimes.value = list.associateBy { it.appId } }
@@ -1193,6 +1251,7 @@ class LibraryRepository(
         private const val LISTS_FILE = "lists.json"
         private const val TAGS_FILE = "tags.json"
         private const val TAG_LANGUAGE_FILE = "tags-language.json"
+        private const val FAMILY_FILE = "family.json"
 
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         const val AUTO_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000L

@@ -1,6 +1,7 @@
 package dev.steamshelf.ui.common
 
 import android.content.res.Resources
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import dev.steamshelf.R
 import dev.steamshelf.data.hltb.HltbRateLimitedException
@@ -17,6 +18,10 @@ sealed interface UiText {
     class Res(@param:StringRes val id: Int, vararg val args: Any) : UiText {
         override fun resolve(res: Resources): String =
             res.getString(id, *args.map { if (it is UiText) it.resolve(res) else it }.toTypedArray())
+    }
+
+    class Plural(@param:PluralsRes val id: Int, val count: Int, vararg val args: Any) : UiText {
+        override fun resolve(res: Resources): String = res.getQuantityString(id, count, *args)
     }
 
     data class Error(val cause: Throwable) : UiText {
@@ -38,6 +43,9 @@ fun Throwable.userMessage(res: Resources): String = when (this) {
         Reason.SIGN_IN_UNEXPECTED -> res.getString(R.string.error_sign_in_unexpected)
         Reason.SIGN_IN_NO_STEAM_ID -> res.getString(R.string.error_sign_in_no_steam_id)
         Reason.SIGN_IN_NOT_VERIFIED -> res.getString(R.string.error_sign_in_not_verified)
+        Reason.FAMILY_TOKEN_INVALID -> res.getString(R.string.error_family_token)
+        Reason.FAMILY_WRONG_ACCOUNT -> res.getString(R.string.error_family_wrong_account, detail.orEmpty())
+        Reason.FAMILY_NOT_MEMBER -> res.getString(R.string.error_family_not_member)
     }
     is ServerApiException -> when (reason) {
         ServerApiException.Reason.INVALID_URL -> res.getString(R.string.error_server_url)

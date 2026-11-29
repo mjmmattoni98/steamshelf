@@ -2,6 +2,7 @@ package dev.steamshelf.server.views
 
 import dev.steamshelf.data.LibraryImport
 import dev.steamshelf.data.SyncPrefs
+import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.SyncStatus
@@ -175,6 +176,8 @@ data class SettingsModel(
     val heroicResult: String? = null,
     val serverUrl: String = "",
     val newApiToken: String? = null,
+    val familyCount: Int = 0,
+    val familyError: String? = null,
 )
 
 fun HTML.settingsPage(model: SettingsModel, chrome: PageChrome) {
@@ -340,6 +343,63 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                     a(href = "/settings/libraries/${source.key}", classes = "btn") {
                         attributes["aria-label"] = "${if (count == null) "Import" else "Edit"} ${source.label} library"
                         +if (count == null) "Import" else "Edit"
+                    }
+                }
+            }
+        }
+
+        section("card") {
+            id = "steam-family"
+            h2 { +"Steam Family" }
+            p("hint") {
+                +"Games other members of your Steam Family share with you. Steam only lists them for a signed-in session, "
+                +"not for the API key, so paste a sign-in token below. It's used once and not saved; the list is kept until you refresh it."
+            }
+            div("setting-line") {
+                div {
+                    strong { +"Family games" }
+                    p("hint") {
+                        +if (model.familyCount == 0) "None imported" else "${model.familyCount} ${if (model.familyCount == 1) "game" else "games"}"
+                    }
+                }
+                if (model.familyCount > 0) {
+                    form(action = "/settings/family/remove", method = FormMethod.post) {
+                        attributes["hx-post"] = "/settings/family/remove"
+                        attributes["hx-confirm"] = "Remove the Steam Family games from your library?"
+                        settingsTarget()
+                        button(type = ButtonType.submit, classes = "btn danger") { +"Remove" }
+                    }
+                }
+            }
+            details("change-key") {
+                if (model.familyError != null) attributes["open"] = "open"
+                summary("btn") { +if (model.familyCount == 0) "Import family games" else "Refresh family games" }
+                form(classes = "inline-form") {
+                    attributes["hx-post"] = "/settings/family"
+                    attributes["hx-disabled-elt"] = "find button"
+                    settingsTarget()
+                    p("hint") {
+                        +"1. Sign in on the Steam store in this browser. 2. Open the token page. "
+                        +"3. Copy everything it shows (or just the webapi_token value) and paste it here."
+                    }
+                    label("field") {
+                        span { +"Sign-in token" }
+                        input(type = InputType.password, name = "token", classes = "mono") {
+                            required = true
+                            attributes["autocomplete"] = "off"
+                            attributes["spellcheck"] = "false"
+                            attributes["autocapitalize"] = "off"
+                        }
+                    }
+                    if (model.familyError != null) p("error-text") { +model.familyError }
+                    div("actions") {
+                        button(type = ButtonType.submit, classes = "btn primary") { +"Import" }
+                        a(href = SteamApi.STORE_TOKEN_URL, classes = "btn ghost") {
+                            attributes["target"] = "_blank"
+                            attributes["rel"] = "noopener noreferrer"
+                            span { +"Open the token page" }
+                            icon("external")
+                        }
                     }
                 }
             }

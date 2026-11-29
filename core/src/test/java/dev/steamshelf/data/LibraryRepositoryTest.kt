@@ -285,6 +285,33 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `Steam Family games join the library, survive library syncs and can be removed`() = runTest {
+        backend.games = listOf(1 to "Owned Game")
+        backend.familyApps = listOf(1 to "Owned Game", 5 to "Family Game")
+        signIn()
+        val repository = newRepository()
+        repository.runSync(force = false)
+
+        val count = repository.importFamilyLibrary(testSignInToken("76561197960287930"))
+
+        assertEquals(1, count)
+        val afterImport = repository.items.first()
+        assertEquals(listOf(5, 1), afterImport.map(GameItem::appId))
+        assertEquals(listOf(true, false), afterImport.map(GameItem::familyShared))
+
+        repository.runSync(force = false)
+        assertEquals(listOf(5, 1), repository.items.first().map(GameItem::appId))
+        // Family games get store details and ratings like owned ones.
+        assertTrue(5 in backend.storeRequests)
+        assertEquals(1, repository.familyGameCount.first())
+
+        repository.removeFamilyLibrary()
+        assertEquals(listOf(1), repository.items.first().map(GameItem::appId))
+        repository.runSync(force = false)
+        assertEquals(listOf(1), repository.items.first().map(GameItem::appId))
+    }
+
+    @Test
     fun `without a cached library a Steam failure fails the sync`() = runTest {
         backend.steamDown = true
         signIn()
@@ -529,6 +556,7 @@ class LibraryRepositoryTest {
     /** Steam, ProtonDB and HLTB on one server; their paths don't overlap. */
     private class FakeBackend : Dispatcher() {
         @Volatile var games: List<Pair<Int, String>> = emptyList()
+        @Volatile var familyApps: List<Pair<Int, String>> = emptyList()
         @Volatile var steamDown = false
         @Volatile var hltbFails = false
         @Volatile var protonGate: CountDownLatch? = null
@@ -554,6 +582,13 @@ class LibraryRepositoryTest {
                             """{"appid":$id,"name":"$name","playtime_forever":0}"""
                         },
                     )
+                path == "/IFamilyGroupsService/GetFamilyGroupForUser/v1/" ->
+                    jsonResponse("""{"response":{"family_groupid":"77"}}""")
+                path == "/IFamilyGroupsService/GetSharedLibraryApps/v1/" -> jsonResponse(
+                    familyApps.joinToString(",", """{"response":{"apps":[""", "]}}") { (id, name) ->
+                        """{"appid":$id,"name":"$name","owner_steamids":["76561198000000001"],"exclude_reason":0}"""
+                    },
+                )
                 path == "/IStoreBrowseService/GetItems/v1/" -> {
                     val input = testJson.parseToJsonElement(url.queryParameter("input_json")!!).jsonObject
                     val ids = input.getValue("ids").jsonArray.map { it.jsonObject.getValue("appid").jsonPrimitive.int }

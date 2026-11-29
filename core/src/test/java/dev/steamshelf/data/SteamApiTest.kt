@@ -73,6 +73,63 @@ class SteamApiTest {
     }
 
     @Test
+    fun `reads the Steam Family library with a sign-in token, leaving out games the account owns`() = runTest {
+        val me = "76561197960287930"
+        val token = testSignInToken(me)
+        server.enqueue(jsonResponse("""{"response":{"family_groupid":"4242","is_not_member_of_any_group":false}}"""))
+        server.enqueue(
+            jsonResponse(
+                """{"response":{"apps":[
+                    {"appid":2483190,"owner_steamids":["76561198000000001"],"name":"Forza Horizon 6","rt_playtime":95,"rt_last_played":1764000000,"exclude_reason":0},
+                    {"appid":620,"owner_steamids":["76561198000000001","$me"],"name":"Portal 2","exclude_reason":0},
+                    {"appid":730,"owner_steamids":["76561198000000001"],"name":"Not shareable","exclude_reason":3}
+                ],"owner_steamid":"$me"}}""",
+            ),
+        )
+
+        val games = api.getFamilySharedGames(token, me)
+
+        assertEquals(
+            listOf(OwnedGame(2483190, "Forza Horizon 6", playtimeForever = 95, lastPlayed = 1764000000, familyShared = true)),
+            games,
+        )
+        val groupRequest = server.takeRequest()
+        assertEquals("/IFamilyGroupsService/GetFamilyGroupForUser/v1/", groupRequest.url.encodedPath)
+        assertEquals(token, groupRequest.url.queryParameter("access_token"))
+        val appsRequest = server.takeRequest()
+        assertEquals("/IFamilyGroupsService/GetSharedLibraryApps/v1/", appsRequest.url.encodedPath)
+        assertEquals("4242", appsRequest.url.queryParameter("family_groupid"))
+        assertEquals("false", appsRequest.url.queryParameter("include_own"))
+    }
+
+    @Test
+    fun `a sign-in token for another account is refused without asking Steam`() {
+        val error = assertThrows(SteamApiException::class.java) {
+            runBlocking { api.getFamilySharedGames(testSignInToken("76561198000000001"), "76561197960287930") }
+        }
+        assertEquals(SteamApiException.Reason.FAMILY_WRONG_ACCOUNT, error.reason)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `an account outside any family is reported as such`() {
+        server.enqueue(jsonResponse("""{"response":{"is_not_member_of_any_group":true}}"""))
+        val error = assertThrows(SteamApiException::class.java) {
+            runBlocking { api.getFamilySharedGames(testSignInToken("76561197960287930"), "76561197960287930") }
+        }
+        assertEquals(SteamApiException.Reason.FAMILY_NOT_MEMBER, error.reason)
+    }
+
+    @Test
+    fun `reads the token from the store page only when signed in`() {
+        assertEquals("abc.def.ghi", SteamApi.parseStoreToken("""{"success":1,"data":{"webapi_token":"abc.def.ghi","points":0}}"""))
+        assertEquals(null, SteamApi.parseStoreToken("""{"success":1,"data":{}}"""))
+        assertEquals(null, SteamApi.parseStoreToken("<html>Sign in</html>"))
+        assertEquals("76561197960287930", SteamApi.tokenSteamId(testSignInToken("76561197960287930")))
+        assertEquals(null, SteamApi.tokenSteamId("not-a-token"))
+    }
+
+    @Test
     fun `parses recorded store items, including an app the store doesn't know`() = runTest {
         server.enqueue(jsonResponse(fixture("steam/get_items.json")))
 

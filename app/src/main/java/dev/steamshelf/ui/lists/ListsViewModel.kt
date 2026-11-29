@@ -88,6 +88,14 @@ class ListsViewModel(
         repository.moveGameInList(listId, appId, delta)
     }
 
+    /** Moves a game to the start ([toTop]) or the end of its list. */
+    fun moveGameToEdge(listId: String, appId: Int, toTop: Boolean) = runInlineMutation {
+        val list = repository.lists.value.firstOrNull { it.id == listId } ?: return@runInlineMutation
+        if (appId !in list.appIds) return@runInlineMutation
+        val rest = list.appIds.filter { it != appId }
+        repository.setListGames(listId, if (toTop) listOf(appId) + rest else rest + appId)
+    }
+
     fun clearDialogError() {
         _dialogError.value = null
     }

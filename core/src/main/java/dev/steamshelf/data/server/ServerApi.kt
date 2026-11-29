@@ -71,6 +71,10 @@ data class UpdateListRequest(
 @Serializable
 data class MoveGameRequest(val delta: Int)
 
+/** A short-lived Steam sign-in token the server uses once to fetch the Steam Family library. */
+@Serializable
+data class FamilyImportRequest(val accessToken: String)
+
 @Serializable
 data class ListEntryOverride(
     val appId: Int? = null,
@@ -208,6 +212,18 @@ class ServerApi(
         val body = json.encodeToString(UserOverridesImport.serializer(), overrides)
             .toRequestBody(JSON_MEDIA_TYPE)
         val request = request(connection, "api/v1/overrides/merge").post(body).build()
+        return executeJson(request, LibrarySnapshot.serializer())
+    }
+
+    suspend fun importFamily(connection: ServerConnection, accessToken: String): LibrarySnapshot {
+        val body = json.encodeToString(FamilyImportRequest.serializer(), FamilyImportRequest(accessToken))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/family").post(body).build()
+        return executeJson(request, LibrarySnapshot.serializer())
+    }
+
+    suspend fun removeFamily(connection: ServerConnection): LibrarySnapshot {
+        val request = request(connection, "api/v1/family").delete().build()
         return executeJson(request, LibrarySnapshot.serializer())
     }
 

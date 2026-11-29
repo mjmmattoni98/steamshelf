@@ -15,6 +15,8 @@ data class OwnedGame(
     val playtimeDeck: Int = 0,
     val source: LibrarySource = LibrarySource.STEAM,
     val playtimeKnown: Boolean = true,
+    /** A Steam game lent by another member of the user's Steam Family rather than owned. */
+    val familyShared: Boolean = false,
 )
 
 /** Store metadata from IStoreBrowseService/GetItems. */

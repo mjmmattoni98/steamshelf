@@ -80,7 +80,7 @@ fun GameRow(item: GameItem, sortField: SortField, onClick: () -> Unit, modifier:
                     overflow = TextOverflow.Ellipsis,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LibrarySourcePill(item.source)
+                    LibrarySourcePill(item.source, item.familyShared)
                     StatusPill(item.status)
                     ProtonPill(item.protonTier, item.linuxNative)
                     DeckPill(item.deck, showLabelPrefix = false)
@@ -149,7 +149,7 @@ fun GameGridCell(item: GameItem, onClick: () -> Unit, modifier: Modifier = Modif
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    LibrarySourcePill(item.source)
+                    LibrarySourcePill(item.source, item.familyShared)
                     StatusPill(item.status)
                     ProtonPill(item.protonTier, item.linuxNative)
                     HltbPill(item.beatHours, uncertain = item.hltbNeedsReview)

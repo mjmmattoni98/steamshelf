@@ -261,6 +261,10 @@ fun Throwable.userMessage(): String = when (this) {
         Reason.SIGN_IN_UNEXPECTED -> "Unexpected sign-in response."
         Reason.SIGN_IN_NO_STEAM_ID -> "Steam didn't return a SteamID."
         Reason.SIGN_IN_NOT_VERIFIED -> "Steam couldn't verify the sign-in. Please try again."
+        Reason.FAMILY_TOKEN_INVALID ->
+            "Steam didn't accept that sign-in token. Tokens expire after about a day; get a fresh one and try again."
+        Reason.FAMILY_WRONG_ACCOUNT -> "That token belongs to another Steam account (${detail.orEmpty()}). Sign in to Steam with this account."
+        Reason.FAMILY_NOT_MEMBER -> "This Steam account isn't in a Steam Family."
     }
     is HltbRateLimitedException -> "HowLongToBeat says too many searches. Wait a minute and try again."
     is HttpStatusException -> "The server answered with an error (HTTP $code)."

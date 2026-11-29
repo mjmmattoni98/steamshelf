@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,6 +79,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val importedGames by viewModel.importedGames.collectAsStateWithLifecycle()
     val libraryBusy by viewModel.libraryBusy.collectAsStateWithLifecycle()
     val libraryError by viewModel.libraryError.collectAsStateWithLifecycle()
+    val familyCount by viewModel.familyGameCount.collectAsStateWithLifecycle()
+    val familyBusy by viewModel.familyBusy.collectAsStateWithLifecycle()
+    var signingInFamily by rememberSaveable { mutableStateOf(false) }
+    var confirmRemoveFamily by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var editingKey by rememberSaveable { mutableStateOf(false) }
@@ -211,6 +216,34 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            if (account != null) {
+                SectionCard(stringResource(R.string.family_title)) {
+                    Text(
+                        stringResource(R.string.family_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SettingRow(
+                        title = stringResource(R.string.family_games),
+                        subtitle = if (familyCount == 0) stringResource(R.string.family_none)
+                        else pluralStringResource(R.plurals.settings_library_count, familyCount, familyCount),
+                        trailing = {
+                            if (familyBusy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        },
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { signingInFamily = true }, enabled = !familyBusy) {
+                            Text(stringResource(if (familyCount == 0) R.string.family_import else R.string.family_refresh))
+                        }
+                        if (familyCount > 0) {
+                            OutlinedButton(onClick = { confirmRemoveFamily = true }, enabled = !familyBusy) {
+                                Text(stringResource(R.string.family_remove))
+                            }
+                        }
+                    }
                 }
             }
 
@@ -481,6 +514,31 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 }) { Text(stringResource(R.string.settings_server_disconnect), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    if (signingInFamily) {
+        SteamFamilyLoginDialog(
+            onToken = { token ->
+                signingInFamily = false
+                viewModel.importFamily(token)
+            },
+            onDismiss = { signingInFamily = false },
+        )
+    }
+
+    if (confirmRemoveFamily) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoveFamily = false },
+            title = { Text(stringResource(R.string.family_remove_title)) },
+            text = { Text(stringResource(R.string.family_remove_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemoveFamily = false
+                    viewModel.removeFamily()
+                }) { Text(stringResource(R.string.family_remove), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemoveFamily = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 

@@ -7,6 +7,8 @@ import dev.steamshelf.model.StoreInfo
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -31,6 +33,9 @@ class SteamApiException(val reason: Reason, message: String, val detail: String?
         SIGN_IN_UNEXPECTED,
         SIGN_IN_NO_STEAM_ID,
         SIGN_IN_NOT_VERIFIED,
+        FAMILY_TOKEN_INVALID,
+        FAMILY_WRONG_ACCOUNT,
+        FAMILY_NOT_MEMBER,
     }
 }
 
@@ -74,6 +79,68 @@ class SteamApi(
                 playtimeLinux = it.playtimeLinux,
                 playtimeDeck = it.playtimeDeck,
             )
+        }
+    }
+
+    /**
+     * Games other members of the user's Steam Family share with them. Steam only answers this with a
+     * short-lived sign-in token ([accessToken], the store's `webapi_token`), never with the Web API key,
+     * so callers use the token once and keep only the result. Apps the user owns are left out.
+     */
+    suspend fun getFamilySharedGames(accessToken: String, steamId: String): List<OwnedGame> {
+        val token = accessToken.trim()
+        val tokenOwner = tokenSteamId(token) ?: throw SteamApiException(
+            SteamApiException.Reason.FAMILY_TOKEN_INVALID,
+            "That isn't a valid Steam sign-in token.",
+        )
+        if (tokenOwner != steamId) {
+            throw SteamApiException(
+                SteamApiException.Reason.FAMILY_WRONG_ACCOUNT,
+                "The Steam sign-in belongs to another account ($tokenOwner).",
+                tokenOwner,
+            )
+        }
+        val groupUrl = api("IFamilyGroupsService/GetFamilyGroupForUser/v1/")
+            .addQueryParameter("access_token", token)
+            .build()
+        val group = json.decodeFromString<FamilyGroupEnvelope>(familyGet(groupUrl)).response
+        val groupId = group.familyGroupId?.contentOrNull?.takeIf { it.isNotBlank() && it != "0" && !group.notMember }
+            ?: throw SteamApiException(SteamApiException.Reason.FAMILY_NOT_MEMBER, "This Steam account isn't in a Steam Family.")
+        val appsUrl = api("IFamilyGroupsService/GetSharedLibraryApps/v1/")
+            .addQueryParameter("access_token", token)
+            .addQueryParameter("family_groupid", groupId)
+            .addQueryParameter("include_own", "false")
+            .addQueryParameter("include_excluded", "false")
+            .addQueryParameter("include_free", "false")
+            .addQueryParameter("include_non_games", "false")
+            .addQueryParameter("steamid", steamId)
+            .build()
+        val apps = json.decodeFromString<SharedAppsEnvelope>(familyGet(appsUrl)).response.apps
+        return apps
+            .filter { it.appid > 0 && it.excludeReason == 0 && it.ownerSteamIds.none { owner -> owner.content == steamId } }
+            .distinctBy { it.appid }
+            .map {
+                OwnedGame(
+                    appId = it.appid,
+                    name = it.name?.takeIf(String::isNotBlank) ?: "App ${it.appid}",
+                    playtimeForever = it.playtime,
+                    lastPlayed = it.lastPlayed,
+                    familyShared = true,
+                )
+            }
+    }
+
+    private suspend fun familyGet(url: HttpUrl): String = try {
+        client.fetchString(Request.Builder().url(url).build())
+    } catch (e: HttpStatusException) {
+        throw when (e.code) {
+            401, 403 -> SteamApiException(
+                SteamApiException.Reason.FAMILY_TOKEN_INVALID,
+                "Steam didn't accept the sign-in token (HTTP ${e.code}). Sign in again and retry.",
+                e.code.toString(),
+            )
+            429 -> SteamApiException(SteamApiException.Reason.RATE_LIMITED, "Steam is rate limiting requests. Try again in a few minutes.")
+            else -> SteamApiException(SteamApiException.Reason.HTTP_ERROR, "Steam API error (HTTP ${e.code}).", e.code.toString())
         }
     }
 
@@ -194,6 +261,26 @@ class SteamApi(
 
     companion object {
         const val API_BASE = "https://api.steampowered.com"
+
+        /** Signed-in store page whose JSON carries the `webapi_token` needed for Steam Family. */
+        const val STORE_TOKEN_URL = "https://store.steampowered.com/pointssummary/ajaxgetasyncconfig"
+
+        private val lenientJson = Json { ignoreUnknownKeys = true }
+
+        /** The `webapi_token` from [STORE_TOKEN_URL]'s response, or null when the store session isn't signed in. */
+        fun parseStoreToken(body: String): String? = runCatching {
+            lenientJson.decodeFromString<AsyncConfigEnvelope>(body).data?.webapiToken?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+
+        /** The SteamID a sign-in token (a JWT) was issued to, read from its `sub` claim; null if it isn't one. */
+        fun tokenSteamId(token: String): String? {
+            val parts = token.trim().split('.')
+            if (parts.size != 3) return null
+            return runCatching {
+                val payload = java.util.Base64.getUrlDecoder().decode(parts[1].trimEnd('=')).decodeToString()
+                lenientJson.decodeFromString<TokenClaims>(payload).sub?.takeIf { it.matches(Regex("^\\d{17}$")) }
+            }.getOrNull()
+        }
         private const val ASSET_BASE = "https://shared.akamai.steamstatic.com/store_item_assets/"
     }
 }
@@ -213,6 +300,40 @@ private data class OwnedGameDto(
     @SerialName("playtime_linux_forever") val playtimeLinux: Int = 0,
     @SerialName("playtime_deck_forever") val playtimeDeck: Int = 0,
     @SerialName("rtime_last_played") val lastPlayed: Long = 0,
+)
+
+@Serializable
+private data class AsyncConfigEnvelope(val success: Int = 0, val data: AsyncConfigData? = null)
+
+@Serializable
+private data class AsyncConfigData(@SerialName("webapi_token") val webapiToken: String? = null)
+
+@Serializable
+private data class TokenClaims(val sub: String? = null)
+
+@Serializable
+private data class FamilyGroupEnvelope(val response: FamilyGroupResponse = FamilyGroupResponse())
+
+@Serializable
+private data class FamilyGroupResponse(
+    @SerialName("family_groupid") val familyGroupId: JsonPrimitive? = null,
+    @SerialName("is_not_member_of_any_group") val notMember: Boolean = false,
+)
+
+@Serializable
+private data class SharedAppsEnvelope(val response: SharedAppsResponse = SharedAppsResponse())
+
+@Serializable
+private data class SharedAppsResponse(val apps: List<SharedAppDto> = emptyList())
+
+@Serializable
+private data class SharedAppDto(
+    val appid: Int = 0,
+    val name: String? = null,
+    @SerialName("owner_steamids") val ownerSteamIds: List<JsonPrimitive> = emptyList(),
+    @SerialName("exclude_reason") val excludeReason: Int = 0,
+    @SerialName("rt_playtime") val playtime: Int = 0,
+    @SerialName("rt_last_played") val lastPlayed: Long = 0,
 )
 
 @Serializable
