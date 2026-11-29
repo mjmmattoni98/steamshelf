@@ -1,15 +1,21 @@
 package dev.steamshelf.server
 
 import dev.steamshelf.data.hltb.HltbGame
+import dev.steamshelf.data.server.CreateListRequest
 import dev.steamshelf.data.server.GameDetailsResponse
 import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbResponse
 import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.ImportedGameOverride
 import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.ListEntryOverride
+import dev.steamshelf.data.server.ListOverride
+import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.model.Account
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
@@ -18,6 +24,7 @@ import dev.steamshelf.server.fake.FakeOpenId
 import dev.steamshelf.server.fake.SampleLibrary
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.request.delete
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -503,5 +510,126 @@ class ServerTest {
                 }.status,
             )
         }
+    }
+
+    @Test
+    fun `custom lists work on web, filter the library, and sync through the mobile API`() = app {
+        val web = browser()
+        web.setUpOwner()
+
+        // Create a list on web and reject duplicate name.
+        val createRes = web.submitForm("/lists", parameters { append("name", "Play next") })
+        assertEquals(HttpStatusCode.OK, createRes.status)
+        assertTrue(createRes.bodyAsText().contains("Play next"))
+        val dupRes = web.submitForm("/lists", parameters { append("name", "play next") })
+        assertEquals(HttpStatusCode.UnprocessableEntity, dupRes.status)
+        val listId = container.repository.lists.value.single().id
+
+        // Add games from game page and list page, then reorder.
+        val firstAdded = web.post("/games/367520/lists/$listId")
+        assertEquals(HttpStatusCode.OK, firstAdded.status)
+        assertTrue(firstAdded.bodyAsText().contains("#1 of 1"))
+        assertEquals(HttpStatusCode.OK, web.submitForm("/lists/$listId/games", parameters { append("appId", "620") }).status)
+        assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
+
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/lists/$listId/games/620/move", parameters { append("dir", "up") }).status,
+        )
+        assertEquals(listOf(620, 367520), container.repository.lists.value.single().appIds)
+
+        // Move priority directly from the game detail page as well.
+        val detailPage = web.get("/games/367520").bodyAsText()
+        assertTrue(detailPage.contains("#2 of 2"))
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/games/367520/lists/$listId/move", parameters { append("dir", "up") }).status,
+        )
+        assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/games/367520/lists/$listId/move", parameters { append("dir", "down") }).status,
+        )
+        assertEquals(listOf(620, 367520), container.repository.lists.value.single().appIds)
+
+        // Filter library by the custom list.
+        val filtered = web.get("/?list=$listId").bodyAsText()
+        assertTrue(filtered.contains("Portal 2"))
+        assertTrue(filtered.contains("Hollow Knight"))
+        assertFalse(filtered.contains("Hades"))
+
+        // Quick toggle chip toggles the list filter on and off.
+        val toggledOff = web.get("/?list=$listId&toggle_list=$listId") { header("HX-Request", "true") }
+        assertFalse(toggledOff.headers["HX-Push-Url"].orEmpty().contains("list="))
+
+        // Mobile API can create, edit, add/remove games, merge overrides, and delete lists.
+        val token = runBlocking { container.serverSettings.generateApiToken() }
+        val api = createClient { followRedirects = false }
+        val apiCreated = api.post("/api/v1/lists") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(CreateListRequest.serializer(), CreateListRequest("Weekend")))
+        }
+        assertEquals(HttpStatusCode.Created, apiCreated.status)
+        val weekend = container.json.decodeFromString(GameList.serializer(), apiCreated.bodyAsText())
+
+        val added = api.put("/api/v1/lists/${weekend.id}/games/1145360") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.OK, added.status)
+        assertEquals(listOf(1145360), container.json.decodeFromString(GameList.serializer(), added.bodyAsText()).appIds)
+
+        // Server-side move applies to the server's current list (preserving games added on web).
+        assertEquals(HttpStatusCode.OK, web.post("/games/620/lists/${weekend.id}").status)
+        val moved = api.post("/api/v1/lists/${weekend.id}/games/620/move") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(MoveGameRequest.serializer(), MoveGameRequest(-1)))
+        }
+        assertEquals(HttpStatusCode.OK, moved.status)
+        assertEquals(listOf(620, 1145360), container.json.decodeFromString(GameList.serializer(), moved.bodyAsText()).appIds)
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            api.post("/api/v1/lists/${weekend.id}/games/620/move") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(container.json.encodeToString(MoveGameRequest.serializer(), MoveGameRequest(0)))
+            }.status,
+        )
+
+        val renamed = api.put("/api/v1/lists/${weekend.id}") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(UpdateListRequest.serializer(), UpdateListRequest(name = "Short Weekend")))
+        }
+        assertEquals(HttpStatusCode.OK, renamed.status)
+        assertTrue(web.get("/lists").bodyAsText().contains("Short Weekend"))
+
+        // Merging mobile list overrides appends missing games without clobbering server order.
+        val mergeRes = api.post("/api/v1/overrides/merge") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(
+                container.json.encodeToString(
+                    UserOverridesImport.serializer(),
+                    UserOverridesImport(
+                        lists = listOf(
+                            ListOverride("Play next", listOf(ListEntryOverride(appId = 1145360), ListEntryOverride(appId = 367520))),
+                            ListOverride("Deck", listOf(ListEntryOverride(appId = 620))),
+                        ),
+                    ),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.OK, mergeRes.status)
+        val mergedSnapshot = container.json.decodeFromString(LibrarySnapshot.serializer(), mergeRes.bodyAsText())
+        assertEquals(listOf(620, 367520, 1145360), mergedSnapshot.lists.single { it.name == "Play next" }.appIds)
+        assertEquals(listOf(620), mergedSnapshot.lists.single { it.name == "Deck" }.appIds)
+
+        assertEquals(
+            HttpStatusCode.NoContent,
+            api.delete("/api/v1/lists/${weekend.id}") { header(HttpHeaders.Authorization, "Bearer $token") }.status,
+        )
+        assertFalse(container.repository.lists.value.any { it.id == weekend.id })
     }
 }

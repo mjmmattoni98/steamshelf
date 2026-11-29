@@ -38,6 +38,13 @@
     if (q) q.value = '';
   });
   document.body.addEventListener('dialog-close', () => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
+  // Let inline form validation responses (422) swap into the page instead of showing a generic error toast.
+  document.body.addEventListener('htmx:beforeSwap', (e) => {
+    if (e.detail.xhr.status === 422) {
+      e.detail.shouldSwap = true;
+      e.detail.isError = false;
+    }
+  });
   document.body.addEventListener('htmx:responseError', (e) => {
     if (e.detail.xhr.status === 401) return; // htmx follows HX-Redirect to the sign-in page
     toast(`Something went wrong (HTTP ${e.detail.xhr.status}).`, 'error');

@@ -36,6 +36,7 @@ object LibraryParams {
     const val HLTB_REVIEW = "hltb_review"
     const val HIDDEN = "hidden"
     const val SOURCE = "source"
+    const val LIST = "list"
     const val SORT = "sort"
     const val DESCENDING = "desc"
     const val VIEW = "view"
@@ -46,10 +47,13 @@ object LibraryParams {
     /** A quick chip or button that changes the view (see [LibraryToggle]); never part of a canonical URL. */
     const val TOGGLE = "toggle"
 
+    /** A quick chip for toggling a custom list filter; never part of a canonical URL. */
+    const val TOGGLE_LIST = "toggle_list"
+
     val REVIEW_THRESHOLDS = listOf(70, 80, 90)
 
     private val stateKeys = setOf(
-        QUERY, PLAY, PROTON, DECK, LENGTH, PLAYERS, REVIEW, TAG, CONTROLLER, HLTB_REVIEW, HIDDEN, SOURCE, SORT, DESCENDING, VIEW,
+        QUERY, PLAY, PROTON, DECK, LENGTH, PLAYERS, REVIEW, TAG, CONTROLLER, HLTB_REVIEW, HIDDEN, SOURCE, LIST, SORT, DESCENDING, VIEW,
     )
 
     /** Whether the URL describes a view at all; a bare "/" shows the saved one. */
@@ -68,6 +72,7 @@ object LibraryParams {
             hltbNeedsReview = params.flag(HLTB_REVIEW),
             showHidden = params.flag(HIDDEN),
             sources = params.enums(SOURCE, LibrarySource.entries),
+            listId = params[LIST]?.trim()?.takeIf { it.isNotEmpty() },
         )
         val field = params[SORT]?.let { enumOf(it, SortField.entries) } ?: SortField.NAME
         val previous = params[PREVIOUS_SORT]?.let { enumOf(it, SortField.entries) }
@@ -98,6 +103,7 @@ object LibraryParams {
             if (f.hltbNeedsReview) add(HLTB_REVIEW to "1")
             if (f.showHidden) add(HIDDEN to "1")
             f.sources.sorted().forEach { add(SOURCE to it.key) }
+            f.listId?.takeIf { it.isNotBlank() }?.let { add(LIST to it) }
             val sort = view.prefs.sort
             if (sort != SortOption()) {
                 add(SORT to sort.field.key)

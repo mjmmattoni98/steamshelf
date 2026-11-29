@@ -3,6 +3,7 @@ package dev.steamshelf.server
 import dev.steamshelf.server.routes.apiRoutes
 import dev.steamshelf.server.routes.gameRoutes
 import dev.steamshelf.server.routes.libraryRoutes
+import dev.steamshelf.server.routes.listRoutes
 import dev.steamshelf.server.routes.settingsRoutes
 import dev.steamshelf.server.routes.setupRoutes
 import dev.steamshelf.server.routes.syncRoutes
@@ -119,6 +120,7 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
 
         authenticate(OWNER_AUTH) {
             libraryRoutes(container, chrome)
+            listRoutes(container, chrome)
             gameRoutes(container, chrome)
             settingsRoutes(container, chrome)
             syncRoutes(container)

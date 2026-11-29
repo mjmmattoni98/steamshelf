@@ -3,6 +3,7 @@ package dev.steamshelf.data.server
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.net.fetch
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
@@ -31,6 +32,7 @@ class ServerApiException(
         UNAUTHORIZED,
         NOT_FOUND,
         ACCOUNT_MISMATCH,
+        INVALID_INPUT,
         HTTP_ERROR,
         INVALID_RESPONSE,
     }
@@ -53,7 +55,33 @@ data class LibrarySnapshot(
     val hltb: List<HltbInfo> = emptyList(),
     val statuses: Map<Int, PlayStatus> = emptyMap(),
     val tagNames: Map<Int, String> = emptyMap(),
+    val lists: List<GameList> = emptyList(),
     val lastLibrarySync: Long = 0,
+)
+
+@Serializable
+data class CreateListRequest(val name: String)
+
+@Serializable
+data class UpdateListRequest(
+    val name: String? = null,
+    val appIds: List<Int>? = null,
+)
+
+@Serializable
+data class MoveGameRequest(val delta: Int)
+
+@Serializable
+data class ListEntryOverride(
+    val appId: Int? = null,
+    val source: LibrarySource? = null,
+    val name: String? = null,
+)
+
+@Serializable
+data class ListOverride(
+    val name: String,
+    val entries: List<ListEntryOverride> = emptyList(),
 )
 
 @Serializable
@@ -91,6 +119,7 @@ data class UserOverridesImport(
     val statuses: Map<Int, PlayStatus> = emptyMap(),
     val manualHltb: List<HltbInfo> = emptyList(),
     val imported: List<ImportedGameOverride> = emptyList(),
+    val lists: List<ListOverride> = emptyList(),
 )
 
 object ServerUrl {
@@ -182,20 +211,77 @@ class ServerApi(
         return executeJson(request, LibrarySnapshot.serializer())
     }
 
+    suspend fun createList(connection: ServerConnection, name: String): GameList {
+        val body = json.encodeToString(CreateListRequest.serializer(), CreateListRequest(name))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/lists").post(body).build()
+        return executeJson(request, GameList.serializer())
+    }
+
+    suspend fun updateList(connection: ServerConnection, listId: String, update: UpdateListRequest): GameList {
+        val body = json.encodeToString(UpdateListRequest.serializer(), update)
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val url = endpoint(connection, "api/v1/lists").newBuilder().addPathSegment(listId).build()
+        val request = authorizedRequest(connection, url).put(body).build()
+        return executeJson(request, GameList.serializer())
+    }
+
+    suspend fun deleteList(connection: ServerConnection, listId: String) {
+        val url = endpoint(connection, "api/v1/lists").newBuilder().addPathSegment(listId).build()
+        val request = authorizedRequest(connection, url).delete().build()
+        executeEmpty(request)
+    }
+
+    suspend fun addGameToList(connection: ServerConnection, listId: String, appId: Int): GameList {
+        val url = endpoint(connection, "api/v1/lists").newBuilder()
+            .addPathSegment(listId)
+            .addPathSegment("games")
+            .addPathSegment(appId.toString())
+            .build()
+        val request = authorizedRequest(connection, url).put(EMPTY_BODY).build()
+        return executeJson(request, GameList.serializer())
+    }
+
+    suspend fun removeGameFromList(connection: ServerConnection, listId: String, appId: Int): GameList {
+        val url = endpoint(connection, "api/v1/lists").newBuilder()
+            .addPathSegment(listId)
+            .addPathSegment("games")
+            .addPathSegment(appId.toString())
+            .build()
+        val request = authorizedRequest(connection, url).delete().build()
+        return executeJson(request, GameList.serializer())
+    }
+
+    suspend fun moveGameInList(connection: ServerConnection, listId: String, appId: Int, delta: Int): GameList {
+        val body = json.encodeToString(MoveGameRequest.serializer(), MoveGameRequest(delta))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val url = endpoint(connection, "api/v1/lists").newBuilder()
+            .addPathSegment(listId)
+            .addPathSegment("games")
+            .addPathSegment(appId.toString())
+            .addPathSegment("move")
+            .build()
+        val request = authorizedRequest(connection, url).post(body).build()
+        return executeJson(request, GameList.serializer())
+    }
+
     private fun endpoint(connection: ServerConnection, pathSegments: String) =
         connection.url.toHttpUrl().newBuilder()
             .addPathSegments(pathSegments)
             .build()
 
-    private fun request(connection: ServerConnection, pathSegments: String): Request.Builder =
+    private fun authorizedRequest(connection: ServerConnection, url: okhttp3.HttpUrl): Request.Builder =
         Request.Builder()
-            .url(endpoint(connection, pathSegments))
+            .url(url)
             .header("Authorization", "Bearer ${connection.token}")
             .header("Accept", "application/json")
 
+    private fun request(connection: ServerConnection, pathSegments: String): Request.Builder =
+        authorizedRequest(connection, endpoint(connection, pathSegments))
+
     private suspend fun <T> executeJson(request: Request, serializer: KSerializer<T>): T {
         val result = http.fetch(request)
-        checkStatus(result.code)
+        checkStatus(result.code, result.body)
         return try {
             json.decodeFromString(serializer, result.body)
         } catch (e: Exception) {
@@ -205,12 +291,13 @@ class ServerApi(
 
     private suspend fun executeEmpty(request: Request) {
         val result = http.fetch(request)
-        checkStatus(result.code)
+        checkStatus(result.code, result.body)
     }
 
-    private fun checkStatus(code: Int) {
+    private fun checkStatus(code: Int, body: String) {
         if (code in 200..299) return
         when (code) {
+            400, 422 -> throw ServerApiException(ServerApiException.Reason.INVALID_INPUT, body.trim().take(200).ifEmpty { null })
             401, 403 -> throw ServerApiException(ServerApiException.Reason.UNAUTHORIZED, code.toString())
             404 -> throw ServerApiException(ServerApiException.Reason.NOT_FOUND, code.toString())
             429 -> throw HltbRateLimitedException()

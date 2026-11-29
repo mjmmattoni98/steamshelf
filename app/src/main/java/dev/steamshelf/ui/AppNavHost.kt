@@ -12,6 +12,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -22,6 +23,8 @@ import dev.steamshelf.ui.detail.GameDetailScreen
 import dev.steamshelf.ui.detail.GameDetailViewModel
 import dev.steamshelf.ui.library.LibraryScreen
 import dev.steamshelf.ui.library.LibraryViewModel
+import dev.steamshelf.ui.lists.ListsScreen
+import dev.steamshelf.ui.lists.ListsViewModel
 import dev.steamshelf.ui.login.LoginScreen
 import dev.steamshelf.ui.login.LoginViewModel
 import dev.steamshelf.ui.settings.SettingsScreen
@@ -30,6 +33,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable object LoginRoute
 @Serializable object LibraryRoute
+@Serializable object ListsRoute
 @Serializable data class GameRoute(val appId: Int)
 @Serializable object SettingsRoute
 
@@ -72,11 +76,31 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                 },
             )
         }
-        composable<LibraryRoute> {
+        composable<LibraryRoute> { entry ->
+            val vm: LibraryViewModel = viewModel { LibraryViewModel(container.repository, container.settings) }
+            val pendingListId by entry.savedStateHandle.getStateFlow<String?>("open_list_id", null).collectAsStateWithLifecycle()
+            LaunchedEffect(pendingListId) {
+                pendingListId?.let { id ->
+                    vm.selectList(id)
+                    entry.savedStateHandle["open_list_id"] = null
+                }
+            }
             LibraryScreen(
-                viewModel = viewModel { LibraryViewModel(container.repository, container.settings) },
+                viewModel = vm,
                 onOpenGame = { nav.navigate(GameRoute(it)) },
+                onOpenLists = { nav.navigate(ListsRoute) },
                 onOpenSettings = { nav.navigate(SettingsRoute) },
+            )
+        }
+        composable<ListsRoute> {
+            ListsScreen(
+                viewModel = viewModel { ListsViewModel(container.repository) },
+                onBack = { nav.popBackStack() },
+                onOpenGame = { nav.navigate(GameRoute(it)) },
+                onOpenListInLibrary = { listId ->
+                    nav.previousBackStackEntry?.savedStateHandle?.set("open_list_id", listId)
+                    nav.popBackStack()
+                },
             )
         }
         composable<GameRoute> { entry ->

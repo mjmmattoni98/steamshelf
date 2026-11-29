@@ -8,6 +8,7 @@ import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.ui.common.UiText
 import kotlinx.coroutines.CancellationException
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -34,6 +36,13 @@ data class MatchSearchState(
     val error: UiText? = null,
 )
 
+data class ListMembershipUi(
+    val list: GameList,
+    val member: Boolean,
+    val position: Int,
+    val total: Int,
+)
+
 class GameDetailViewModel(
     private val appId: Int,
     private val repository: LibraryRepository,
@@ -46,9 +55,23 @@ class GameDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val tagNames: StateFlow<Map<Int, String>> = repository.tagNames
+    val lists: StateFlow<List<ListMembershipUi>> = combine(repository.lists, repository.items) { lists, items ->
+        val knownIds = items.mapTo(HashSet()) { it.appId }
+        lists.map { list ->
+            val visible = list.appIds.filter { it in knownIds }
+            val idx = visible.indexOf(appId)
+            ListMembershipUi(list = list, member = idx >= 0, position = idx, total = visible.size)
+        }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val _listDialogBusy = MutableStateFlow(false)
+    val listDialogBusy: StateFlow<Boolean> = _listDialogBusy.asStateFlow()
+
+    private val _listDialogError = MutableStateFlow<UiText?>(null)
+    val listDialogError: StateFlow<UiText?> = _listDialogError.asStateFlow()
 
     private val _matchSearch = MutableStateFlow<MatchSearchState?>(null)
     val matchSearch: StateFlow<MatchSearchState?> = _matchSearch.asStateFlow()
@@ -125,6 +148,39 @@ class GameDetailViewModel(
     fun confirmMatch() = mutate { repository.confirmHltbMatch(appId) }
 
     fun setStatus(status: PlayStatus?) = mutate { repository.setPlayStatus(appId, status) }
+
+    fun toggleList(listId: String, currentlyInList: Boolean) = mutate {
+        if (currentlyInList) repository.removeGameFromList(listId, appId)
+        else repository.addGameToList(listId, appId)
+    }
+
+    fun moveInList(listId: String, delta: Int) = mutate {
+        repository.moveGameInList(listId, appId, delta)
+    }
+
+    fun createListAndAdd(name: String, onCreated: () -> Unit) {
+        viewModelScope.launch {
+            mutationLock.withLock {
+                _listDialogBusy.value = true
+                try {
+                    val created = repository.createList(name)
+                    repository.addGameToList(created.id, appId)
+                    _listDialogError.value = null
+                    onCreated()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _listDialogError.value = UiText.Error(e)
+                } finally {
+                    _listDialogBusy.value = false
+                }
+            }
+        }
+    }
+
+    fun clearListDialogError() {
+        _listDialogError.value = null
+    }
 
     fun pickNoMatch() {
         closeMatchDialog()

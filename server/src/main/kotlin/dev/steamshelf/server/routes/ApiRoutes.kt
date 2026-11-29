@@ -2,13 +2,17 @@ package dev.steamshelf.server.routes
 
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
+import dev.steamshelf.data.server.CreateListRequest
 import dev.steamshelf.data.server.GameDetailsResponse
 import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbResponse
 import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
+import dev.steamshelf.model.GameList
 import dev.steamshelf.server.ServerContainer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -17,6 +21,7 @@ import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
@@ -110,6 +115,91 @@ fun Route.apiRoutes(container: ServerContainer) {
             }
             val snapshot = repository.snapshot() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
             call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+        }
+
+        route("/lists") {
+            post {
+                val body = call.receiveJson(json, CreateListRequest.serializer(), SMALL_BODY_LIMIT) ?: return@post
+                val created = try {
+                    repository.createList(body.name)
+                } catch (e: IllegalArgumentException) {
+                    return@post call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
+                }
+                call.respondJson(json, GameList.serializer(), created, HttpStatusCode.Created)
+            }
+
+            route("/{listId}") {
+                put {
+                    val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
+                        ?: return@put call.respond(HttpStatusCode.BadRequest)
+                    val body = call.receiveJson(json, UpdateListRequest.serializer(), OVERRIDES_BODY_LIMIT) ?: return@put
+                    val newName = body.name
+                    val newAppIds = body.appIds
+                    if (newName == null && newAppIds == null) {
+                        return@put call.respond(HttpStatusCode.BadRequest)
+                    }
+                    var updated: GameList? = null
+                    try {
+                        if (newName != null) updated = repository.renameList(listId, newName)
+                        if (newAppIds != null) updated = repository.setListGames(listId, newAppIds)
+                    } catch (_: NoSuchElementException) {
+                        return@put call.respond(HttpStatusCode.NotFound)
+                    } catch (e: IllegalArgumentException) {
+                        return@put call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
+                    }
+                    call.respondJson(json, GameList.serializer(), checkNotNull(updated))
+                }
+
+                delete {
+                    val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
+                        ?: return@delete call.respond(HttpStatusCode.BadRequest)
+                    if (!repository.deleteList(listId)) return@delete call.respond(HttpStatusCode.NotFound)
+                    call.respond(HttpStatusCode.NoContent)
+                }
+
+                put("/games/{appId}") {
+                    val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
+                        ?: return@put call.respond(HttpStatusCode.BadRequest)
+                    val appId = call.parameters["appId"]?.toIntOrNull()
+                        ?: return@put call.respond(HttpStatusCode.BadRequest)
+                    val updated = try {
+                        repository.addGameToList(listId, appId)
+                    } catch (_: NoSuchElementException) {
+                        return@put call.respond(HttpStatusCode.NotFound)
+                    }
+                    call.respondJson(json, GameList.serializer(), updated)
+                }
+
+                delete("/games/{appId}") {
+                    val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
+                        ?: return@delete call.respond(HttpStatusCode.BadRequest)
+                    val appId = call.parameters["appId"]?.toIntOrNull()
+                        ?: return@delete call.respond(HttpStatusCode.BadRequest)
+                    val updated = try {
+                        repository.removeGameFromList(listId, appId)
+                    } catch (_: NoSuchElementException) {
+                        return@delete call.respond(HttpStatusCode.NotFound)
+                    }
+                    call.respondJson(json, GameList.serializer(), updated)
+                }
+
+                post("/games/{appId}/move") {
+                    val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
+                        ?: return@post call.respond(HttpStatusCode.BadRequest)
+                    val appId = call.parameters["appId"]?.toIntOrNull()
+                        ?: return@post call.respond(HttpStatusCode.BadRequest)
+                    val body = call.receiveJson(json, MoveGameRequest.serializer(), SMALL_BODY_LIMIT) ?: return@post
+                    if (body.delta != -1 && body.delta != 1) {
+                        return@post call.respondText("Move delta must be -1 or 1.", status = HttpStatusCode.BadRequest)
+                    }
+                    val updated = try {
+                        repository.moveGameInList(listId, appId, body.delta)
+                    } catch (_: NoSuchElementException) {
+                        return@post call.respond(HttpStatusCode.NotFound)
+                    }
+                    call.respondJson(json, GameList.serializer(), updated)
+                }
+            }
         }
     }
 }

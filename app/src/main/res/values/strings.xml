@@ -365,4 +365,32 @@
     <string name="settings_server_disconnect_local_message">The app will go back to syncing directly with Steam on this device.</string>
     <string name="settings_server_disconnect_sign_out_message">This removes the server token and cached library data from this device and returns to the sign-in screen.</string>
     <string name="detail_save_failed">Couldn’t save change to the server. %1$s</string>
+
+    <!-- Custom lists -->
+    <string name="lists_title">Lists</string>
+    <string name="lists_new">New list</string>
+    <string name="lists_name_label">List name</string>
+    <string name="lists_name_placeholder">Play next, Weekend, Steam Deck…</string>
+    <string name="lists_create">Create</string>
+    <string name="lists_rename">Rename</string>
+    <string name="lists_rename_title">Rename list</string>
+    <string name="lists_delete">Delete</string>
+    <string name="lists_delete_title">Delete list?</string>
+    <string name="lists_delete_message">Delete “%1$s”? Your games stay in your library.</string>
+    <string name="lists_empty_title">No custom lists yet</string>
+    <string name="lists_empty_message">Create a list for the games you want to play next so you always know what to pick up.</string>
+    <string name="lists_card_empty">No games in this list yet.</string>
+    <string name="lists_add_game">Add game</string>
+    <string name="lists_add_game_title">Add game to %1$s</string>
+    <string name="lists_add_game_search">Search your library</string>
+    <string name="lists_add_game_empty">No matching games left to add.</string>
+    <string name="lists_open_in_library">Open in library</string>
+    <string name="lists_move_up">Move up</string>
+    <string name="lists_move_down">Move down</string>
+    <string name="lists_position">#%1$d of %2$d</string>
+    <string name="lists_remove_game">Remove from list</string>
+    <string name="lists_add_to_new">New list</string>
+    <string name="lists_detail_hint">Tap a list to add or remove this game, or create a new list.</string>
+    <string name="filter_section_lists">Custom lists</string>
+    <string name="filter_lists_all">All games</string>
 </resources>

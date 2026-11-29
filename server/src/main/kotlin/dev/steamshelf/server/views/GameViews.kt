@@ -6,6 +6,7 @@ import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.Format
@@ -13,6 +14,7 @@ import dev.steamshelf.server.PLAYER_CATEGORY_NAMES
 import dev.steamshelf.server.label
 import kotlinx.html.ButtonType
 import kotlinx.html.FlowContent
+import kotlinx.html.FormMethod
 import kotlinx.html.HTML
 import kotlinx.html.HTMLTag
 import kotlinx.html.InputType
@@ -42,14 +44,29 @@ import kotlinx.html.visit
 import kotlin.math.roundToInt
 
 /** The game page. While details are still being fetched, #game reloads itself every couple of seconds. */
-fun HTML.gamePage(item: GameItem, tagNames: Map<Int, String>, loading: Boolean, chrome: PageChrome, now: Long) {
+fun HTML.gamePage(
+    item: GameItem,
+    tagNames: Map<Int, String>,
+    lists: List<GameList>,
+    knownAppIds: Set<Int>,
+    loading: Boolean,
+    chrome: PageChrome,
+    now: Long,
+) {
     page(item.name, chrome, "page-game") {
-        gameContent(item, tagNames, loading, now)
+        gameContent(item, tagNames, lists, knownAppIds, loading, now)
         hltbDialog(item)
     }
 }
 
-fun FlowContent.gameContent(item: GameItem, tagNames: Map<Int, String>, loading: Boolean, now: Long) {
+fun FlowContent.gameContent(
+    item: GameItem,
+    tagNames: Map<Int, String>,
+    lists: List<GameList>,
+    knownAppIds: Set<Int>,
+    loading: Boolean,
+    now: Long,
+) {
     div("game") {
         id = "game"
         if (loading) {
@@ -67,6 +84,7 @@ fun FlowContent.gameContent(item: GameItem, tagNames: Map<Int, String>, loading:
         div("game-grid") {
             div("game-column") {
                 playtimeCard(item, now)
+                listsCard(item, lists, knownAppIds)
                 hltbCard(item, loading)
             }
             if (item.source.isSteam) {
@@ -177,6 +195,94 @@ private fun HTMLTag.gameTarget() {
     attributes["hx-target"] = "#game"
     attributes["hx-select"] = "#game"
     attributes["hx-swap"] = "outerHTML"
+}
+
+private fun FlowContent.listsCard(item: GameItem, lists: List<GameList>, knownAppIds: Set<Int>) {
+    card("Lists") {
+        if (lists.isNotEmpty()) {
+            div("chip-list") {
+                lists.forEach { list ->
+                    val member = item.appId in list.appIds
+                    form(action = "/games/${item.appId}/lists/${list.id}", method = FormMethod.post) {
+                        attributes["hx-post"] = "/games/${item.appId}/lists/${list.id}"
+                        gameTarget()
+                        button(type = ButtonType.submit, classes = "chip") {
+                            attributes["aria-pressed"] = member.toString()
+                            if (member) icon("check")
+                            span { +list.name }
+                        }
+                    }
+                }
+            }
+            val memberships = lists.mapNotNull { list ->
+                val visible = list.appIds.filter { it in knownAppIds }
+                val index = visible.indexOf(item.appId)
+                if (index >= 0) Triple(list, index, visible.size) else null
+            }
+            if (memberships.isNotEmpty()) {
+                ul("custom-list-games") {
+                    memberships.forEach { (list, index, total) ->
+                        li("custom-list-item") {
+                            span("list-game-link") {
+                                strong { +list.name }
+                                span("hint") { +"#${index + 1} of $total" }
+                            }
+                            div("list-item-actions") {
+                                if (index > 0) {
+                                    form(action = "/games/${item.appId}/lists/${list.id}/move", method = FormMethod.post) {
+                                        attributes["hx-post"] = "/games/${item.appId}/lists/${list.id}/move"
+                                        gameTarget()
+                                        input(type = InputType.hidden, name = "dir") { value = "up" }
+                                        button(type = ButtonType.submit, classes = "icon-btn small") {
+                                            attributes["title"] = "Move up in ${list.name}"
+                                            attributes["aria-label"] = "Move up in ${list.name}"
+                                            icon("arrow-up")
+                                        }
+                                    }
+                                }
+                                if (index < total - 1) {
+                                    form(action = "/games/${item.appId}/lists/${list.id}/move", method = FormMethod.post) {
+                                        attributes["hx-post"] = "/games/${item.appId}/lists/${list.id}/move"
+                                        gameTarget()
+                                        input(type = InputType.hidden, name = "dir") { value = "down" }
+                                        button(type = ButtonType.submit, classes = "icon-btn small") {
+                                            attributes["title"] = "Move down in ${list.name}"
+                                            attributes["aria-label"] = "Move down in ${list.name}"
+                                            icon("arrow-down")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            p("hint") { +"Create a custom list to keep track of the games you want to play next." }
+        }
+        form(action = "/games/${item.appId}/lists/new", method = FormMethod.post, classes = "inline-form") {
+            attributes["hx-post"] = "/games/${item.appId}/lists/new"
+            gameTarget()
+            div("list-create-row") {
+                label("field") {
+                    span("sr-only") { +"New list name" }
+                    input(type = InputType.text, name = "name") {
+                        placeholder = "New list name…"
+                        maxLength = GameList.MAX_NAME_LENGTH.toString()
+                        required = true
+                        attributes["autocomplete"] = "off"
+                    }
+                }
+                button(type = ButtonType.submit, classes = "btn") {
+                    icon("plus")
+                    span { +"Add to new list" }
+                }
+            }
+        }
+        div("actions") {
+            a(href = "/lists", classes = "link-btn") { +"Manage lists" }
+        }
+    }
 }
 
 private fun FlowContent.hltbCard(item: GameItem, loading: Boolean) {

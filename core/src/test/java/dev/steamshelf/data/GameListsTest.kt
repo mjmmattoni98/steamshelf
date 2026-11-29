@@ -1,0 +1,272 @@
+package dev.steamshelf.data
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.steamshelf.data.hltb.HltbApi
+import dev.steamshelf.data.protondb.ProtonDbApi
+import dev.steamshelf.data.server.CreateListRequest
+import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.MoveGameRequest
+import dev.steamshelf.data.server.RemoteAccount
+import dev.steamshelf.data.server.ServerApi
+import dev.steamshelf.data.server.ServerApiException
+import dev.steamshelf.data.server.UserOverridesImport
+import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.model.Account
+import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameList
+import dev.steamshelf.model.LibraryFilter
+import dev.steamshelf.model.LibraryQuery
+import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.OwnedGame
+import dev.steamshelf.model.SortOption
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class GameListsTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val server = MockWebServer()
+    private val http = OkHttpClient()
+    private val dataStoreScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private lateinit var settings: SettingsStore
+    private lateinit var cacheDir: File
+    private var now = 1_800_000_000_000L
+
+    @Before
+    fun setUp() {
+        server.start()
+        cacheDir = tmp.root.resolve("library-cache")
+        settings = SettingsStore(
+            PreferenceDataStoreFactory.create(scope = dataStoreScope) { tmp.root.resolve("settings.preferences_pb") },
+            testJson,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        dataStoreScope.cancel()
+        server.close()
+    }
+
+    @Test
+    fun `list name validation normalizes whitespace and rejects invalid names`() {
+        assertEquals("Play next", GameList.normalizeName("  Play   next \t "))
+        assertTrue(runCatching { GameList.normalizeName("   ") }.isFailure)
+        assertTrue(runCatching { GameList.normalizeName("a".repeat(GameList.MAX_NAME_LENGTH + 1)) }.isFailure)
+        assertTrue(runCatching { GameList.normalizeName("Play\nnext") }.isFailure)
+    }
+
+    @Test
+    fun `LibraryQuery filters by custom list and ignores stale list IDs`() {
+        val items = listOf(
+            GameItem(OwnedGame(1, "Alpha"), null, null, null),
+            GameItem(OwnedGame(2, "Beta"), null, null, null),
+            GameItem(OwnedGame(3, "Gamma"), null, null, null),
+        )
+        val lists = listOf(GameList("l1", "Play next", listOf(3, 1)))
+        val filtered = LibraryQuery.apply(items, LibraryFilter(listId = "l1"), "", SortOption(), lists)
+        assertEquals(listOf(1, 3), filtered.map { it.appId })
+
+        val stale = LibraryQuery.apply(items, LibraryFilter(listId = "deleted"), "", SortOption(), lists)
+        assertEquals(listOf(1, 2, 3), stale.map { it.appId })
+    }
+
+    @Test
+    fun `standalone CRUD, reordering, persistence and clearEnrichment survival`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "Player", null, null))
+        CacheStore(cacheDir, testJson).write(
+            "games.json",
+            ListSerializer(OwnedGame.serializer()),
+            listOf(
+                OwnedGame(10, "Hollow Knight"),
+                OwnedGame(20, "Hades"),
+                OwnedGame(30, "Portal 2"),
+            ),
+        )
+        val repo = newRepository()
+        repo.awaitLoaded()
+
+        val created = repo.createList("  Play next ")
+        assertEquals("Play next", created.name)
+        assertTrue(runCatching { repo.createList("play next") }.isFailure)
+
+        // Case-only rename of the same list is allowed.
+        val renamed = repo.renameList(created.id, "Play Next")
+        assertEquals("Play Next", renamed.name)
+
+        repo.addGameToList(created.id, 10)
+        repo.addGameToList(created.id, 20)
+        repo.addGameToList(created.id, 30)
+        repo.addGameToList(created.id, 20) // duplicate ignored
+        assertEquals(listOf(10, 20, 30), repo.lists.value.single().appIds)
+
+        // Move up and down.
+        repo.moveGameInList(created.id, 30, -1)
+        assertEquals(listOf(10, 30, 20), repo.lists.value.single().appIds)
+        repo.moveGameInList(created.id, 10, 1)
+        assertEquals(listOf(30, 10, 20), repo.lists.value.single().appIds)
+
+        // Remove game.
+        repo.removeGameFromList(created.id, 10)
+        assertEquals(listOf(30, 20), repo.lists.value.single().appIds)
+
+        // Survives clearEnrichment and persists across reload.
+        repo.clearEnrichment()
+        repo.flush()
+        val reloaded = newRepository()
+        reloaded.awaitLoaded()
+        assertEquals(listOf(GameList(created.id, "Play Next", listOf(30, 20))), reloaded.lists.value)
+
+        // Delete removes only the list.
+        assertTrue(reloaded.deleteList(created.id))
+        assertFalse(reloaded.deleteList(created.id))
+        assertTrue(reloaded.lists.value.isEmpty())
+        assertEquals(3, reloaded.items.first().size)
+    }
+
+    @Test
+    fun `server mode syncs list mutations, fails cleanly offline, and merges local lists on first connect`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "LocalUser", null, null))
+        CacheStore(cacheDir, testJson).write(
+            "games.json",
+            ListSerializer(OwnedGame.serializer()),
+            listOf(OwnedGame(10, "Hollow Knight"), OwnedGame(20, "Hades")),
+        )
+        val repo = newRepository()
+        repo.awaitLoaded()
+        repo.importLibrary(LibrarySource.GOG, "The Witcher")
+        val localGogId = repo.items.first().single { it.source == LibrarySource.GOG }.appId
+        val localList = repo.createList("Play next")
+        repo.addGameToList(localList.id, 10)
+        repo.addGameToList(localList.id, localGogId)
+
+        var failMutations = false
+        var receivedOverrides: UserOverridesImport? = null
+        val remoteLists = mutableListOf(GameList("srv-1", "Play next", listOf(20)))
+        val baseSnapshot = LibrarySnapshot(
+            account = RemoteAccount(steamId = "76561198000000001", personaName = "PiUser"),
+            games = listOf(
+                OwnedGame(10, "Hollow Knight"),
+                OwnedGame(20, "Hades"),
+                OwnedGame(-5, "The Witcher", source = LibrarySource.GOG, playtimeKnown = false),
+            ),
+            lists = remoteLists,
+            lastLibrarySync = now,
+        )
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (failMutations && request.method != "GET") return MockResponse(code = 503)
+                return when {
+                    request.method == "GET" && request.target == "/api/v1/library" ->
+                        MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), baseSnapshot.copy(lists = remoteLists.toList())))
+                    request.method == "POST" && request.target == "/api/v1/overrides/merge" -> {
+                        receivedOverrides = testJson.decodeFromString(UserOverridesImport.serializer(), request.body!!.utf8())
+                        remoteLists[0] = GameList("srv-1", "Play next", listOf(20, 10, -5))
+                        MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), baseSnapshot.copy(lists = remoteLists.toList())))
+                    }
+                    request.method == "POST" && request.target == "/api/v1/lists" -> {
+                        val req = testJson.decodeFromString(CreateListRequest.serializer(), request.body!!.utf8())
+                        val created = GameList("srv-2", req.name)
+                        remoteLists += created
+                        MockResponse(code = 201, body = testJson.encodeToString(GameList.serializer(), created))
+                    }
+                    request.method == "PUT" && request.target == "/api/v1/lists/srv-2/games/10" -> {
+                        val idx = remoteLists.indexOfFirst { it.id == "srv-2" }
+                        val updated = remoteLists[idx].copy(appIds = remoteLists[idx].appIds + 10)
+                        remoteLists[idx] = updated
+                        MockResponse(code = 200, body = testJson.encodeToString(GameList.serializer(), updated))
+                    }
+                    request.method == "POST" && request.target == "/api/v1/lists/srv-1/games/10/move" -> {
+                        val req = testJson.decodeFromString(MoveGameRequest.serializer(), request.body!!.utf8())
+                        assertEquals(-1, req.delta)
+                        // Simulate a concurrent game (30) added on the server after Android's last pull:
+                        // server-side move must preserve it instead of overwriting from Android's stale cache.
+                        val updated = GameList("srv-1", "Play next", listOf(10, 20, -5, 30))
+                        remoteLists[0] = updated
+                        MockResponse(code = 200, body = testJson.encodeToString(GameList.serializer(), updated))
+                    }
+                    request.method == "DELETE" && request.target == "/api/v1/lists/srv-2" -> {
+                        remoteLists.removeAll { it.id == "srv-2" }
+                        MockResponse(code = 204)
+                    }
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+
+        val baseUrl = server.url("").toString().trimEnd('/')
+        repo.connectToServer(baseUrl, "tok")
+
+        val overrides = receivedOverrides
+        assertNotNull(overrides)
+        assertEquals(1, overrides!!.lists.size)
+        assertEquals("Play next", overrides.lists.single().name)
+        assertEquals(2, overrides.lists.single().entries.size)
+        assertEquals(listOf(20, 10, -5), repo.lists.value.single().appIds)
+
+        val second = repo.createList("Weekend")
+        assertEquals("srv-2", second.id)
+        repo.addGameToList("srv-2", 10)
+        assertEquals(listOf(10), repo.lists.value.single { it.id == "srv-2" }.appIds)
+
+        repo.moveGameInList("srv-1", 10, -1)
+        assertEquals(listOf(10, 20, -5, 30), repo.lists.value.single { it.id == "srv-1" }.appIds)
+
+        // Offline failure leaves local state unchanged.
+        failMutations = true
+        var failed = false
+        try {
+            repo.deleteList("srv-2")
+        } catch (e: ServerApiException) {
+            failed = e.reason == ServerApiException.Reason.HTTP_ERROR
+        }
+        assertTrue(failed)
+        assertTrue(repo.lists.value.any { it.id == "srv-2" })
+
+        failMutations = false
+        repo.deleteList("srv-2")
+        assertFalse(repo.lists.value.any { it.id == "srv-2" })
+
+        // Disconnect back to standalone removes remote negative IDs from lists.
+        repo.disconnectFromServer()
+        assertEquals(listOf(10, 20, 30), repo.lists.value.single { it.id == "srv-1" }.appIds)
+    }
+
+    private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(
+        steam = SteamApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+        protonDb = ProtonDbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+        hltb = HltbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+        cache = CacheStore(cacheDir, testJson),
+        settings = settings,
+        scope = backgroundScope,
+        clock = { now },
+        launcher = object : SyncLauncher {
+            override fun start(force: Boolean) {}
+            override fun stop() {}
+        },
+        serverApi = ServerApi(http, testJson),
+    )
+}

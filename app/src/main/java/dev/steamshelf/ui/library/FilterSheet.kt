@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.steamshelf.R
 import dev.steamshelf.model.DeckFilter
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.LengthFilter
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.LibraryFilter
@@ -52,6 +53,7 @@ private const val COLLAPSED_TAG_COUNT = 24
 @Composable
 fun FilterSheet(
     filter: LibraryFilter,
+    lists: List<GameList>,
     tags: List<TagOption>,
     resultCount: Int,
     onUpdate: ((LibraryFilter) -> LibraryFilter) -> Unit,
@@ -76,6 +78,19 @@ fun FilterSheet(
                 Text(stringResource(R.string.filters), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onClear, enabled = filter.activeCount > 0) { Text(stringResource(R.string.filters_reset_all)) }
+            }
+
+            if (lists.isNotEmpty()) {
+                ChipSection(stringResource(R.string.filter_section_lists)) {
+                    Chip(stringResource(R.string.filter_lists_all), filter.listId == null) {
+                        onUpdate { it.copy(listId = null) }
+                    }
+                    lists.forEach { list ->
+                        Chip(list.name, filter.listId == list.id) {
+                            onUpdate { it.copy(listId = if (it.listId == list.id) null else list.id) }
+                        }
+                    }
+                }
             }
 
             ChipSection(stringResource(R.string.filter_section_play_status)) {

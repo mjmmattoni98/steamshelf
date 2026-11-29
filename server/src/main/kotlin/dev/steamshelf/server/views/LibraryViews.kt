@@ -161,6 +161,29 @@ private fun FlowContent.filtersPanel(page: LibraryPage, swap: LibrarySwap) {
         div("filters-body") {
             id = "filters-body"
             oobAttribute(swap, swap.filtersChanged)
+            if (page.lists.isNotEmpty()) {
+                filterGroup("Custom lists") {
+                    div("chip-list") {
+                        label("chip") {
+                            input(type = InputType.radio, name = LibraryParams.LIST) {
+                                value = ""
+                                checked = filter.listId == null
+                            }
+                            span { +"All games" }
+                        }
+                        page.lists.forEach { list ->
+                            label("chip") {
+                                input(type = InputType.radio, name = LibraryParams.LIST) {
+                                    value = list.id
+                                    checked = filter.listId == list.id
+                                }
+                                span { +"${list.name} · ${list.appIds.size}" }
+                            }
+                        }
+                    }
+                    a(href = "/lists", classes = "link-btn") { +"Manage lists" }
+                }
+            }
             filterGroup("Library source") {
                 chips(LibraryParams.SOURCE, LibrarySource.entries, filter.sources) { it.label }
             }
@@ -322,6 +345,14 @@ private fun FlowContent.results(page: LibraryPage, sync: SyncStatus, now: Long) 
                 toggleButton(LibraryToggle.HLTB_REVIEW, "chip warning", pressed = filter.hltbNeedsReview) {
                     icon("warning")
                     span { +(if (page.reviewCount > 0) "Check HLTB matches · ${page.reviewCount}" else "Check HLTB matches") }
+                }
+            }
+            page.lists.forEach { list ->
+                button(type = ButtonType.submit, name = LibraryParams.TOGGLE_LIST, classes = "chip") {
+                    value = list.id
+                    attributes["aria-pressed"] = (filter.listId == list.id).toString()
+                    icon("bookmark")
+                    span { +list.name }
                 }
             }
             LibraryToggle.QUICK.forEach { toggle ->

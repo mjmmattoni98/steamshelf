@@ -148,6 +148,32 @@ data class ServerConnection(
     val token: String,
 )
 
+/** A user-curated ordered list of games (for example "Play next"). */
+@Serializable
+data class GameList(
+    val id: String,
+    val name: String,
+    /** Ordered game appIds (Steam positive IDs or imported negative IDs). */
+    val appIds: List<Int> = emptyList(),
+) {
+    companion object {
+        const val MAX_NAME_LENGTH = 60
+        const val MAX_LISTS = 50
+        private val SPACES = Regex("\\s+")
+
+        fun normalizeName(raw: String): String {
+            require(raw.none { it.isISOControl() && it != '\t' }) {
+                "List name must be 1–$MAX_NAME_LENGTH characters."
+            }
+            val cleaned = raw.trim().replace(SPACES, " ")
+            require(cleaned.isNotEmpty() && cleaned.length <= MAX_NAME_LENGTH) {
+                "List name must be 1–$MAX_NAME_LENGTH characters."
+            }
+            return cleaned
+        }
+    }
+}
+
 enum class SyncPhase { LIBRARY, STORE, PROTONDB, HLTB }
 
 /** What went wrong in a sync; the UI turns it into a message. */

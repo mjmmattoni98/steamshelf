@@ -38,6 +38,10 @@ An Android app, and a web app you host yourself, for browsing your Steam library
   Dropped (off the backlog and out of "in progress") or Hidden (out of the list, stats and random pick, for
   soundtracks, tools and the like). Automatic, the default, derives "beaten" from playtime vs. HLTB.
   Statuses and hand-picked matches survive "Clear cache" and "Refresh everything", and are removed on sign-out.
+- **Custom lists**: create prioritized lists (such as "Play next") to keep track of the games you want to
+  play right away. Add or remove games from any game's page or the Lists screen, reorder them, rename or delete
+  lists, and filter your library (or pick a random game) by any list. Lists sync between the Raspberry Pi server
+  and the Android app.
 - Everything is cached on the device; ratings and times refresh in the background. Steam store text and
   tag names follow the device language (English where Steam has no translation).
 

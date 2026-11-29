@@ -6,6 +6,7 @@ import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.SettingsStore
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.LibraryFilter
 import dev.steamshelf.model.LibraryPrefs
 import dev.steamshelf.model.LibraryQuery
@@ -44,6 +45,7 @@ data class LibraryContent(
     val items: List<GameItem> = emptyList(),
     val stats: LibraryStats = LibraryStats(),
     val tags: List<TagOption> = emptyList(),
+    val lists: List<GameList> = emptyList(),
 )
 
 data class LibraryUiState(
@@ -67,25 +69,42 @@ class LibraryViewModel(
 
     private var shownErrorId = 0L
 
-    private val content = combine(
+    private val repoData = combine(
         repository.items,
+        repository.tagNames,
+        repository.lists,
+        repository.loaded,
+    ) { items, tagNames, lists, loaded ->
+        RepoSnapshot(items, tagNames, lists, loaded)
+    }
+
+    private val content = combine(
+        repoData,
         _prefs.filterNotNull(),
         _query,
-        repository.tagNames,
-        repository.loaded,
-    ) { items, prefs, query, tagNames, loaded ->
-        val visible = LibraryQuery.apply(items, prefs.filter, query, prefs.sort)
-        val shown = if (prefs.filter.showHidden) items else items.filterNot { it.hidden }
+    ) { data, prefs, query ->
+        val validListId = prefs.filter.listId?.takeIf { id -> data.lists.any { it.id == id } }
+        val effectiveFilter = if (validListId == prefs.filter.listId) prefs.filter else prefs.filter.copy(listId = null)
+        val visible = LibraryQuery.apply(data.items, effectiveFilter, query, prefs.sort, data.lists)
+        val shown = if (effectiveFilter.showHidden) data.items else data.items.filterNot { it.hidden }
         LibraryContent(
-            loaded = loaded,
-            totalCount = items.size,
+            loaded = data.loaded,
+            totalCount = data.items.size,
             shownTotal = shown.size,
             reviewCount = shown.count { it.hltbNeedsReview },
             items = visible,
             stats = LibraryStats.of(visible),
-            tags = tagOptions(items, prefs.filter.tags, tagNames),
+            tags = tagOptions(data.items, effectiveFilter.tags, data.tagNames),
+            lists = data.lists,
         )
     }.conflate().flowOn(Dispatchers.Default)
+
+    private data class RepoSnapshot(
+        val items: List<GameItem>,
+        val tagNames: Map<Int, String>,
+        val lists: List<GameList>,
+        val loaded: Boolean,
+    )
 
     val state: StateFlow<LibraryUiState> = combine(
         content,
@@ -101,7 +120,20 @@ class LibraryViewModel(
             _prefs.value = settings.libraryPrefs.first()
             _prefs.filterNotNull().drop(1).debounce(400).collect { settings.saveLibraryPrefs(it) }
         }
+        viewModelScope.launch {
+            combine(repository.loaded, repository.lists) { loaded, lists -> loaded to lists }
+                .collect { (loaded, lists) ->
+                    if (!loaded) return@collect
+                    _prefs.update { prefs ->
+                        val id = prefs?.filter?.listId
+                        if (id != null && lists.none { it.id == id }) prefs.copy(filter = prefs.filter.copy(listId = null))
+                        else prefs
+                    }
+                }
+        }
     }
+
+    fun selectList(listId: String?) = updateFilter { it.copy(listId = listId) }
 
     fun setQuery(value: String) {
         _query.value = value

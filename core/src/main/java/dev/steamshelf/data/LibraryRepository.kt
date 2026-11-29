@@ -9,14 +9,18 @@ import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.ImportedGameOverride
 import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.ListEntryOverride
+import dev.steamshelf.data.server.ListOverride
 import dev.steamshelf.data.server.RemoteAccount
 import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.server.ServerApiException
 import dev.steamshelf.data.server.ServerUrl
+import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.data.steam.SteamLanguage
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
@@ -58,6 +62,7 @@ import kotlinx.serialization.builtins.serializer
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -93,11 +98,13 @@ class LibraryRepository(
     private val proton = MutableStateFlow<Map<Int, ProtonInfo>>(emptyMap())
     private val hltbTimes = MutableStateFlow<Map<Int, HltbInfo>>(emptyMap())
     private val statuses = MutableStateFlow<Map<Int, PlayStatus>>(emptyMap())
+    private val _lists = MutableStateFlow<List<GameList>>(emptyList())
     private val _tagNames = MutableStateFlow<Map<Int, String>>(emptyMap())
     private val tagLanguage = MutableStateFlow<String?>(null)
     private val _sync = MutableStateFlow(SyncStatus())
     private val _loaded = MutableStateFlow(false)
 
+    val lists: StateFlow<List<GameList>> = _lists.asStateFlow()
     val tagNames: StateFlow<Map<Int, String>> = _tagNames.asStateFlow()
     val sync: StateFlow<SyncStatus> = _sync.asStateFlow()
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
@@ -154,12 +161,15 @@ class LibraryRepository(
         Persisted(proton, PROTON_FILE, ListSerializer(ProtonInfo.serializer())) { it.values.toList() },
         Persisted(hltbTimes, HLTB_FILE, ListSerializer(HltbInfo.serializer())) { it.values.toList() },
         Persisted(statuses, STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer())) { it },
+        Persisted(_lists, LISTS_FILE, ListSerializer(GameList.serializer())) { it },
         Persisted(_tagNames, TAGS_FILE, MapSerializer(Int.serializer(), String.serializer())) { it },
         Persisted(tagLanguage, TAG_LANGUAGE_FILE, String.serializer()) { it ?: SteamLanguage.ENGLISH },
     )
     private val persistLock = Mutex()
     // Serializes server snapshot pulls with server-backed edits so an older snapshot cannot overwrite a newer edit.
     private val remoteSyncLock = Mutex()
+    // Serializes read-modify-write updates to custom lists. Lock order: remoteSyncLock -> listLock -> persistLock.
+    private val listLock = Mutex()
 
     init {
         scope.launch {
@@ -362,14 +372,15 @@ class LibraryRepository(
             hltb = hltbTimes.value.values.toList(),
             statuses = statuses.value,
             tagNames = _tagNames.value,
+            lists = _lists.value,
             lastLibrarySync = lastSync,
         )
     }
 
     /**
-     * Merges a client's local statuses and manual HLTB matches into the server without overwriting
-     * existing server statuses or manual HLTB entries. Returns false if the server hasn't completed
-     * its initial Steam library sync yet, so the client can retry without losing local overrides.
+     * Merges a client's local statuses, manual HLTB matches and custom lists into the server without
+     * overwriting existing server statuses or manual HLTB entries. Returns false if the server hasn't
+     * completed its initial Steam library sync yet, so the client can retry without losing local overrides.
      */
     suspend fun mergeUserOverrides(overrides: UserOverridesImport): Boolean {
         awaitLoaded()
@@ -412,23 +423,55 @@ class LibraryRepository(
                 merged
             }
         }
+        if (overrides.lists.isNotEmpty()) {
+            listLock.withLock {
+                val merged = _lists.value.toMutableList()
+                for (incoming in overrides.lists) {
+                    val cleanName = runCatching { GameList.normalizeName(incoming.name) }.getOrNull() ?: continue
+                    val resolved = incoming.entries.mapNotNull { entry ->
+                        when {
+                            entry.appId != null && entry.appId > 0 && entry.appId in steamIds -> entry.appId
+                            entry.source != null && entry.name != null ->
+                                importedByKey[entry.source to entry.name.lowercase(Locale.ROOT)]?.appId
+                            else -> null
+                        }
+                    }.distinct()
+                    val existingIdx = merged.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+                    if (existingIdx >= 0) {
+                        val existing = merged[existingIdx]
+                        merged[existingIdx] = existing.copy(appIds = (existing.appIds + resolved).distinct())
+                    } else if (merged.size < GameList.MAX_LISTS) {
+                        merged += GameList(UUID.randomUUID().toString(), cleanName, resolved)
+                    }
+                }
+                _lists.value = merged
+            }
+        }
         return true
     }
 
-    /** Captures local statuses and manual HLTB matches to migrate when first connecting to a server. */
+    /** Captures local statuses, manual HLTB matches and custom lists to migrate when first connecting to a server. */
     suspend fun exportUserOverrides(): UserOverridesImport {
         awaitLoaded()
         val currentStatuses = statuses.value
         val currentHltb = hltbTimes.value
         val steamStatuses = currentStatuses.filterKeys { it > 0 }
         val steamHltb = currentHltb.values.filter { it.appId > 0 && it.manual }
-        val importedOverrides = settings.importedGames.first().mapNotNull { game ->
+        val importedById = settings.importedGames.first().associateBy { it.appId }
+        val importedOverrides = importedById.values.mapNotNull { game ->
             val st = currentStatuses[game.appId]
             val h = currentHltb[game.appId]?.takeIf { it.manual }
             if (st == null && h == null) null
             else ImportedGameOverride(game.source, game.name, st, h)
         }
-        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides)
+        val listOverrides = _lists.value.map { list ->
+            val entries = list.appIds.mapNotNull { id ->
+                if (id > 0) ListEntryOverride(appId = id)
+                else importedById[id]?.let { ListEntryOverride(source = it.source, name = it.name) }
+            }
+            ListOverride(list.name, entries)
+        }
+        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides)
     }
 
     /**
@@ -455,7 +498,7 @@ class LibraryRepository(
             val shouldMerge = existingServer == null && localAccount != null
             val snapshot = if (shouldMerge) {
                 val overrides = exportUserOverrides()
-                if (overrides.statuses.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty()) {
+                if (overrides.statuses.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() || overrides.lists.isNotEmpty()) {
                     api.mergeOverrides(connection, overrides)
                 } else {
                     initial
@@ -488,12 +531,15 @@ class LibraryRepository(
         stopSync()
         if (settings.hasLocalApiKey()) {
             remoteSyncLock.withLock {
-                settings.clearServerConnection()
-                liveServerConnection.value = null
-                lastRemotePull = 0L
-                games.update { list -> list.filter { it.source.isSteam } }
-                statuses.update { map -> map.filterKeys { it > 0 } }
-                hltbTimes.update { map -> map.filterKeys { it > 0 } }
+                listLock.withLock {
+                    settings.clearServerConnection()
+                    liveServerConnection.value = null
+                    lastRemotePull = 0L
+                    games.update { list -> list.filter { it.source.isSteam } }
+                    statuses.update { map -> map.filterKeys { it > 0 } }
+                    hltbTimes.update { map -> map.filterKeys { it > 0 } }
+                    _lists.update { all -> all.map { it.copy(appIds = it.appIds.filter { id -> id > 0 }) } }
+                }
             }
             flush()
             sync()
@@ -509,6 +555,7 @@ class LibraryRepository(
         proton.value = snapshot.proton.associateBy(ProtonInfo::appId)
         hltbTimes.value = snapshot.hltb.associateBy(HltbInfo::appId)
         statuses.value = snapshot.statuses
+        listLock.withLock { _lists.value = snapshot.lists }
         _tagNames.value = snapshot.tagNames
         if (updateProfile) settings.updateRemoteProfile(snapshot.account, snapshot.lastLibrarySync)
         lastRemotePull = clock()
@@ -625,6 +672,186 @@ class LibraryRepository(
         }
     }
 
+    /** Creates a new empty custom list. Throws [IllegalArgumentException] on invalid or duplicate names. */
+    suspend fun createList(name: String): GameList {
+        val clean = GameList.normalizeName(name)
+        awaitLoaded()
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val created = requireNotNull(serverApi).createList(server, clean)
+                listLock.withLock { _lists.update { current -> current.filterNot { it.id == created.id } + created } }
+                return@withLock created
+            }
+            listLock.withLock {
+                val current = _lists.value
+                require(current.size < GameList.MAX_LISTS) { "You can create up to ${GameList.MAX_LISTS} lists." }
+                require(current.none { it.name.equals(clean, ignoreCase = true) }) { "A list named \"$clean\" already exists." }
+                val created = GameList(UUID.randomUUID().toString(), clean)
+                _lists.value = current + created
+                created
+            }
+        }
+    }
+
+    /** Renames an existing custom list. */
+    suspend fun renameList(listId: String, name: String): GameList {
+        val clean = GameList.normalizeName(name)
+        awaitLoaded()
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).updateList(server, listId, UpdateListRequest(name = clean))
+                listLock.withLock { replaceListLocked(updated) }
+                return@withLock updated
+            }
+            listLock.withLock {
+                val current = _lists.value
+                val index = current.indexOfFirst { it.id == listId }
+                if (index < 0) throw NoSuchElementException("List not found.")
+                require(current.none { it.id != listId && it.name.equals(clean, ignoreCase = true) }) {
+                    "A list named \"$clean\" already exists."
+                }
+                val updated = current[index].copy(name = clean)
+                _lists.value = current.toMutableList().apply { set(index, updated) }
+                updated
+            }
+        }
+    }
+
+    /** Deletes a custom list (the games themselves stay in the library). Returns false if it didn't exist. */
+    suspend fun deleteList(listId: String): Boolean {
+        awaitLoaded()
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                requireNotNull(serverApi).deleteList(server, listId)
+                listLock.withLock { _lists.update { current -> current.filterNot { it.id == listId } } }
+                return@withLock true
+            }
+            listLock.withLock {
+                val current = _lists.value
+                val remaining = current.filterNot { it.id == listId }
+                if (remaining.size == current.size) return@withLock false
+                _lists.value = remaining
+                true
+            }
+        }
+    }
+
+    /** Replaces the ordered game IDs in a custom list. */
+    suspend fun setListGames(listId: String, appIds: List<Int>): GameList {
+        awaitLoaded()
+        val distinct = appIds.distinct()
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).updateList(server, listId, UpdateListRequest(appIds = distinct))
+                listLock.withLock { replaceListLocked(updated) }
+                return@withLock updated
+            }
+            val knownIds = knownAppIds()
+            listLock.withLock {
+                val current = _lists.value
+                val index = current.indexOfFirst { it.id == listId }
+                if (index < 0) throw NoSuchElementException("List not found.")
+                val existingIds = current[index].appIds.toSet()
+                val valid = distinct.filter { it in knownIds || it in existingIds }
+                val updated = current[index].copy(appIds = valid)
+                _lists.value = current.toMutableList().apply { set(index, updated) }
+                updated
+            }
+        }
+    }
+
+    /** Adds a game to the end of a custom list (no-op if already present). */
+    suspend fun addGameToList(listId: String, appId: Int): GameList {
+        awaitLoaded()
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).addGameToList(server, listId, appId)
+                listLock.withLock { replaceListLocked(updated) }
+                return@withLock updated
+            }
+            if (findGame(appId) == null) throw NoSuchElementException("Game not found.")
+            listLock.withLock {
+                val current = _lists.value
+                val index = current.indexOfFirst { it.id == listId }
+                if (index < 0) throw NoSuchElementException("List not found.")
+                val existing = current[index]
+                val updated = if (appId in existing.appIds) existing else existing.copy(appIds = existing.appIds + appId)
+                _lists.value = current.toMutableList().apply { set(index, updated) }
+                updated
+            }
+        }
+    }
+
+    /** Removes a game from a custom list. */
+    suspend fun removeGameFromList(listId: String, appId: Int): GameList {
+        awaitLoaded()
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).removeGameFromList(server, listId, appId)
+                listLock.withLock { replaceListLocked(updated) }
+                return@withLock updated
+            }
+            listLock.withLock {
+                val current = _lists.value
+                val index = current.indexOfFirst { it.id == listId }
+                if (index < 0) throw NoSuchElementException("List not found.")
+                val updated = current[index].copy(appIds = current[index].appIds.filterNot { it == appId })
+                _lists.value = current.toMutableList().apply { set(index, updated) }
+                updated
+            }
+        }
+    }
+
+    /** Moves a game earlier ([delta] < 0) or later ([delta] > 0) among visible library games in the list. */
+    suspend fun moveGameInList(listId: String, appId: Int, delta: Int): GameList {
+        awaitLoaded()
+        if (delta == 0) return _lists.value.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
+        val normalizedDelta = if (delta < 0) -1 else 1
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val updated = requireNotNull(serverApi).moveGameInList(server, listId, appId, normalizedDelta)
+                listLock.withLock { replaceListLocked(updated) }
+                return@withLock updated
+            }
+            val knownIds = knownAppIds()
+            listLock.withLock {
+                val existing = _lists.value.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
+                val ids = existing.appIds.toMutableList()
+                val idx = ids.indexOf(appId)
+                if (idx < 0) return@withLock existing
+                var target = idx + normalizedDelta
+                while (target in ids.indices && ids[target] !in knownIds) target += normalizedDelta
+                if (target !in ids.indices) return@withLock existing
+                ids[idx] = ids[target].also { ids[target] = ids[idx] }
+                val reordered = existing.copy(appIds = ids)
+                replaceListLocked(reordered)
+                reordered
+            }
+        }
+    }
+
+    private suspend fun knownAppIds(): Set<Int> {
+        val steamIds = games.value.mapTo(HashSet()) { it.appId }
+        if (settings.serverConnection.first() == null) {
+            settings.importedGames.first().forEach { steamIds += it.appId }
+        }
+        return steamIds
+    }
+
+    private fun replaceListLocked(updated: GameList) {
+        _lists.update { current ->
+            val idx = current.indexOfFirst { it.id == updated.id }
+            if (idx >= 0) current.toMutableList().apply { set(idx, updated) } else current + updated
+        }
+    }
+
     /** Clears ratings, times and store data (keeping the user's own matches and statuses) and re-syncs. */
     suspend fun clearEnrichment() {
         stopSync()
@@ -638,19 +865,22 @@ class LibraryRepository(
     suspend fun clearAll() {
         stopSync()
         remoteSyncLock.withLock {
-            liveServerConnection.value = null
-            lastRemotePull = 0L
-            persistLock.withLock {
-                games.value = emptyList()
-                store.value = emptyMap()
-                proton.value = emptyMap()
-                hltbTimes.value = emptyMap()
-                statuses.value = emptyMap()
-                _tagNames.value = emptyMap()
-                tagLanguage.value = null
-                // Marking the empty state as written keeps the periodic writer from recreating the files.
-                persisted.forEach { it.markWritten() }
-                cache.clear()
+            listLock.withLock {
+                liveServerConnection.value = null
+                lastRemotePull = 0L
+                persistLock.withLock {
+                    games.value = emptyList()
+                    store.value = emptyMap()
+                    proton.value = emptyMap()
+                    hltbTimes.value = emptyMap()
+                    statuses.value = emptyMap()
+                    _lists.value = emptyList()
+                    _tagNames.value = emptyMap()
+                    tagLanguage.value = null
+                    // Marking the empty state as written keeps the periodic writer from recreating the files.
+                    persisted.forEach { it.markWritten() }
+                    cache.clear()
+                }
             }
         }
         _sync.value = SyncStatus()
@@ -869,6 +1099,7 @@ class LibraryRepository(
         cache.read(PROTON_FILE, ListSerializer(ProtonInfo.serializer()))?.let { list -> proton.value = list.associateBy { it.appId } }
         cache.read(HLTB_FILE, ListSerializer(HltbInfo.serializer()))?.let { list -> hltbTimes.value = list.associateBy { it.appId } }
         cache.read(STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer()))?.let { statuses.value = it }
+        cache.read(LISTS_FILE, ListSerializer(GameList.serializer()))?.let { _lists.value = it }
         cache.read(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer()))?.let { _tagNames.value = it }
         cache.read(TAG_LANGUAGE_FILE, String.serializer())?.let { tagLanguage.value = it }
     }
@@ -959,6 +1190,7 @@ class LibraryRepository(
         private const val PROTON_FILE = "protondb.json"
         private const val HLTB_FILE = "hltb.json"
         private const val STATUS_FILE = "statuses.json"
+        private const val LISTS_FILE = "lists.json"
         private const val TAGS_FILE = "tags.json"
         private const val TAG_LANGUAGE_FILE = "tags-language.json"
 

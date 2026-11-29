@@ -24,6 +24,8 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
@@ -71,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dev.steamshelf.R
 import dev.steamshelf.model.DeckFilter
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.LengthFilter
 import dev.steamshelf.model.LibraryFilter
 import dev.steamshelf.model.LibraryPrefs
@@ -92,6 +95,7 @@ import java.text.NumberFormat
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenGame: (Int) -> Unit,
+    onOpenLists: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -136,6 +140,9 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenLists) {
+                        Icon(Icons.Default.Bookmarks, contentDescription = stringResource(R.string.lists_title))
+                    }
                     IconButton(
                         onClick = { viewModel.randomPick()?.let(onOpenGame) },
                         enabled = content.items.isNotEmpty(),
@@ -200,6 +207,7 @@ fun LibraryScreen(
             SearchField(query, viewModel::setQuery)
             QuickFilters(
                 filter = prefs.filter,
+                lists = content.lists,
                 reviewCount = content.reviewCount,
                 onOpenAll = { showFilters = true },
                 onUpdate = viewModel::updateFilter,
@@ -267,6 +275,7 @@ fun LibraryScreen(
     if (showFilters) {
         FilterSheet(
             filter = prefs.filter,
+            lists = content.lists,
             tags = content.tags,
             resultCount = content.items.size,
             onUpdate = viewModel::updateFilter,
@@ -307,6 +316,7 @@ private val UNDER_15H = setOf(LengthFilter.SHORT, LengthFilter.MEDIUM)
 @Composable
 private fun QuickFilters(
     filter: LibraryFilter,
+    lists: List<GameList>,
     reviewCount: Int,
     onOpenAll: () -> Unit,
     onUpdate: ((LibraryFilter) -> LibraryFilter) -> Unit,
@@ -377,6 +387,15 @@ private fun QuickFilters(
                     leadingIcon = { Icon(Icons.Default.Warning, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 )
             }
+        }
+        items(lists, key = { "list-${it.id}" }) { list ->
+            val selected = filter.listId == list.id
+            FilterChip(
+                selected = selected,
+                onClick = { onUpdate { it.copy(listId = if (selected) null else list.id) } },
+                label = { Text(list.name) },
+                leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            )
         }
         items(quick, key = { it.label }) { q ->
             FilterChip(selected = q.selected, onClick = { onUpdate(q.toggle) }, label = { Text(stringResource(q.label)) })

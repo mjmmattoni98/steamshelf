@@ -44,11 +44,13 @@ fun Throwable.userMessage(res: Resources): String = when (this) {
         ServerApiException.Reason.UNAUTHORIZED -> res.getString(R.string.error_server_unauthorized)
         ServerApiException.Reason.NOT_FOUND -> res.getString(R.string.error_server_not_found)
         ServerApiException.Reason.ACCOUNT_MISMATCH -> res.getString(R.string.error_server_account_mismatch)
+        ServerApiException.Reason.INVALID_INPUT -> detail?.takeIf { it.isNotBlank() } ?: res.getString(R.string.error_generic)
         ServerApiException.Reason.INVALID_RESPONSE -> res.getString(R.string.error_server_invalid_response)
         ServerApiException.Reason.HTTP_ERROR -> res.getString(R.string.error_server_http, detail.orEmpty())
     }
     is HltbRateLimitedException -> res.getString(R.string.error_hltb_rate_limited)
     is HttpStatusException -> res.getString(R.string.error_http, code)
+    is IllegalArgumentException -> message?.takeIf { it.isNotBlank() } ?: res.getString(R.string.error_generic)
     is IOException -> res.getString(R.string.error_network)
     else -> res.getString(R.string.error_generic)
 }

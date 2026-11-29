@@ -21,6 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
@@ -42,7 +45,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +68,7 @@ import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
+import dev.steamshelf.ui.lists.ListNameDialog
 import dev.steamshelf.ui.common.DeckPill
 import dev.steamshelf.ui.common.LibrarySourcePill
 import dev.steamshelf.ui.common.Palette
@@ -85,11 +92,15 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
     val item by viewModel.item.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val tagNames by viewModel.tagNames.collectAsStateWithLifecycle()
+    val lists by viewModel.lists.collectAsStateWithLifecycle()
+    val listDialogBusy by viewModel.listDialogBusy.collectAsStateWithLifecycle()
+    val listDialogError by viewModel.listDialogError.collectAsStateWithLifecycle()
     val matchSearch by viewModel.matchSearch.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources = LocalResources.current
     val snackbar = remember { SnackbarHostState() }
+    var creatingList by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(error) {
         error?.let {
@@ -130,6 +141,12 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
         ) {
             Header(game)
             PlaytimeCard(game, onSetStatus = viewModel::setStatus)
+            ListsCard(
+                lists = lists,
+                onToggleList = viewModel::toggleList,
+                onMoveInList = viewModel::moveInList,
+                onCreateList = { creatingList = true },
+            )
             HltbCard(
                 game,
                 loading,
@@ -147,6 +164,24 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (creatingList) {
+        ListNameDialog(
+            title = stringResource(R.string.lists_new),
+            initialName = "",
+            confirmLabel = stringResource(R.string.lists_create),
+            busy = listDialogBusy,
+            error = listDialogError?.resolve(resources),
+            onNameChange = viewModel::clearListDialogError,
+            onConfirm = { name -> viewModel.createListAndAdd(name) { creatingList = false } },
+            onDismiss = {
+                if (!listDialogBusy) {
+                    viewModel.clearListDialogError()
+                    creatingList = false
+                }
+            },
+        )
     }
 
     matchSearch?.let { search ->
@@ -269,6 +304,71 @@ private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ListsCard(
+    lists: List<ListMembershipUi>,
+    onToggleList: (String, Boolean) -> Unit,
+    onMoveInList: (String, Int) -> Unit,
+    onCreateList: () -> Unit,
+) {
+    SectionCard(stringResource(R.string.lists_title)) {
+        if (lists.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                lists.forEach { entry ->
+                    FilterChip(
+                        selected = entry.member,
+                        onClick = { onToggleList(entry.list.id, entry.member) },
+                        label = { Text(entry.list.name) },
+                        leadingIcon = if (entry.member) {
+                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            val memberships = lists.filter { it.member }
+            if (memberships.isNotEmpty()) {
+                HorizontalDivider()
+                memberships.forEach { entry ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.list.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                stringResource(R.string.lists_position, entry.position + 1, entry.total),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (entry.position > 0) {
+                            IconButton(onClick = { onMoveInList(entry.list.id, -1) }) {
+                                Icon(Icons.Default.ArrowUpward, contentDescription = stringResource(R.string.lists_move_up))
+                            }
+                        }
+                        if (entry.position < entry.total - 1) {
+                            IconButton(onClick = { onMoveInList(entry.list.id, 1) }) {
+                                Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.lists_move_down))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(
+                stringResource(R.string.lists_detail_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        OutlinedButton(onClick = onCreateList) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(stringResource(R.string.lists_add_to_new))
+        }
     }
 }
 

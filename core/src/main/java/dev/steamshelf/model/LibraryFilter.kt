@@ -101,10 +101,12 @@ data class LibraryFilter(
     /** Include games the user marked as hidden. */
     val showHidden: Boolean = false,
     val sources: Set<LibrarySource> = emptySet(),
+    /** Restrict to games in the given custom list; null shows the whole library. */
+    val listId: String? = null,
 ) {
     val activeCount: Int
         get() = listOf(playStates, proton, deck, length, playerModes, tags, sources).count { it.isNotEmpty() } +
-            listOf(minReviewPercent > 0, fullControllerSupport, hltbNeedsReview, showHidden).count { it }
+            listOf(minReviewPercent > 0, fullControllerSupport, hltbNeedsReview, showHidden, listId != null).count { it }
 
     fun matches(item: GameItem): Boolean {
         if (item.hidden && !showHidden) return false
@@ -151,10 +153,21 @@ data class LibraryPrefs(
 
 object LibraryQuery {
 
-    fun apply(items: List<GameItem>, filter: LibraryFilter, query: String, sort: SortOption): List<GameItem> {
+    fun apply(
+        items: List<GameItem>,
+        filter: LibraryFilter,
+        query: String,
+        sort: SortOption,
+        lists: List<GameList> = emptyList(),
+    ): List<GameItem> {
+        val listMembers = filter.listId?.let { id -> lists.firstOrNull { it.id == id }?.appIds?.toSet() }
         val needle = TextNormalizer.normalize(query)
         return items
-            .filter { (needle.isEmpty() || it.searchKey.contains(needle)) && filter.matches(it) }
+            .filter {
+                (listMembers == null || it.appId in listMembers) &&
+                    (needle.isEmpty() || it.searchKey.contains(needle)) &&
+                    filter.matches(it)
+            }
             .sortedWith(comparator(sort))
     }
 

@@ -2,6 +2,7 @@ package dev.steamshelf.server.library
 
 import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameList
 import dev.steamshelf.model.LibraryQuery
 import dev.steamshelf.model.LibraryStats
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ data class LibraryPage(
     val items: List<GameItem>,
     val stats: LibraryStats,
     val tags: List<TagOption>,
+    val lists: List<GameList> = emptyList(),
 ) {
     companion object {
         const val PAGE_SIZE = 60
@@ -30,17 +32,22 @@ data class LibraryPage(
             repository.awaitLoaded()
             val all = repository.items.first()
             val tagNames = repository.tagNames.value
+            val lists = repository.lists.value
+            val validListId = view.filter.listId?.takeIf { id -> lists.any { it.id == id } }
+            val effectiveView = if (validListId == view.filter.listId) view
+            else view.copy(prefs = view.prefs.copy(filter = view.filter.copy(listId = validListId)))
             return withContext(Dispatchers.Default) {
-                val visible = LibraryQuery.apply(all, view.filter, view.query, view.prefs.sort)
-                val shown = if (view.filter.showHidden) all else all.filterNot { it.hidden }
+                val visible = LibraryQuery.apply(all, effectiveView.filter, effectiveView.query, effectiveView.prefs.sort, lists)
+                val shown = if (effectiveView.filter.showHidden) all else all.filterNot { it.hidden }
                 LibraryPage(
-                    view = view,
+                    view = effectiveView,
                     totalCount = all.size,
                     shownTotal = shown.size,
                     reviewCount = shown.count { it.hltbNeedsReview },
                     items = visible,
                     stats = LibraryStats.of(visible),
-                    tags = tagOptions(all, view.filter.tags, tagNames),
+                    tags = tagOptions(all, effectiveView.filter.tags, tagNames),
+                    lists = lists,
                 )
             }
         }

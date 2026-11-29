@@ -23,6 +23,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
     val repository = container.repository
@@ -31,10 +32,19 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
     /** Renders the game page; htmx requests select #game from it. */
     suspend fun RoutingContext.respondGame(item: GameItem, closeDialog: Boolean = false, toast: String? = null) {
         val fresh = details.item(item.appId) ?: item
+        val knownAppIds = repository.items.first().mapTo(HashSet()) { it.appId }
         if (closeDialog || toast != null) call.response.header("HX-Trigger", hxTrigger(closeDialog, toast))
         val chromeValue = call.chrome()
         call.respondHtmlPage {
-            gamePage(fresh, repository.tagNames.value, details.loading(fresh), chromeValue, container.clock())
+            gamePage(
+                fresh,
+                repository.tagNames.value,
+                repository.lists.value,
+                knownAppIds,
+                details.loading(fresh),
+                chromeValue,
+                container.clock(),
+            )
         }
     }
 
@@ -66,6 +76,54 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
             }
             repository.setPlayStatus(item.appId, status)
             respondGame(item)
+        }
+
+        post("/lists/new") {
+            val item = game() ?: return@post
+            val name = call.receiveParameters()["name"].orEmpty()
+            try {
+                val created = repository.createList(name)
+                repository.addGameToList(created.id, item.appId)
+                respondGame(item, toast = "Added to \"${created.name}\".")
+            } catch (e: IllegalArgumentException) {
+                respondGame(item, toast = e.message)
+            }
+        }
+
+        post("/lists/{listId}") {
+            val item = game() ?: return@post
+            val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() } ?: return@post respondGame(item)
+            val existing = repository.lists.value.firstOrNull { it.id == listId }
+            if (existing == null) return@post respondGame(item, toast = "That list no longer exists.")
+            val toast = try {
+                if (item.appId in existing.appIds) {
+                    repository.removeGameFromList(listId, item.appId)
+                    "Removed from \"${existing.name}\"."
+                } else {
+                    repository.addGameToList(listId, item.appId)
+                    "Added to \"${existing.name}\"."
+                }
+            } catch (_: NoSuchElementException) {
+                "That list no longer exists."
+            }
+            respondGame(item, toast = toast)
+        }
+
+        post("/lists/{listId}/move") {
+            val item = game() ?: return@post
+            val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() } ?: return@post respondGame(item)
+            val delta = when (call.receiveParameters()["dir"]) {
+                "up" -> -1
+                "down" -> 1
+                else -> return@post respondGame(item)
+            }
+            val toast = try {
+                repository.moveGameInList(listId, item.appId, delta)
+                null
+            } catch (_: NoSuchElementException) {
+                "That list no longer exists."
+            }
+            respondGame(item, toast = toast)
         }
 
         post("/hltb/confirm") {

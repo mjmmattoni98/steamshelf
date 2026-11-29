@@ -28,20 +28,25 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
         var view = if (LibraryParams.hasState(params)) LibraryParams.parse(params) else LibraryView(saved)
         val toggle = LibraryToggle.of(params[LibraryParams.TOGGLE])
         if (toggle != null) view = toggle.apply(view)
+        val toggledList = params[LibraryParams.TOGGLE_LIST]?.trim()?.takeIf { it.isNotEmpty() }
+        if (toggledList != null) {
+            val next = if (view.filter.listId == toggledList) null else toggledList
+            view = view.copy(prefs = view.prefs.copy(filter = view.filter.copy(listId = next)))
+        }
         val htmx = call.request.header("HX-Request") == "true"
         // htmx re-requests the page when you go Back; that's not choosing a view.
         val restoring = call.request.header("HX-History-Restore-Request") == "true"
-        // Like the app, the last view is remembered: a bare "/" opens it again.
-        if (view.prefs != saved && !restoring) container.settings.saveLibraryPrefs(view.prefs)
-
         val page = LibraryPage.build(repository, view)
+        // Like the app, the last view is remembered: a bare "/" opens it again.
+        if (page.view.prefs != saved && !restoring) container.settings.saveLibraryPrefs(page.view.prefs)
+
         // The form's URL carries "toggle" and hidden fields; show the canonical one instead. A background
         // refresh (app.js) and a Back restore mustn't add a history entry at all.
         if (htmx && !restoring && call.request.header("X-SteamShelf-Refresh") == null) {
-            call.response.header("HX-Push-Url", LibraryParams.url(view))
+            call.response.header("HX-Push-Url", LibraryParams.url(page.view))
         }
         if (htmx && toggle == LibraryToggle.CLEAR) call.response.header("HX-Trigger", """{"clear-search":true}""")
-        val swap = LibrarySwap(htmx = htmx, filtersChanged = toggle != null && toggle != LibraryToggle.DIRECTION)
+        val swap = LibrarySwap(htmx = htmx, filtersChanged = (toggle != null && toggle != LibraryToggle.DIRECTION) || toggledList != null)
         val chromeValue = call.chrome()
         call.respondHtmlPage { libraryPage(page, chromeValue, repository.sync.value, swap, container.clock()) }
     }
