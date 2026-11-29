@@ -112,8 +112,7 @@ private fun FlowContent.gameHeader(item: GameItem) {
             ).joinToString(" · ")
             if (byline.isNotEmpty()) p("byline") { +byline }
             div("pills") {
-                if (!item.source.isSteam) pill(item.source.label, "neutral")
-                if (item.familyShared) pill("Family", "neutral")
+                sourcePills(item)
                 protonPill(item.protonTier, linuxNative = false) { "ProtonDB $it" }
                 if (item.linuxNative) protonPill(null, linuxNative = true) { "Linux $it" }
                 deckPill(item.deck)
@@ -209,7 +208,6 @@ private fun FlowContent.listsCard(item: GameItem, lists: List<GameList>, knownAp
                         gameTarget()
                         button(type = ButtonType.submit, classes = "chip") {
                             attributes["aria-pressed"] = member.toString()
-                            if (member) icon("check")
                             span { +list.name }
                         }
                     }
@@ -229,28 +227,26 @@ private fun FlowContent.listsCard(item: GameItem, lists: List<GameList>, knownAp
                                 span("hint") { +"#${index + 1} of $total" }
                             }
                             div("list-item-actions") {
-                                if (index > 0) {
-                                    form(action = "/games/${item.appId}/lists/${list.id}/move", method = FormMethod.post) {
-                                        attributes["hx-post"] = "/games/${item.appId}/lists/${list.id}/move"
-                                        gameTarget()
-                                        input(type = InputType.hidden, name = "dir") { value = "up" }
-                                        button(type = ButtonType.submit, classes = "icon-btn small") {
-                                            attributes["title"] = "Move up in ${list.name}"
-                                            attributes["aria-label"] = "Move up in ${list.name}"
-                                            icon("arrow-up")
-                                        }
+                                form(action = "/games/${item.appId}/lists/${list.id}/move", method = FormMethod.post) {
+                                    attributes["hx-post"] = "/games/${item.appId}/lists/${list.id}/move"
+                                    gameTarget()
+                                    input(type = InputType.hidden, name = "dir") { value = "up" }
+                                    button(type = ButtonType.submit, classes = "icon-btn small") {
+                                        if (index == 0) attributes["disabled"] = "disabled"
+                                        attributes["title"] = "Move up in ${list.name}"
+                                        attributes["aria-label"] = "Move up in ${list.name}"
+                                        icon("arrow-up")
                                     }
                                 }
-                                if (index < total - 1) {
-                                    form(action = "/games/${item.appId}/lists/${list.id}/move", method = FormMethod.post) {
-                                        attributes["hx-post"] = "/games/${item.appId}/lists/${list.id}/move"
-                                        gameTarget()
-                                        input(type = InputType.hidden, name = "dir") { value = "down" }
-                                        button(type = ButtonType.submit, classes = "icon-btn small") {
-                                            attributes["title"] = "Move down in ${list.name}"
-                                            attributes["aria-label"] = "Move down in ${list.name}"
-                                            icon("arrow-down")
-                                        }
+                                form(action = "/games/${item.appId}/lists/${list.id}/move", method = FormMethod.post) {
+                                    attributes["hx-post"] = "/games/${item.appId}/lists/${list.id}/move"
+                                    gameTarget()
+                                    input(type = InputType.hidden, name = "dir") { value = "down" }
+                                    button(type = ButtonType.submit, classes = "icon-btn small") {
+                                        if (index == total - 1) attributes["disabled"] = "disabled"
+                                        attributes["title"] = "Move down in ${list.name}"
+                                        attributes["aria-label"] = "Move down in ${list.name}"
+                                        icon("arrow-down")
                                     }
                                 }
                             }

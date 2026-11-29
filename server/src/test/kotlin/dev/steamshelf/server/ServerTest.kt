@@ -194,6 +194,14 @@ class ServerTest {
         val search = client.get("/?q=portal").bodyAsText()
         assertTrue(search.contains("Portal 2"))
         assertFalse(search.contains("Hades"))
+
+        val fragment = client.get("/library/items?q=portal&offset=0").bodyAsText()
+        assertTrue(fragment.contains("Portal 2"))
+        assertFalse(fragment.contains("Hades"))
+
+        val random = client.get("/random?q=portal")
+        assertEquals(HttpStatusCode.Found, random.status)
+        assertEquals("/games/620", random.headers[HttpHeaders.Location])
     }
 
     @Test
@@ -379,9 +387,10 @@ class ServerTest {
         val api = createClient { followRedirects = false }
         assertEquals(HttpStatusCode.Unauthorized, api.get("/api/v1/library").status)
 
-        // Create an access token from Settings; shown once in the HTML response.
+        // Create an access token from Settings; shown once in the HTML response with a copy action.
         val tokenPage = web.post("/settings/api-token").bodyAsText()
         val token = Regex("""id="api-token-value"[^>]*><code>([^<]+)</code>""").find(tokenPage)!!.groupValues[1]
+        assertTrue(tokenPage.contains("""data-copy="$token""""))
         assertFalse(web.get("/settings").bodyAsText().contains(token))
 
         val libraryResponse = api.get("/api/v1/library") {
@@ -528,9 +537,17 @@ class ServerTest {
         // Add games from game page and list page, then reorder.
         val firstAdded = web.post("/games/367520/lists/$listId")
         assertEquals(HttpStatusCode.OK, firstAdded.status)
-        assertTrue(firstAdded.bodyAsText().contains("#1 of 1"))
+        val firstAddedBody = firstAdded.bodyAsText()
+        assertTrue(firstAddedBody.contains("#1 of 1"))
+        // Selected list chips use CSS ::before for their checkmark, never a duplicate inline check icon.
+        assertFalse(firstAddedBody.contains("""aria-pressed="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"/>"""))
         assertEquals(HttpStatusCode.OK, web.submitForm("/lists/$listId/games", parameters { append("appId", "620") }).status)
         assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
+
+        val listsHtml = web.get("/lists").bodyAsText()
+        assertTrue(listsHtml.contains("list-rank top"))
+        assertTrue(listsHtml.contains("list-thumb"))
+        assertTrue(listsHtml.contains("""href="/lists" class="icon-btn active" aria-current="page""""))
 
         assertEquals(
             HttpStatusCode.OK,

@@ -8,6 +8,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** Small JSON-file cache for the library and enrichment data (a few MB even for huge libraries). */
 class CacheStore(
@@ -18,11 +21,12 @@ class CacheStore(
     private val lock = Mutex()
 
     suspend fun <T> read(name: String, serializer: KSerializer<T>): T? = withContext(io) {
-        lock.withLock {
+        val text = lock.withLock {
             val file = File(dir, name)
             if (!file.exists()) return@withLock null
-            runCatching { json.decodeFromString(serializer, file.readText()) }.getOrNull()
-        }
+            runCatching { file.readText() }.getOrNull()
+        } ?: return@withContext null
+        runCatching { json.decodeFromString(serializer, text) }.getOrNull()
     }
 
     suspend fun <T> write(name: String, serializer: KSerializer<T>, value: T) = withContext(io) {
@@ -30,10 +34,12 @@ class CacheStore(
         lock.withLock {
             dir.mkdirs()
             val tmp = File(dir, "$name.tmp")
+            val target = File(dir, name)
             tmp.writeText(text)
-            if (!tmp.renameTo(File(dir, name))) {
-                File(dir, name).delete()
-                tmp.renameTo(File(dir, name))
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         }
     }

@@ -267,10 +267,11 @@ fun ListsScreen(
         if (card == null) {
             pickingForListId = null
         } else {
+            val inList = remember(card.list.appIds) { card.list.appIds.toSet() }
             AddGamesSheet(
                 listName = card.list.name,
                 allItems = state.allItems,
-                inList = card.list.appIds.toSet(),
+                inList = inList,
                 onAdd = { appId -> viewModel.addGame(card.list.id, appId) },
                 onRemove = { appId -> viewModel.removeGame(card.list.id, appId) },
                 onDismiss = { pickingForListId = null },
@@ -293,7 +294,7 @@ private fun ListCard(
     onRemoveGame: (Int) -> Unit,
 ) {
     val res = LocalResources.current
-    val number = NumberFormat.getIntegerInstance()
+    val number = remember { NumberFormat.getIntegerInstance() }
     var menuOpen by remember { mutableStateOf(false) }
 
     Card(
@@ -604,9 +605,10 @@ private fun AddGamesSheet(
     var query by rememberSaveable { mutableStateOf("") }
     val needle = TextNormalizer.normalize(query)
     val candidates = remember(allItems, needle) {
-        allItems.filter { !it.hidden && (needle.isEmpty() || it.searchKey.contains(needle)) }
+        val filtered = allItems.filter { !it.hidden && (needle.isEmpty() || it.searchKey.contains(needle)) }
+        if (needle.isEmpty()) filtered else filtered.sortedBy { !it.searchKey.startsWith(needle) }
     }
-    val number = NumberFormat.getIntegerInstance()
+    val number = remember { NumberFormat.getIntegerInstance() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

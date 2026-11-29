@@ -5,11 +5,9 @@ import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.LibraryQuery
 import dev.steamshelf.model.LibraryStats
+import dev.steamshelf.model.TagOption
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-
-data class TagOption(val id: Int, val name: String, val count: Int)
 
 /** Everything the library page shows for one [LibraryView]; the same numbers as the app's LibraryViewModel. */
 data class LibraryPage(
@@ -29,13 +27,10 @@ data class LibraryPage(
         const val PAGE_SIZE = 60
 
         suspend fun build(repository: LibraryRepository, view: LibraryView): LibraryPage {
-            repository.awaitLoaded()
-            val all = repository.items.first()
+            val all = repository.currentItems()
             val tagNames = repository.tagNames.value
             val lists = repository.lists.value
-            val validListId = view.filter.listId?.takeIf { id -> lists.any { it.id == id } }
-            val effectiveView = if (validListId == view.filter.listId) view
-            else view.copy(prefs = view.prefs.copy(filter = view.filter.copy(listId = validListId)))
+            val effectiveView = normalizeView(view, lists)
             return withContext(Dispatchers.Default) {
                 val visible = LibraryQuery.apply(all, effectiveView.filter, effectiveView.query, effectiveView.prefs.sort, lists)
                 val shown = if (effectiveView.filter.showHidden) all else all.filterNot { it.hidden }
@@ -46,19 +41,37 @@ data class LibraryPage(
                     reviewCount = shown.count { it.hltbNeedsReview },
                     items = visible,
                     stats = LibraryStats.of(visible),
-                    tags = tagOptions(all, effectiveView.filter.tags, tagNames),
+                    tags = LibraryQuery.tagOptions(all, effectiveView.filter.tags, tagNames),
                     lists = lists,
                 )
             }
         }
 
-        private fun tagOptions(items: List<GameItem>, selected: Set<Int>, names: Map<Int, String>): List<TagOption> {
-            val counts = HashMap<Int, Int>()
-            items.forEach { item -> item.store?.tagIds?.forEach { counts[it] = (counts[it] ?: 0) + 1 } }
-            return counts.entries
-                .filter { (id, count) -> names.containsKey(id) && (count >= 2 || id in selected) }
-                .sortedByDescending { it.value }
-                .map { (id, count) -> TagOption(id, names.getValue(id), count) }
+        /** Sorted items only, skipping stats and tag histograms (for infinite-scroll pages). */
+        suspend fun itemsPage(repository: LibraryRepository, view: LibraryView): Pair<LibraryView, List<GameItem>> {
+            val all = repository.currentItems()
+            val lists = repository.lists.value
+            val effectiveView = normalizeView(view, lists)
+            val items = withContext(Dispatchers.Default) {
+                LibraryQuery.apply(all, effectiveView.filter, effectiveView.query, effectiveView.prefs.sort, lists)
+            }
+            return effectiveView to items
+        }
+
+        /** Picks one random matching game without sorting or computing page stats. */
+        suspend fun randomPick(repository: LibraryRepository, view: LibraryView): GameItem? {
+            val all = repository.currentItems()
+            val lists = repository.lists.value
+            val effectiveView = normalizeView(view, lists)
+            return withContext(Dispatchers.Default) {
+                LibraryQuery.filter(all, effectiveView.filter, effectiveView.query, lists).randomOrNull()
+            }
+        }
+
+        private fun normalizeView(view: LibraryView, lists: List<GameList>): LibraryView {
+            val validListId = view.filter.listId?.takeIf { id -> lists.any { it.id == id } }
+            return if (validListId == view.filter.listId) view
+            else view.copy(prefs = view.prefs.copy(filter = view.filter.copy(listId = validListId)))
         }
     }
 }

@@ -5,14 +5,27 @@
 
   const $ = (selector, root = document) => root.querySelector(selector);
 
+  const ART_CLASSES = ['art', 'header-art', 'list-art', 'match-art'];
+
+  function showMissingArt(img) {
+    const placeholder = document.createElement('div');
+    placeholder.className = `${img.className} art-missing`.trim();
+    placeholder.setAttribute('aria-hidden', 'true');
+    placeholder.innerHTML = '<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gamepad"/></svg>';
+    img.replaceWith(placeholder);
+  }
+
   // Steam artwork: try the next candidate URL when an image is missing (newer games use hashed paths).
   document.addEventListener('error', (event) => {
     const img = event.target;
-    if (!(img instanceof HTMLImageElement) || img.dataset.fallback === undefined) return;
-    const [next, ...rest] = img.dataset.fallback.split(' ').filter(Boolean);
-    if (next) {
+    if (!(img instanceof HTMLImageElement)) return;
+    const fallbacks = (img.dataset.fallback || '').split(' ').filter(Boolean);
+    if (fallbacks.length > 0) {
+      const [next, ...rest] = fallbacks;
       img.dataset.fallback = rest.join(' ');
       img.src = next;
+    } else if (ART_CLASSES.some((cls) => img.classList.contains(cls))) {
+      showMissingArt(img);
     } else {
       delete img.dataset.fallback;
       img.classList.add('missing');
@@ -53,17 +66,57 @@
 
   // ---- Filters sheet (small screens) ----
 
+  let filtersTrigger = null;
+
   function setFiltersOpen(open) {
     document.body.classList.toggle('filters-open', open);
     document.querySelectorAll('[data-filters-open]').forEach((b) => b.setAttribute('aria-expanded', String(open)));
-    if (open) $('#filters .filters-head button')?.focus();
+    if (open) {
+      $('#filters .filters-head button')?.focus();
+    } else if (filtersTrigger?.isConnected) {
+      filtersTrigger.focus();
+      filtersTrigger = null;
+    }
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fall back to a hidden textarea (e.g. plain HTTP on localhost).
+      }
+    }
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
   }
 
   document.addEventListener('click', (e) => {
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
-    if (target.closest('[data-filters-open]')) setFiltersOpen(true);
-    else if (target.closest('[data-filters-close]')) setFiltersOpen(false);
+    const openBtn = target.closest('[data-filters-open]');
+    if (openBtn) {
+      filtersTrigger = openBtn;
+      setFiltersOpen(true);
+    } else if (target.closest('[data-filters-close]')) {
+      setFiltersOpen(false);
+    }
+
+    const copyBtn = target.closest('[data-copy]');
+    if (copyBtn) {
+      copyText(copyBtn.dataset.copy).then((ok) => {
+        toast(ok ? 'Copied to clipboard.' : 'Could not copy to clipboard.', ok ? 'info' : 'error');
+      });
+    }
 
     const more = target.closest('[data-tags-more]');
     if (more) {
@@ -144,7 +197,12 @@
   const syncBar = () => $('#sync');
   let source = null;
   let last = null;
+  let syncEpoch = 0;
   let shownErrorId = Number(syncBar()?.dataset.errorId || 0);
+
+  document.body.addEventListener('htmx:beforeRequest', (e) => {
+    if (e.detail.xhr) e.detail.xhr._ssSyncEpoch = syncEpoch;
+  });
 
   function renderSync(s) {
     const bar = syncBar();
@@ -156,13 +214,30 @@
     track.classList.toggle('indeterminate', !(s.total > 0));
     $('span', track).style.width = s.total > 0 ? `${Math.round((s.done * 100) / s.total)}%` : '0%';
     const syncNow = $('#sync-now');
-    if (syncNow) syncNow.disabled = s.running;
+    if (syncNow) {
+      syncNow.disabled = s.running;
+      syncNow.classList.toggle('spinning', s.running);
+    }
     const status = $('#settings-sync-status');
     if (status && s.running) status.textContent = `${s.label}…`;
   }
 
+  // Fresh results replaced #results: dismiss any stale "refresh the list" prompt only when the
+  // request started after the latest sync update arrived.
+  document.body.addEventListener('htmx:afterSwap', (e) => {
+    if (e.detail.target?.id !== 'results') return;
+    if (e.detail.xhr?._ssSyncEpoch !== syncEpoch) return;
+    const bar = syncBar();
+    const prompt = bar?.querySelector('.refresh-list');
+    if (prompt) {
+      prompt.remove();
+      if (bar.dataset.running !== 'true') bar.hidden = true;
+    }
+  });
+
   /** New data arrived (a sync phase finished): refresh the list when that won't disturb the user. */
   function libraryChanged() {
+    syncEpoch += 1;
     const form = $('#library');
     if (!form) return;
     const busy = document.body.classList.contains('filters-open') || document.querySelector('dialog[open]');

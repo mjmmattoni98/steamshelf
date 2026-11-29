@@ -42,6 +42,27 @@ class LibraryQueryTest {
     }
 
     @Test
+    fun `tag options keep repeated or selected tags and break ties alphabetically`() {
+        val a = item(1, "A", minutes = 0, deck = 0, tier = null, mainHours = null, tags = listOf(10, 20, 30, 99))
+        val b = item(2, "B", minutes = 0, deck = 0, tier = null, mainHours = null, tags = listOf(10, 20))
+        val names = mapOf(10 to "Zombies", 20 to "Action", 30 to "Cozy")
+        val options = LibraryQuery.tagOptions(listOf(a, b), selected = setOf(30), names = names)
+        assertEquals(
+            listOf(TagOption(20, "Action", 2), TagOption(10, "Zombies", 2), TagOption(30, "Cozy", 1)),
+            options,
+        )
+    }
+
+    @Test
+    fun `filter matches the same games as apply without requiring sorting`() {
+        val filter = LibraryFilter(deck = setOf(DeckFilter.VERIFIED))
+        assertEquals(
+            LibraryQuery.apply(all, filter, "", SortOption()).map(GameItem::appId).toSet(),
+            LibraryQuery.filter(all, filter, "").map(GameItem::appId).toSet(),
+        )
+    }
+
+    @Test
     fun `games without a sort value go last in both directions`() {
         val asc = names(LibraryQuery.apply(all, LibraryFilter(), "", SortOption(SortField.TIME_TO_BEAT, descending = false)))
         val desc = names(LibraryQuery.apply(all, LibraryFilter(), "", SortOption(SortField.TIME_TO_BEAT, descending = true)))

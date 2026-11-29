@@ -36,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -53,9 +54,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -116,12 +115,118 @@ class LibraryRepository(
     /** How many Steam Family games are in the library (also when they come from a connected server). */
     val familyGameCount: Flow<Int> = games.map { list -> list.count { it.familyShared } }.distinctUntilChanged()
 
-    private val allGames = combine(games, settings.importedGames, settings.serverConnection) { steamGames, imported, server ->
-        if (server != null) steamGames else steamGames + imported
+    private val itemsCacheLock = Any()
+    @Volatile
+    private var itemsCache = ItemsSnapshot.EMPTY
+
+    private val gameSources = combine(games, settings.importedGames, settings.serverConnection) { steamGames, imported, server ->
+        Triple(steamGames, imported, server != null)
     }
 
-    val items: Flow<List<GameItem>> = combine(allGames, store, proton, hltbTimes, statuses) { owned, s, p, h, st ->
-        owned.map { GameItem(it, s[it.appId], p[it.appId], h[it.appId], st[it.appId]) }
+    val items: Flow<List<GameItem>> = combine(gameSources, store, proton, hltbTimes, statuses) { (steamGames, imported, hasServer), s, p, h, st ->
+        assembleItems(steamGames, imported, hasServer, s, p, h, st).items
+    }
+
+    /** Current library items; O(1) when nothing changed since the last read. */
+    suspend fun currentItems(): List<GameItem> {
+        awaitLoaded()
+        return currentSnapshot().items
+    }
+
+    /** Current library indexed by appId; O(1) when nothing changed since the last read. */
+    suspend fun itemsById(): Map<Int, GameItem> {
+        awaitLoaded()
+        return currentSnapshot().byId
+    }
+
+    /** O(1) lookup for a single game after the cache has loaded. */
+    suspend fun item(appId: Int): GameItem? = itemsById()[appId]
+
+    private suspend fun currentSnapshot(): ItemsSnapshot {
+        val hasServer = settings.serverConnection.first() != null
+        val imported = if (hasServer) emptyList() else settings.importedGames.first()
+        return assembleItems(games.value, imported, hasServer, store.value, proton.value, hltbTimes.value, statuses.value)
+    }
+
+    private fun assembleItems(
+        steamGames: List<OwnedGame>,
+        imported: List<OwnedGame>,
+        hasServer: Boolean,
+        s: Map<Int, StoreInfo>,
+        p: Map<Int, ProtonInfo>,
+        h: Map<Int, HltbInfo>,
+        st: Map<Int, PlayStatus>,
+    ): ItemsSnapshot {
+        val cached = itemsCache
+        if (cached.matches(steamGames, imported, hasServer, s, p, h, st)) return cached
+        return synchronized(itemsCacheLock) {
+            val current = itemsCache
+            if (current.matches(steamGames, imported, hasServer, s, p, h, st)) return current
+            val prevById = current.byId
+            val capacity = steamGames.size + if (hasServer) 0 else imported.size
+            val built = ArrayList<GameItem>(capacity)
+            val byId = HashMap<Int, GameItem>((capacity * 4 / 3) + 1)
+            fun addGame(game: OwnedGame) {
+                val id = game.appId
+                val si = s[id]
+                val pi = p[id]
+                val hi = h[id]
+                val ps = st[id]
+                val existing = prevById[id]
+                val item = if (existing != null &&
+                    existing.game == game &&
+                    existing.store === si &&
+                    existing.proton === pi &&
+                    existing.hltb === hi &&
+                    existing.status == ps
+                ) {
+                    existing
+                } else {
+                    GameItem(game, si, pi, hi, ps)
+                }
+                built += item
+                byId[id] = item
+            }
+            steamGames.forEach(::addGame)
+            if (!hasServer) imported.forEach(::addGame)
+            ItemsSnapshot(steamGames, imported, hasServer, s, p, h, st, built, byId).also { itemsCache = it }
+        }
+    }
+
+    private class ItemsSnapshot(
+        val steamGames: List<OwnedGame>,
+        val importedGames: List<OwnedGame>,
+        val hasServer: Boolean,
+        val store: Map<Int, StoreInfo>,
+        val proton: Map<Int, ProtonInfo>,
+        val hltb: Map<Int, HltbInfo>,
+        val statuses: Map<Int, PlayStatus>,
+        val items: List<GameItem>,
+        val byId: Map<Int, GameItem>,
+    ) {
+        fun matches(
+            steamGames: List<OwnedGame>,
+            importedGames: List<OwnedGame>,
+            hasServer: Boolean,
+            store: Map<Int, StoreInfo>,
+            proton: Map<Int, ProtonInfo>,
+            hltb: Map<Int, HltbInfo>,
+            statuses: Map<Int, PlayStatus>,
+        ): Boolean = this.steamGames === steamGames &&
+            this.hasServer == hasServer &&
+            (hasServer || this.importedGames === importedGames) &&
+            this.store === store &&
+            this.proton === proton &&
+            this.hltb === hltb &&
+            this.statuses === statuses
+
+        companion object {
+            val EMPTY = ItemsSnapshot(
+                emptyList(), emptyList(), false,
+                emptyMap(), emptyMap(), emptyMap(), emptyMap(),
+                emptyList(), emptyMap(),
+            )
+        }
     }
 
     suspend fun importLibrary(source: LibrarySource, text: String) {
@@ -934,6 +1039,7 @@ class LibraryRepository(
                     _lists.value = emptyList()
                     _tagNames.value = emptyMap()
                     tagLanguage.value = null
+                    synchronized(itemsCacheLock) { itemsCache = ItemsSnapshot.EMPTY }
                     // Marking the empty state as written keeps the periodic writer from recreating the files.
                     persisted.forEach { it.markWritten() }
                     cache.clear()
@@ -1071,7 +1177,7 @@ class LibraryRepository(
             ?: HltbInfo(appId = game.appId, fetchedAt = now)
     }
 
-    /** Runs [fetch] over [ids] with bounded concurrency, publishing results in batches to keep the UI smooth. */
+    /** Runs [fetch] over [ids] with a fixed worker pool, publishing results in batches to keep the UI smooth. */
     private suspend fun <T : Any> runBatched(
         phase: SyncPhase,
         ids: List<Int>,
@@ -1080,13 +1186,19 @@ class LibraryRepository(
         replace: (old: T?) -> Boolean = { true },
         fetch: suspend (Int) -> T?,
     ) = coroutineScope {
+        if (ids.isEmpty()) return@coroutineScope
         val pending = ConcurrentHashMap<Int, T>()
         val done = AtomicInteger()
+        val nextIndex = AtomicInteger()
         fun flushPending() {
             if (pending.isNotEmpty()) {
-                val snapshot = HashMap(pending)
-                snapshot.keys.forEach { pending.remove(it) }
-                target.update { current -> current + snapshot.filterKeys { replace(current[it]) } }
+                val snapshot = HashMap<Int, T>(pending.size)
+                pending.forEach { (k, v) ->
+                    if (pending.remove(k, v)) snapshot[k] = v
+                }
+                if (snapshot.isNotEmpty()) {
+                    target.update { current -> current + snapshot.filterKeys { replace(current[it]) } }
+                }
             }
             setPhase(phase, done.get(), ids.size)
         }
@@ -1097,11 +1209,14 @@ class LibraryRepository(
                 flushPending()
             }
         }
-        val permits = Semaphore(concurrency)
         try {
-            ids.map { id ->
+            val workers = minOf(concurrency.coerceAtLeast(1), ids.size)
+            List(workers) {
                 launch {
-                    permits.withPermit {
+                    while (true) {
+                        val index = nextIndex.getAndIncrement()
+                        if (index >= ids.size) break
+                        val id = ids[index]
                         fetch(id)?.let { pending[id] = it }
                         done.incrementAndGet()
                     }
@@ -1150,16 +1265,26 @@ class LibraryRepository(
         if (problem == null) SyncStatus(errorId = it.errorId) else SyncStatus(error = problem, errorId = it.errorId + 1)
     }
 
-    private suspend fun loadFromDisk() {
-        cache.read(GAMES_FILE, ListSerializer(OwnedGame.serializer()))?.let { games.value = it }
-        cache.read(FAMILY_FILE, ListSerializer(OwnedGame.serializer()))?.let { familyGames.value = it }
-        cache.read(STORE_FILE, ListSerializer(StoreInfo.serializer()))?.let { list -> store.value = list.associateBy { it.appId } }
-        cache.read(PROTON_FILE, ListSerializer(ProtonInfo.serializer()))?.let { list -> proton.value = list.associateBy { it.appId } }
-        cache.read(HLTB_FILE, ListSerializer(HltbInfo.serializer()))?.let { list -> hltbTimes.value = list.associateBy { it.appId } }
-        cache.read(STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer()))?.let { statuses.value = it }
-        cache.read(LISTS_FILE, ListSerializer(GameList.serializer()))?.let { _lists.value = it }
-        cache.read(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer()))?.let { _tagNames.value = it }
-        cache.read(TAG_LANGUAGE_FILE, String.serializer())?.let { tagLanguage.value = it }
+    private suspend fun loadFromDisk() = coroutineScope {
+        val loadedGames = async { cache.read(GAMES_FILE, ListSerializer(OwnedGame.serializer())) }
+        val loadedFamily = async { cache.read(FAMILY_FILE, ListSerializer(OwnedGame.serializer())) }
+        val loadedStore = async { cache.read(STORE_FILE, ListSerializer(StoreInfo.serializer())) }
+        val loadedProton = async { cache.read(PROTON_FILE, ListSerializer(ProtonInfo.serializer())) }
+        val loadedHltb = async { cache.read(HLTB_FILE, ListSerializer(HltbInfo.serializer())) }
+        val loadedStatuses = async { cache.read(STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer())) }
+        val loadedLists = async { cache.read(LISTS_FILE, ListSerializer(GameList.serializer())) }
+        val loadedTags = async { cache.read(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer())) }
+        val loadedTagLang = async { cache.read(TAG_LANGUAGE_FILE, String.serializer()) }
+
+        loadedGames.await()?.let { games.value = it }
+        loadedFamily.await()?.let { familyGames.value = it }
+        loadedStore.await()?.let { list -> store.value = list.associateBy { it.appId } }
+        loadedProton.await()?.let { list -> proton.value = list.associateBy { it.appId } }
+        loadedHltb.await()?.let { list -> hltbTimes.value = list.associateBy { it.appId } }
+        loadedStatuses.await()?.let { statuses.value = it }
+        loadedLists.await()?.let { _lists.value = it }
+        loadedTags.await()?.let { _tagNames.value = it }
+        loadedTagLang.await()?.let { tagLanguage.value = it }
     }
 
     /**

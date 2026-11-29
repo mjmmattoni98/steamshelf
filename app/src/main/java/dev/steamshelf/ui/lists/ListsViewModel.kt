@@ -49,7 +49,7 @@ class ListsViewModel(
         ListsUiState(
             loaded = loaded,
             lists = cards,
-            allItems = items.sortedBy { it.name.lowercase() },
+            allItems = items.sortedWith { a, b -> String.CASE_INSENSITIVE_ORDER.compare(a.name, b.name) },
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ListsUiState())
 

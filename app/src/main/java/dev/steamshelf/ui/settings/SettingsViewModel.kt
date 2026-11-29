@@ -113,6 +113,9 @@ class SettingsViewModel(
         _libraryError.value = null
     }
 
+    private val _keyBusy = MutableStateFlow(false)
+    val keyBusy: StateFlow<Boolean> = _keyBusy.asStateFlow()
+
     private val _keyError = MutableStateFlow<UiText?>(null)
     val keyError: StateFlow<UiText?> = _keyError.asStateFlow()
 
@@ -137,15 +140,16 @@ class SettingsViewModel(
         _message.value = null
     }
 
-    /** Validates the new key against the current account before saving it. Returns true on success. */
+    /** Validates the new key against the current account before saving it. */
     fun updateApiKey(key: String, onSaved: () -> Unit) = viewModelScope.launch {
-        val trimmed = key.trim()
-        val current = settings.account.first() ?: return@launch
-        if (!Regex("^[A-Fa-f0-9]{32}$").matches(trimmed)) {
-            _keyError.value = UiText.Res(R.string.error_api_key_format)
-            return@launch
-        }
+        if (!_keyBusy.compareAndSet(expect = false, update = true)) return@launch
         try {
+            val trimmed = key.trim()
+            val current = settings.account.first() ?: return@launch
+            if (!Regex("^[A-Fa-f0-9]{32}$").matches(trimmed)) {
+                _keyError.value = UiText.Res(R.string.error_api_key_format)
+                return@launch
+            }
             steam.getPlayerSummary(trimmed, current.steamId)
             settings.saveAccount(current.copy(apiKey = trimmed))
             _keyError.value = null
@@ -154,6 +158,8 @@ class SettingsViewModel(
             throw e
         } catch (e: Exception) {
             _keyError.value = UiText.Error(e)
+        } finally {
+            _keyBusy.value = false
         }
     }
 

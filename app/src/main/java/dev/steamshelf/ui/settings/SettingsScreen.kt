@@ -17,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -74,6 +77,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val serverError by viewModel.serverError.collectAsStateWithLifecycle()
     val prefs by viewModel.syncPrefs.collectAsStateWithLifecycle()
     val sync by viewModel.sync.collectAsStateWithLifecycle()
+    val keyBusy by viewModel.keyBusy.collectAsStateWithLifecycle()
     val keyError by viewModel.keyError.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val importedGames by viewModel.importedGames.collectAsStateWithLifecycle()
@@ -83,6 +87,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val familyBusy by viewModel.familyBusy.collectAsStateWithLifecycle()
     var signingInFamily by rememberSaveable { mutableStateOf(false) }
     var confirmRemoveFamily by rememberSaveable { mutableStateOf(false) }
+    var confirmClearCache by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var editingKey by rememberSaveable { mutableStateOf(false) }
@@ -148,7 +153,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         acc.profileUrl?.let { url ->
                             OutlinedButton(onClick = { openUrl(context, url, externalApp = true) }) { Text(stringResource(R.string.settings_view_profile)) }
                         }
@@ -159,6 +164,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         SettingRow(
                             title = stringResource(R.string.settings_api_key),
                             subtitle = "••••••••••••" + acc.apiKey.takeLast(4),
+                            monospace = true,
                             trailing = { TextButton(onClick = { editingKey = true }) { Text(stringResource(R.string.change)) } },
                         )
                     }
@@ -305,9 +311,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = viewModel::refreshEverything, enabled = !sync.running) { Text(stringResource(R.string.settings_refresh_everything)) }
-                        OutlinedButton(onClick = { viewModel.clearCachedData() }) { Text(stringResource(R.string.settings_clear_cache)) }
+                        OutlinedButton(onClick = { confirmClearCache = true }) { Text(stringResource(R.string.settings_clear_cache)) }
                     }
                     Text(
                         stringResource(R.string.settings_sync_hint),
@@ -401,35 +407,52 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
 
     if (editingKey) {
         var key by rememberSaveable { mutableStateOf("") }
+        var keyVisible by rememberSaveable { mutableStateOf(false) }
+        fun closeKeyDialog() {
+            editingKey = false
+            viewModel.clearKeyError()
+        }
         AlertDialog(
-            onDismissRequest = {
-                editingKey = false
-                viewModel.clearKeyError()
-            },
+            onDismissRequest = { if (!keyBusy) closeKeyDialog() },
             title = { Text(stringResource(R.string.settings_new_key_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = key,
-                        onValueChange = { key = it },
+                        onValueChange = {
+                            key = it
+                            viewModel.clearKeyError()
+                        },
                         label = { Text(stringResource(R.string.settings_api_key)) },
                         singleLine = true,
+                        enabled = !keyBusy,
                         isError = keyError != null,
+                        visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { keyVisible = !keyVisible }, enabled = !keyBusy) {
+                                Icon(
+                                    if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = stringResource(if (keyVisible) R.string.login_hide_key else R.string.login_show_key),
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     keyError?.let { Text(it.resolve(res), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    TextButton(onClick = { openUrl(context, "https://steamcommunity.com/dev/apikey") }) { Text(stringResource(R.string.settings_open_key_page)) }
+                    TextButton(onClick = { openUrl(context, "https://steamcommunity.com/dev/apikey") }, enabled = !keyBusy) {
+                        Text(stringResource(R.string.settings_open_key_page))
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.updateApiKey(key) { editingKey = false } }) { Text(stringResource(R.string.save)) }
+                TextButton(
+                    enabled = !keyBusy && key.isNotBlank(),
+                    onClick = { viewModel.updateApiKey(key, ::closeKeyDialog) },
+                ) { Text(stringResource(R.string.save)) }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    editingKey = false
-                    viewModel.clearKeyError()
-                }) { Text(stringResource(R.string.cancel)) }
+                TextButton(enabled = !keyBusy, onClick = ::closeKeyDialog) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -542,6 +565,21 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         )
     }
 
+    if (confirmClearCache) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCache = false },
+            title = { Text(stringResource(R.string.settings_clear_cache_title)) },
+            text = { Text(stringResource(R.string.settings_clear_cache_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearCache = false
+                    viewModel.clearCachedData()
+                }) { Text(stringResource(R.string.settings_clear_cache)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearCache = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
@@ -559,10 +597,15 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SettingRow(title: String, subtitle: String, trailing: @Composable () -> Unit) {
+private fun SettingRow(
+    title: String,
+    subtitle: String,
+    trailing: @Composable () -> Unit,
+    monospace: Boolean = false,
+) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle, fontFamily = FontFamily.Monospace) },
+        supportingContent = { Text(subtitle, fontFamily = if (monospace) FontFamily.Monospace else null) },
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )

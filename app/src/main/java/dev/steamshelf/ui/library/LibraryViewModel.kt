@@ -14,6 +14,7 @@ import dev.steamshelf.model.LibraryStats
 import dev.steamshelf.model.SortField
 import dev.steamshelf.model.SortOption
 import dev.steamshelf.model.SyncStatus
+import dev.steamshelf.model.TagOption
 import dev.steamshelf.model.ViewMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -24,15 +25,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class TagOption(val id: Int, val name: String, val count: Int)
+data class LibraryQueryKey(
+    val filter: LibraryFilter = LibraryFilter(),
+    val sort: SortOption = SortOption(),
+    val query: String = "",
+)
 
 data class LibraryContent(
     val loaded: Boolean = false,
@@ -46,6 +53,8 @@ data class LibraryContent(
     val stats: LibraryStats = LibraryStats(),
     val tags: List<TagOption> = emptyList(),
     val lists: List<GameList> = emptyList(),
+    /** The filter, sort and debounced query that produced [items]; null before the first emission. */
+    val appliedQuery: LibraryQueryKey? = null,
 )
 
 data class LibraryUiState(
@@ -71,17 +80,33 @@ class LibraryViewModel(
 
     private val repoData = combine(
         repository.items,
-        repository.tagNames,
         repository.lists,
         repository.loaded,
-    ) { items, tagNames, lists, loaded ->
-        RepoSnapshot(items, tagNames, lists, loaded)
+    ) { items, lists, loaded ->
+        RepoSnapshot(items, lists, loaded)
     }
 
-    private val content = combine(
+    private val selectedTags = _prefs.filterNotNull()
+        .map { it.filter.tags }
+        .distinctUntilChanged()
+
+    // Tag frequencies only depend on the library and selected tags, not on search text or sort order.
+    private val tagsFlow = combine(
+        repository.items,
+        repository.tagNames,
+        selectedTags,
+    ) { items, tagNames, selected ->
+        LibraryQuery.tagOptions(items, selected, tagNames)
+    }.conflate().distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    private val debouncedQuery = _query
+        .debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }
+        .distinctUntilChanged()
+
+    private val filteredContent = combine(
         repoData,
         _prefs.filterNotNull(),
-        _query,
+        debouncedQuery,
     ) { data, prefs, query ->
         val validListId = prefs.filter.listId?.takeIf { id -> data.lists.any { it.id == id } }
         val effectiveFilter = if (validListId == prefs.filter.listId) prefs.filter else prefs.filter.copy(listId = null)
@@ -94,14 +119,17 @@ class LibraryViewModel(
             reviewCount = shown.count { it.hltbNeedsReview },
             items = visible,
             stats = LibraryStats.of(visible),
-            tags = tagOptions(data.items, effectiveFilter.tags, data.tagNames),
             lists = data.lists,
+            appliedQuery = LibraryQueryKey(effectiveFilter, prefs.sort, query),
         )
     }.conflate().flowOn(Dispatchers.Default)
 
+    private val content = combine(filteredContent, tagsFlow) { filtered, tags ->
+        filtered.copy(tags = tags)
+    }
+
     private data class RepoSnapshot(
         val items: List<GameItem>,
-        val tagNames: Map<Int, String>,
         val lists: List<GameList>,
         val loaded: Boolean,
     )
@@ -169,12 +197,7 @@ class LibraryViewModel(
         return true
     }
 
-    private fun tagOptions(items: List<GameItem>, selected: Set<Int>, names: Map<Int, String>): List<TagOption> {
-        val counts = HashMap<Int, Int>()
-        items.forEach { item -> item.store?.tagIds?.forEach { counts[it] = (counts[it] ?: 0) + 1 } }
-        return counts.entries
-            .filter { (id, count) -> names.containsKey(id) && (count >= 2 || id in selected) }
-            .sortedByDescending { it.value }
-            .map { (id, count) -> TagOption(id, names.getValue(id), count) }
+    private companion object {
+        const val SEARCH_DEBOUNCE_MS = 150L
     }
 }

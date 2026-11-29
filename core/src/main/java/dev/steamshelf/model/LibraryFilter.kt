@@ -1,6 +1,7 @@
 package dev.steamshelf.model
 
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 @Serializable
 enum class PlayStateFilter {
@@ -151,7 +152,24 @@ data class LibraryPrefs(
     val viewMode: ViewMode = ViewMode.LIST,
 )
 
+data class TagOption(val id: Int, val name: String, val count: Int)
+
 object LibraryQuery {
+
+    fun filter(
+        items: List<GameItem>,
+        filter: LibraryFilter,
+        query: String,
+        lists: List<GameList> = emptyList(),
+    ): List<GameItem> {
+        val listMembers = filter.listId?.let { id -> lists.firstOrNull { it.id == id }?.appIds?.toSet() }
+        val needle = TextNormalizer.normalize(query)
+        return items.filter {
+            (listMembers == null || it.appId in listMembers) &&
+                (needle.isEmpty() || it.searchKey.contains(needle)) &&
+                filter.matches(it)
+        }
+    }
 
     fun apply(
         items: List<GameItem>,
@@ -159,16 +177,19 @@ object LibraryQuery {
         query: String,
         sort: SortOption,
         lists: List<GameList> = emptyList(),
-    ): List<GameItem> {
-        val listMembers = filter.listId?.let { id -> lists.firstOrNull { it.id == id }?.appIds?.toSet() }
-        val needle = TextNormalizer.normalize(query)
-        return items
-            .filter {
-                (listMembers == null || it.appId in listMembers) &&
-                    (needle.isEmpty() || it.searchKey.contains(needle)) &&
-                    filter.matches(it)
-            }
-            .sortedWith(comparator(sort))
+    ): List<GameItem> = filter(items, filter, query, lists).sortedWith(comparator(sort))
+
+    /** Tags that appear on at least two games (or are currently selected), ordered by frequency then name. */
+    fun tagOptions(items: List<GameItem>, selected: Set<Int>, names: Map<Int, String>): List<TagOption> {
+        val counts = HashMap<Int, Int>()
+        items.forEach { item -> item.store?.tagIds?.forEach { counts[it] = (counts[it] ?: 0) + 1 } }
+        return counts.entries
+            .filter { (id, count) -> names.containsKey(id) && (count >= 2 || id in selected) }
+            .sortedWith(
+                compareByDescending<Map.Entry<Int, Int>> { it.value }
+                    .thenBy { names.getValue(it.key).lowercase(Locale.ROOT) },
+            )
+            .map { (id, count) -> TagOption(id, names.getValue(id), count) }
     }
 
     /** Games without a value for the sort key always go last, whatever the direction. */

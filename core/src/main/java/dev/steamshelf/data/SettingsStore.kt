@@ -71,11 +71,19 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
             ?: LibraryPrefs()
     }.distinctUntilChanged()
 
+    @Volatile
+    private var cachedImports: Pair<String?, ImportedLibraries> = null to ImportedLibraries()
+
     val importedGames = store.data.map { it[Keys.IMPORTED_LIBRARIES] }.distinctUntilChanged()
         .map { decodeImportedLibraries(it).games }
 
-    private fun decodeImportedLibraries(encoded: String?): ImportedLibraries =
-        encoded?.let { json.decodeFromString<ImportedLibraries>(it) } ?: ImportedLibraries()
+    private fun decodeImportedLibraries(encoded: String?): ImportedLibraries {
+        val cached = cachedImports
+        if (encoded == cached.first) return cached.second
+        val decoded = encoded?.let { json.decodeFromString<ImportedLibraries>(it) } ?: ImportedLibraries()
+        cachedImports = encoded to decoded
+        return decoded
+    }
 
     internal suspend fun replaceImportedLibraries(lists: Map<LibrarySource, List<ImportedTitle>>, keepKnownPlaytime: Boolean = false) {
         require(LibrarySource.STEAM !in lists)

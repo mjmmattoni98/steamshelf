@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -43,16 +42,27 @@ data class ListMembershipUi(
     val total: Int,
 )
 
+sealed interface GameLoadState {
+    data object Loading : GameLoadState
+    data class Ready(val item: GameItem) : GameLoadState
+    data object NotFound : GameLoadState
+}
+
 class GameDetailViewModel(
     private val appId: Int,
     private val repository: LibraryRepository,
 ) : ViewModel() {
 
-    val item: StateFlow<GameItem?> = repository.items
-        .map { items -> items.firstOrNull { it.appId == appId } }
-        .distinctUntilChanged()
+    val loadState: StateFlow<GameLoadState> = combine(repository.items, repository.loaded) { items, loaded ->
+        val found = items.firstOrNull { it.appId == appId }
+        when {
+            found != null -> GameLoadState.Ready(found)
+            !loaded -> GameLoadState.Loading
+            else -> GameLoadState.NotFound
+        }
+    }.distinctUntilChanged()
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, GameLoadState.Loading)
 
     val tagNames: StateFlow<Map<Int, String>> = repository.tagNames
     val lists: StateFlow<List<ListMembershipUi>> = combine(repository.lists, repository.items) { lists, items ->
@@ -91,7 +101,7 @@ class GameDetailViewModel(
     }
 
     fun openMatchDialog() {
-        val name = item.value?.name ?: return
+        val name = (loadState.value as? GameLoadState.Ready)?.item?.name ?: return
         val queries = listOf(HltbMatcher.searchQuery(name)) + HltbMatcher.fallbackQueries(name)
         _matchSearch.value = MatchSearchState(queries.first())
         searchJob?.cancel()
@@ -111,8 +121,12 @@ class GameDetailViewModel(
     }
 
     fun onQueryChange(query: String) {
-        _matchSearch.update { it?.copy(query = query) }
         searchJob?.cancel()
+        if (query.isBlank()) {
+            _matchSearch.update { it?.copy(query = query, searching = false, results = emptyList(), error = null) }
+            return
+        }
+        _matchSearch.update { it?.copy(query = query, searching = true, error = null) }
         searchJob = viewModelScope.launch {
             delay(450)
             runSearch(query)

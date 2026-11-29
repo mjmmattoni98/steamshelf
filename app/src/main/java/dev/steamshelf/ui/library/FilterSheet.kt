@@ -13,11 +13,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -27,6 +30,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +48,7 @@ import dev.steamshelf.model.LibraryFilter
 import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
+import dev.steamshelf.model.TagOption
 import dev.steamshelf.ui.common.labelRes
 import dev.steamshelf.ui.common.toggle
 
@@ -165,26 +170,52 @@ fun FilterSheet(
 
             if (tags.isNotEmpty()) {
                 val needle = tagQuery.trim()
-                val matching = if (needle.isEmpty()) tags else tags.filter { it.name.contains(needle, ignoreCase = true) }
-                val selected = matching.filter { it.id in filter.tags }
-                val rest = matching.filterNot { it.id in filter.tags }
-                val visible = selected + if (showAllTags || needle.isNotEmpty()) rest else rest.take(COLLAPSED_TAG_COUNT)
-                ChipSection(stringResource(R.string.filter_section_tags), stringResource(R.string.filter_section_tags_hint)) {
-                    visible.forEach { tag ->
-                        Chip(stringResource(R.string.filter_tag_with_count, tag.name, tag.count), tag.id in filter.tags) {
-                            onUpdate { it.copy(tags = it.tags.toggle(tag.id)) }
+                val visible = remember(tags, filter.tags, needle, showAllTags) {
+                    val matching = if (needle.isEmpty()) tags else tags.filter { it.name.contains(needle, ignoreCase = true) }
+                    val selected = matching.filter { it.id in filter.tags }
+                    val rest = matching.filterNot { it.id in filter.tags }
+                    selected + if (showAllTags || needle.isNotEmpty()) rest else rest.take(COLLAPSED_TAG_COUNT)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.filter_section_tags), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        stringResource(R.string.filter_section_tags_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (tags.size > COLLAPSED_TAG_COUNT) {
+                        OutlinedTextField(
+                            value = tagQuery,
+                            onValueChange = { tagQuery = it },
+                            placeholder = { Text(stringResource(R.string.filter_search_tags)) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (tagQuery.isNotEmpty()) {
+                                    IconButton(onClick = { tagQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.search_clear))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (visible.isEmpty()) {
+                        Text(
+                            stringResource(R.string.filter_tags_no_match),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            visible.forEach { tag ->
+                                Chip(stringResource(R.string.filter_tag_with_count, tag.name, tag.count), tag.id in filter.tags) {
+                                    onUpdate { it.copy(tags = it.tags.toggle(tag.id)) }
+                                }
+                            }
                         }
                     }
-                }
-                if (tags.size > COLLAPSED_TAG_COUNT) {
-                    OutlinedTextField(
-                        value = tagQuery,
-                        onValueChange = { tagQuery = it },
-                        label = { Text(stringResource(R.string.filter_search_tags)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (needle.isEmpty()) {
+                    if (tags.size > COLLAPSED_TAG_COUNT && needle.isEmpty()) {
                         TextButton(onClick = { showAllTags = !showAllTags }) {
                             Text(
                                 if (showAllTags) stringResource(R.string.filter_show_fewer_tags)

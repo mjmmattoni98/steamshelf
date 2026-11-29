@@ -460,6 +460,25 @@ class LibraryRepositoryTest {
 
         assertTrue(cacheDir.listFiles().isNullOrEmpty())
         assertTrue(repository.items.first().isEmpty())
+        assertTrue(repository.currentItems().isEmpty())
+        assertEquals(null, repository.item(1))
+    }
+
+    @Test
+    fun `item snapshots reuse unchanged GameItem instances across updates`() = runTest {
+        seedThreeGames()
+        val repository = newRepository()
+        val before = repository.itemsById()
+        assertTrue(before === repository.itemsById())
+        assertTrue(before.getValue(1) === repository.item(1))
+
+        repository.setPlayStatus(1, PlayStatus.FINISHED)
+
+        val after = repository.itemsById()
+        assertEquals(PlayStatus.FINISHED, after.getValue(1).status)
+        assertFalse(before.getValue(1) === after.getValue(1))
+        assertTrue(before.getValue(2) === after.getValue(2))
+        assertTrue(before.getValue(3) === after.getValue(3))
     }
 
     @Test

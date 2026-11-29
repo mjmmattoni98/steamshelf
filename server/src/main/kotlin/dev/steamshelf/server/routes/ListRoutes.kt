@@ -18,7 +18,6 @@ import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
-import kotlinx.coroutines.flow.first
 
 fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
     val repository = container.repository
@@ -29,9 +28,8 @@ fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall
         createError: String? = null,
         renameError: Pair<String, String>? = null,
     ) {
-        repository.awaitLoaded()
+        val byId = repository.itemsById()
         if (toast != null) call.response.header("HX-Trigger", hxTrigger(toast = toast))
-        val byId = repository.items.first().associateBy { it.appId }
         val models = repository.lists.value.map { list ->
             ListCardModel(
                 list = list,
@@ -89,7 +87,7 @@ fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 val matches = if (needle.isEmpty()) {
                     emptyList()
                 } else {
-                    repository.items.first()
+                    repository.currentItems()
                         .asSequence()
                         .filter { !it.hidden && it.appId !in existing && it.searchKey.contains(needle) }
                         .sortedWith(compareBy<dev.steamshelf.model.GameItem> { !it.searchKey.startsWith(needle) }.thenBy { it.name.lowercase() })

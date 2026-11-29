@@ -1,6 +1,7 @@
 package dev.steamshelf.server.views
 
 import dev.steamshelf.model.DeckCompat
+import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonTier
 import dev.steamshelf.server.Format
@@ -17,7 +18,10 @@ import kotlinx.html.span
 fun FlowContent.steamImage(urls: List<String>, classes: String, alt: String = "", lazy: Boolean = true) {
     val first = urls.firstOrNull()
     if (first == null) {
-        div("$classes art-missing") { attributes["aria-hidden"] = "true" }
+        div("$classes art-missing") {
+            attributes["aria-hidden"] = "true"
+            icon("gamepad")
+        }
         return
     }
     img(src = first, alt = alt, classes = classes) {
@@ -25,6 +29,14 @@ fun FlowContent.steamImage(urls: List<String>, classes: String, alt: String = ""
         attributes["decoding"] = "async"
         attributes["referrerpolicy"] = "no-referrer"
         if (urls.size > 1) attributes["data-fallback"] = urls.drop(1).joinToString(" ")
+    }
+}
+
+/** Where a game comes from when it isn't the user's own Steam copy: another platform, or Steam Family. */
+fun FlowContent.sourcePills(item: GameItem) {
+    when {
+        item.familyShared -> pill("Family", "family", "users")
+        !item.source.isSteam -> pill(item.source.label, "neutral")
     }
 }
 

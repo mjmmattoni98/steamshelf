@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -91,12 +91,26 @@ fun HltbMatchDialog(
                     singleLine = true,
                     label = { Text(stringResource(R.string.match_search_label)) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (state.query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.search_clear))
+                            }
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearch(state.query) }),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                 )
+                if (state.searching && state.results.isNotEmpty()) {
+                    LinearProgressIndicator(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                }
                 Box(
                     Modifier
                         .weight(1f)
@@ -112,6 +126,7 @@ fun HltbMatchDialog(
                                 .align(Alignment.Center)
                                 .padding(24.dp),
                         )
+                        state.query.isBlank() -> Unit
                         state.results.isEmpty() -> Text(
                             stringResource(R.string.match_no_results),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -155,7 +170,6 @@ private fun ResultRow(game: HltbGame, onClick: () -> Unit) {
             urls = listOfNotNull(game.imageUrl),
             contentDescription = null,
             modifier = Modifier
-                .width(44.dp)
                 .size(width = 44.dp, height = 58.dp)
                 .clip(RoundedCornerShape(4.dp)),
         )

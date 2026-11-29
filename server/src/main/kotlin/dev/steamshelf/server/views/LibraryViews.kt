@@ -15,6 +15,7 @@ import dev.steamshelf.server.label
 import dev.steamshelf.server.library.LibraryPage
 import dev.steamshelf.server.library.LibraryParams
 import dev.steamshelf.server.library.LibraryToggle
+import dev.steamshelf.server.library.LibraryView
 import dev.steamshelf.server.library.key
 import kotlinx.html.ButtonType
 import kotlinx.html.FlowContent
@@ -32,6 +33,7 @@ import kotlinx.html.h2
 import kotlinx.html.h3
 import kotlinx.html.id
 import kotlinx.html.input
+import kotlinx.html.kbd
 import kotlinx.html.label
 import kotlinx.html.legend
 import kotlinx.html.li
@@ -56,7 +58,7 @@ data class LibrarySwap(
  * marked hx-swap-oob. The server answers with the canonical URL in HX-Push-Url.
  */
 fun HTML.libraryPage(page: LibraryPage, chrome: PageChrome, sync: SyncStatus, swap: LibrarySwap, now: Long) {
-    page("Library", chrome, "page-library") {
+    page("Library", chrome, "page-library", activeNav = NavSection.LIBRARY) {
         form(action = "/", method = FormMethod.get, classes = "library") {
             id = "library"
             attributes["hx-get"] = "/"
@@ -97,6 +99,10 @@ private fun FlowContent.toolbar(page: LibraryPage, swap: LibrarySwap) {
                 attributes["enterkeyhint"] = "search"
                 attributes["aria-keyshortcuts"] = "/"
                 // Never swapped: the form listens to this element's input events. "Clear" empties it from app.js.
+            }
+            kbd("search-shortcut") {
+                attributes["aria-hidden"] = "true"
+                +"/"
             }
         }
         button(type = ButtonType.button, classes = "btn filters-toggle") {
@@ -393,7 +399,7 @@ private fun FlowContent.results(page: LibraryPage, sync: SyncStatus, now: Long) 
                     }
                 }
                 ul(if (view.prefs.viewMode == ViewMode.GRID) "games grid" else "games list") {
-                    gameItems(page, offset = 0, now = now)
+                    gameItems(view, page.items, offset = 0, now = now)
                 }
             }
         }
@@ -428,16 +434,15 @@ private fun statsLine(page: LibraryPage): String {
  * One page of cards from [offset], plus a placeholder that loads the next page when it scrolls into view
  * (GET /library/items answers with `<ul class="page">` and the placeholder swaps itself for its items).
  */
-fun UL.gameItems(page: LibraryPage, offset: Int, now: Long) {
-    val view = page.view
-    val chunk = page.items.drop(offset).take(LibraryPage.PAGE_SIZE)
+fun UL.gameItems(view: LibraryView, items: List<GameItem>, offset: Int, now: Long) {
+    val chunk = items.drop(offset).take(LibraryPage.PAGE_SIZE)
     chunk.forEach { item ->
         li {
             if (view.prefs.viewMode == ViewMode.GRID) gameCell(item) else gameRow(item, view.prefs.sort.field, now)
         }
     }
     val next = offset + chunk.size
-    if (next < page.items.size) {
+    if (next < items.size) {
         li("more") {
             val params = LibraryParams.encode(view).let { if (it.isEmpty()) "" else "$it&" }
             attributes["hx-get"] = "/library/items?${params}offset=$next"
@@ -457,8 +462,7 @@ private fun FlowContent.gameRow(item: GameItem, sortField: SortField, now: Long)
             h3("name") { +item.name }
             p("sub") { +subtitle(item, sortField, now) }
             div("pills") {
-                if (!item.source.isSteam) pill(item.source.label, "neutral")
-                if (item.familyShared) pill("Family", "neutral")
+                sourcePills(item)
                 statusPill(item.status)
                 protonPill(item.protonTier, item.linuxNative)
                 deckPill(item.deck, withPrefix = false)
@@ -476,8 +480,7 @@ private fun FlowContent.gameCell(item: GameItem) {
         div("cover") {
             steamImage(item.capsuleUrls, "art", alt = item.name)
             div("pills") {
-                if (!item.source.isSteam) pill(item.source.label, "neutral")
-                if (item.familyShared) pill("Family", "neutral")
+                sourcePills(item)
                 statusPill(item.status)
                 protonPill(item.protonTier, item.linuxNative)
                 hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
@@ -504,6 +507,6 @@ private fun subtitle(item: GameItem, sortField: SortField, now: Long): String {
 }
 
 /** The fragment for GET /library/items. */
-fun libraryItemsFragment(page: LibraryPage, offset: Int, now: Long): String = renderFragment {
-    ul("page") { gameItems(page, offset, now) }
+fun libraryItemsFragment(view: LibraryView, items: List<GameItem>, offset: Int, now: Long): String = renderFragment {
+    ul("page") { gameItems(view, items, offset, now) }
 }

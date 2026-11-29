@@ -46,7 +46,7 @@ private fun HTMLTag.listsTarget() {
 }
 
 fun HTML.listsPage(lists: List<ListCardModel>, chrome: PageChrome, createError: String? = null) {
-    page("Lists", chrome, "page-settings") {
+    page("Lists", chrome, "page-settings", activeNav = NavSection.LISTS) {
         div("settings") {
             id = "lists"
             a(href = "/", classes = "back-link") {
@@ -98,22 +98,36 @@ fun HTML.listsPage(lists: List<ListCardModel>, chrome: PageChrome, createError: 
 private fun FlowContent.listCard(model: ListCardModel) {
     val list = model.list
     val stats = LibraryStats.of(model.items)
-    val summary = buildString {
-        append("${Format.number(model.items.size)} ${Format.plural(model.items.size, "game", "games")}")
-        if (stats.withHltb > 0) append(" · ≈ ${Format.hours(stats.remainingHours)} left to beat")
-    }
     section("card list-card") {
         id = "list-${list.id}"
         div("list-card-head") {
-            div {
+            div("list-card-meta") {
                 h2 { +list.name }
-                p("hint") { +summary }
+                div("list-stats") {
+                    span("list-stat") {
+                        icon("gamepad")
+                        span { +"${Format.number(model.items.size)} ${Format.plural(model.items.size, "game", "games")}" }
+                    }
+                    if (stats.withHltb > 0) {
+                        span("list-stat") {
+                            icon("clock")
+                            span { +"≈ ${Format.hours(stats.remainingHours)} left" }
+                        }
+                    }
+                    if (stats.playedHours > 0) {
+                        span("list-stat") {
+                            span { +"${Format.hours(stats.playedHours)} played" }
+                        }
+                    }
+                }
             }
-            div("actions") {
-                a(
-                    href = LibraryParams.url(LibraryView(LibraryPrefs(filter = LibraryFilter(listId = list.id)))),
-                    classes = "btn",
-                ) { +"Open in library" }
+            if (model.items.isNotEmpty()) {
+                div("actions") {
+                    a(
+                        href = LibraryParams.url(LibraryView(LibraryPrefs(filter = LibraryFilter(listId = list.id)))),
+                        classes = "btn",
+                    ) { +"Open in library" }
+                }
             }
         }
 
@@ -123,39 +137,44 @@ private fun FlowContent.listCard(model: ListCardModel) {
             ol("custom-list-games") {
                 model.items.forEachIndexed { index, item ->
                     li("custom-list-item") {
-                        span("list-pos") { +"${index + 1}" }
                         a(href = "/games/${item.appId}", classes = "list-game-link") {
-                            strong { +item.name }
-                            div("pills") {
-                                if (!item.source.isSteam) pill(item.source.label, "neutral")
-                                if (item.familyShared) pill("Family", "neutral")
-                                statusPill(item.status)
-                                hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
+                            div("list-thumb") {
+                                steamImage(item.headerUrls, "list-art")
+                                span(if (index == 0) "list-rank top" else "list-rank") { +"${index + 1}" }
+                            }
+                            div("list-game-info") {
+                                strong("list-game-name") { +item.name }
+                                div("pills") {
+                                    sourcePills(item)
+                                    statusPill(item.status)
+                                    hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
+                                }
+                                item.progress?.takeIf { item.game.playtimeForever > 0 || item.status != null }?.let {
+                                    progressBar(it, label = "Share of a typical main-story run played")
+                                }
                             }
                         }
                         div("list-item-actions") {
-                            if (index > 0) {
-                                form(action = "/lists/${list.id}/games/${item.appId}/move", method = FormMethod.post) {
-                                    attributes["hx-post"] = "/lists/${list.id}/games/${item.appId}/move"
-                                    listsTarget()
-                                    input(type = InputType.hidden, name = "dir") { value = "up" }
-                                    button(type = ButtonType.submit, classes = "icon-btn small") {
-                                        attributes["title"] = "Move up"
-                                        attributes["aria-label"] = "Move ${item.name} up"
-                                        icon("arrow-up")
-                                    }
+                            form(action = "/lists/${list.id}/games/${item.appId}/move", method = FormMethod.post) {
+                                attributes["hx-post"] = "/lists/${list.id}/games/${item.appId}/move"
+                                listsTarget()
+                                input(type = InputType.hidden, name = "dir") { value = "up" }
+                                button(type = ButtonType.submit, classes = "icon-btn small") {
+                                    if (index == 0) attributes["disabled"] = "disabled"
+                                    attributes["title"] = "Move up"
+                                    attributes["aria-label"] = "Move ${item.name} up"
+                                    icon("arrow-up")
                                 }
                             }
-                            if (index < model.items.lastIndex) {
-                                form(action = "/lists/${list.id}/games/${item.appId}/move", method = FormMethod.post) {
-                                    attributes["hx-post"] = "/lists/${list.id}/games/${item.appId}/move"
-                                    listsTarget()
-                                    input(type = InputType.hidden, name = "dir") { value = "down" }
-                                    button(type = ButtonType.submit, classes = "icon-btn small") {
-                                        attributes["title"] = "Move down"
-                                        attributes["aria-label"] = "Move ${item.name} down"
-                                        icon("arrow-down")
-                                    }
+                            form(action = "/lists/${list.id}/games/${item.appId}/move", method = FormMethod.post) {
+                                attributes["hx-post"] = "/lists/${list.id}/games/${item.appId}/move"
+                                listsTarget()
+                                input(type = InputType.hidden, name = "dir") { value = "down" }
+                                button(type = ButtonType.submit, classes = "icon-btn small") {
+                                    if (index == model.items.lastIndex) attributes["disabled"] = "disabled"
+                                    attributes["title"] = "Move down"
+                                    attributes["aria-label"] = "Move ${item.name} down"
+                                    icon("arrow-down")
                                 }
                             }
                             form(action = "/lists/${list.id}/games/${item.appId}/remove", method = FormMethod.post) {
@@ -188,6 +207,7 @@ private fun FlowContent.listCard(model: ListCardModel) {
                             attributes["autocomplete"] = "off"
                             attributes["hx-get"] = "/lists/${list.id}/search"
                             attributes["hx-trigger"] = "input changed delay:250ms, search"
+                            attributes["hx-sync"] = "this:replace"
                             attributes["hx-target"] = "#list-search-${list.id}"
                             attributes["hx-swap"] = "innerHTML"
                         }

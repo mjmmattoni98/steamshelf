@@ -181,7 +181,7 @@ data class SettingsModel(
 )
 
 fun HTML.settingsPage(model: SettingsModel, chrome: PageChrome) {
-    page("Settings", chrome, "page-settings") {
+    page("Settings", chrome, "page-settings", activeNav = NavSection.SETTINGS) {
         settingsContent(model)
     }
 }
@@ -276,10 +276,16 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                         strong { +"Server address" }
                         p("hint mono") { +model.serverUrl }
                     }
+                    button(type = ButtonType.button, classes = "btn ghost copy-btn") {
+                        attributes["data-copy"] = model.serverUrl
+                        attributes["aria-label"] = "Copy server address"
+                        icon("copy")
+                        span { +"Copy" }
+                    }
                 }
             }
             model.newApiToken?.let { token ->
-                div("setting-line") {
+                div("setting-line token-reveal") {
                     div {
                         strong { +"New access token" }
                         p("hint") { +"Copy this token into the Android app now. For your security it won't be shown again." }
@@ -287,6 +293,12 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                             id = "api-token-value"
                             code { +token }
                         }
+                    }
+                    button(type = ButtonType.button, classes = "btn copy-btn") {
+                        attributes["data-copy"] = token
+                        attributes["aria-label"] = "Copy access token"
+                        icon("copy")
+                        span { +"Copy" }
                     }
                 }
             }
@@ -516,7 +528,7 @@ fun HTML.errorPage(chrome: PageChrome, title: String, message: String) {
 
 fun HTML.libraryImportPage(chrome: PageChrome, source: LibrarySource, games: String, saved: Boolean, error: String? = null) {
     val path = "/settings/libraries/${source.key}"
-    page("${source.label} library", chrome, "page-settings") {
+    page("${source.label} library", chrome, "page-settings", activeNav = NavSection.SETTINGS) {
         div("settings") {
             a(href = "/settings#platform-libraries", classes = "back-link") {
                 icon("arrow-left")

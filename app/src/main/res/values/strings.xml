@@ -165,6 +165,7 @@
     <string name="filter_section_tags_hint">Games must have every selected tag</string>
     <string name="filter_tag_with_count">%1$s · %2$d</string>
     <string name="filter_search_tags">Search tags</string>
+    <string name="filter_tags_no_match">No tags match your search.</string>
     <string name="filter_show_fewer_tags">Show fewer tags</string>
     <plurals name="filter_show_all_tags">
         <item quantity="one">Show the %1$d tag</item>
@@ -253,6 +254,9 @@
     <string name="player_category_cross_platform">Cross-platform multiplayer</string>
     <string name="link_steam_store">Steam store</string>
     <string name="link_steamdb">SteamDB</string>
+    <string name="game_not_found_title">Game not found</string>
+    <string name="game_not_found_message">That game isn\'t in your library any more.</string>
+    <string name="back_to_library">Back to library</string>
 
     <!-- HLTB match dialog -->
     <string name="match_title">Match on HowLongToBeat</string>
@@ -286,6 +290,8 @@
     <string name="settings_not_synced">Not synced yet</string>
     <string name="settings_refresh_everything">Refresh everything</string>
     <string name="settings_clear_cache">Clear cache</string>
+    <string name="settings_clear_cache_title">Clear cache?</string>
+    <string name="settings_clear_cache_message">Clear all cached ratings, times and store data and fetch them again? Your game statuses and hand-picked HowLongToBeat matches are kept.</string>
     <string name="settings_sync_hint">Refresh re-downloads ratings and times even if they\'re cached. Your hand-picked HowLongToBeat matches and game statuses are kept.</string>
     <string name="settings_refreshing">Refreshing your library and all ratings in the background.</string>
     <string name="settings_cleared">Cleared. Ratings and times are being fetched again.</string>

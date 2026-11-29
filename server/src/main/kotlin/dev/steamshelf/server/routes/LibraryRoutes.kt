@@ -54,14 +54,14 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
     get("/library/items") {
         val params = call.request.queryParameters
         val offset = params["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-        val page = LibraryPage.build(repository, LibraryParams.parse(params))
-        call.respondHtmlFragment(libraryItemsFragment(page, offset, container.clock()))
+        val (view, items) = LibraryPage.itemsPage(repository, LibraryParams.parse(params))
+        call.respondHtmlFragment(libraryItemsFragment(view, items, offset, container.clock()))
     }
 
     get("/random") {
         val params = call.request.queryParameters
         val view = if (LibraryParams.hasState(params)) LibraryParams.parse(params) else LibraryView(container.settings.libraryPrefs.first())
-        val pick = LibraryPage.build(repository, view).items.randomOrNull()
+        val pick = LibraryPage.randomPick(repository, view)
         call.respondRedirect(if (pick != null) "/games/${pick.appId}" else LibraryParams.url(view))
     }
 }

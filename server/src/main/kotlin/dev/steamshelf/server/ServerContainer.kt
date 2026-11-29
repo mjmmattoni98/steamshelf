@@ -16,7 +16,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -120,7 +119,10 @@ class GameDetails(
     private class Fetch(val job: Job, val startedAt: Long)
 
     private val fetches = ConcurrentHashMap<Int, Fetch>()
-    private val searchResults = ConcurrentHashMap<Int, HltbGame>()
+    private val searchResultsLock = Any()
+    private val searchResults = object : LinkedHashMap<Int, HltbGame>(MAX_REMEMBERED, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, HltbGame>): Boolean = size > MAX_REMEMBERED
+    }
 
     /**
      * Starts fetching whatever [item] is missing (store data, ProtonDB, HLTB) unless that was tried in the
@@ -131,9 +133,13 @@ class GameDetails(
         val fetch = if (!missing) {
             fetches[item.appId]
         } else {
+            val now = clock()
+            if (fetches.size > MAX_FETCH_ENTRIES) {
+                fetches.entries.removeIf { !it.value.job.isActive && now - it.value.startedAt >= RETRY_AFTER_MS }
+            }
             fetches.compute(item.appId) { _, current ->
-                if (current != null && (current.job.isActive || clock() - current.startedAt < RETRY_AFTER_MS)) current
-                else Fetch(scope.launch { repository.ensureDetails(item.appId) }, clock())
+                if (current != null && (current.job.isActive || now - current.startedAt < RETRY_AFTER_MS)) current
+                else Fetch(scope.launch { repository.ensureDetails(item.appId) }, now)
             }
         }
         return fetch?.job?.isActive == true
@@ -141,20 +147,19 @@ class GameDetails(
 
     suspend fun search(query: String): List<HltbGame> {
         val results = repository.searchHltb(query)
-        if (searchResults.size > MAX_REMEMBERED) searchResults.clear()
-        results.forEach { searchResults[it.id] = it }
+        synchronized(searchResultsLock) {
+            results.forEach { searchResults[it.id] = it }
+        }
         return results
     }
 
-    fun searchResult(hltbId: Int): HltbGame? = searchResults[hltbId]
+    fun searchResult(hltbId: Int): HltbGame? = synchronized(searchResultsLock) { searchResults[hltbId] }
 
-    suspend fun item(appId: Int): GameItem? {
-        repository.awaitLoaded()
-        return repository.items.first().firstOrNull { it.appId == appId }
-    }
+    suspend fun item(appId: Int): GameItem? = repository.item(appId)
 
     private companion object {
         const val RETRY_AFTER_MS = 60_000L
+        const val MAX_FETCH_ENTRIES = 64
         const val MAX_REMEMBERED = 500
     }
 }

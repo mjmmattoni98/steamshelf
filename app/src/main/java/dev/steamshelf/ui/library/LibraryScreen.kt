@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
@@ -65,9 +67,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.annotation.StringRes
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -105,6 +109,19 @@ fun LibraryScreen(
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    val number = remember { NumberFormat.getIntegerInstance() }
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+
+    val scrollKey = content.appliedQuery
+    var lastScrollKey by remember { mutableStateOf(scrollKey) }
+    LaunchedEffect(scrollKey) {
+        if (scrollKey != null && lastScrollKey != null && scrollKey != lastScrollKey) {
+            listState.requestScrollToItem(0)
+            gridState.requestScrollToItem(0)
+        }
+        if (scrollKey != null) lastScrollKey = scrollKey
+    }
 
     val resources = LocalResources.current
     LaunchedEffect(state.sync.errorId) {
@@ -121,7 +138,6 @@ fun LibraryScreen(
                     Column {
                         Text(stringResource(R.string.library_title))
                         if (content.totalCount > 0) {
-                            val number = NumberFormat.getIntegerInstance()
                             Text(
                                 if (content.items.size == content.shownTotal) {
                                     pluralStringResource(R.plurals.library_count, content.shownTotal, number.format(content.shownTotal))
@@ -240,7 +256,6 @@ fun LibraryScreen(
                         viewModel.setQuery("")
                     }
                     prefs.viewMode == ViewMode.GRID -> {
-                        val gridState = rememberLazyGridState()
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(112.dp),
                             state = gridState,
@@ -255,7 +270,6 @@ fun LibraryScreen(
                         }
                     }
                     else -> {
-                        val listState = rememberLazyListState()
                         LazyColumn(
                             state = listState,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -287,6 +301,7 @@ fun LibraryScreen(
 
 @Composable
 private fun SearchField(query: String, onChange: (String) -> Unit) {
+    val focusManager = LocalFocusManager.current
     TextField(
         value = query,
         onValueChange = onChange,
@@ -298,6 +313,8 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
             }
         },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
         shape = RoundedCornerShape(28.dp),
         colors = TextFieldDefaults.colors(
             focusedIndicatorColor = Color.Transparent,
@@ -439,7 +456,7 @@ private fun SyncBar(sync: SyncStatus, onCancel: () -> Unit) {
 
 @Composable
 private fun StatsLine(stats: LibraryStats) {
-    val number = NumberFormat.getIntegerInstance()
+    val number = remember { NumberFormat.getIntegerInstance() }
     val res = LocalResources.current
     val played = pluralStringResource(
         R.plurals.stats_line, stats.count, number.format(stats.count), formatHours(res, stats.playedHours),
