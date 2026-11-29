@@ -4,6 +4,7 @@ import dev.steamshelf.model.DeckFilter
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.LengthFilter
 import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.LibraryStats
 import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
@@ -242,8 +243,7 @@ private fun FlowContent.filtersPanel(page: LibraryPage, swap: LibrarySwap) {
                 span {
                     id = "sheet-count"
                     oobAttribute(swap)
-                    val n = page.items.size
-                    +"Show ${Format.number(n)} ${Format.plural(n, "game", "games")}"
+                    +sheetCountLabel(page.items.size)
                 }
             }
         }
@@ -419,16 +419,21 @@ private fun FlowContent.toggleButton(
     }
 }
 
-private fun statsLine(page: LibraryPage): String {
-    val n = page.items.size
-    val count = if (n == page.shownTotal) {
-        "${Format.number(n)} ${Format.plural(n, "game", "games")}"
+private fun statsLine(page: LibraryPage): String =
+    libraryStatsLine(page.items.size, page.shownTotal, page.stats)
+
+internal fun libraryStatsLine(itemCount: Int, shownTotal: Int, stats: LibraryStats): String {
+    val count = if (itemCount == shownTotal) {
+        "${Format.number(itemCount)} ${Format.plural(itemCount, "game", "games")}"
     } else {
-        "${Format.number(n)} of ${Format.number(page.shownTotal)} ${Format.plural(page.shownTotal, "game", "games")}"
+        "${Format.number(itemCount)} of ${Format.number(shownTotal)} ${Format.plural(shownTotal, "game", "games")}"
     }
-    val played = "$count · ${Format.hours(page.stats.playedHours)} played"
-    return if (page.stats.withHltb > 0) "$played · ≈ ${Format.hours(page.stats.remainingHours)} left to beat" else played
+    val played = "$count · ${Format.hours(stats.playedHours)} played"
+    return if (stats.withHltb > 0) "$played · ≈ ${Format.hours(stats.remainingHours)} left to beat" else played
 }
+
+internal fun sheetCountLabel(itemCount: Int): String =
+    "Show ${Format.number(itemCount)} ${Format.plural(itemCount, "game", "games")}"
 
 /**
  * One page of cards from [offset], plus a placeholder that loads the next page when it scrolls into view
@@ -456,38 +461,59 @@ fun UL.gameItems(view: LibraryView, items: List<GameItem>, offset: Int, now: Lon
 }
 
 private fun FlowContent.gameRow(item: GameItem, sortField: SortField, now: Long) {
-    a(href = "/games/${item.appId}", classes = "game-row") {
-        steamImage(item.headerUrls, "art")
-        div("info") {
-            h3("name") { +item.name }
-            p("sub") { +subtitle(item, sortField, now) }
-            div("pills") {
-                sourcePills(item)
-                statusPill(item.status)
-                protonPill(item.protonTier, item.linuxNative)
-                deckPill(item.deck, withPrefix = false)
-                hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
-            }
-            item.progress?.takeIf { item.game.playtimeForever > 0 }?.let {
-                progressBar(it, label = "Share of a typical main-story run played")
+    div("game-row") {
+        attributes["data-app-id"] = item.appId.toString()
+        a(href = "/games/${item.appId}", classes = "game-row-link") {
+            steamImage(item.headerUrls, "art")
+            div("info") {
+                h3("name") { +item.name }
+                p("sub") { +subtitle(item, sortField, now) }
+                div("pills") {
+                    sourcePills(item)
+                    statusPill(item.status)
+                    protonPill(item.protonTier, item.linuxNative)
+                    deckPill(item.deck, withPrefix = false)
+                    hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
+                }
+                item.progress?.takeIf { item.game.playtimeForever > 0 }?.let {
+                    progressBar(it, label = "Share of a typical main-story run played")
+                }
             }
         }
+        hideGameButton(item)
     }
 }
 
 private fun FlowContent.gameCell(item: GameItem) {
-    a(href = "/games/${item.appId}", classes = "game-cell") {
-        div("cover") {
-            steamImage(item.capsuleUrls, "art", alt = item.name)
-            div("pills") {
-                sourcePills(item)
-                statusPill(item.status)
-                protonPill(item.protonTier, item.linuxNative)
-                hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
-                deckPill(item.deck, withPrefix = false)
+    div("game-cell") {
+        attributes["data-app-id"] = item.appId.toString()
+        a(href = "/games/${item.appId}", classes = "game-cell-link") {
+            div("cover") {
+                steamImage(item.capsuleUrls, "art", alt = item.name)
+                div("pills") {
+                    sourcePills(item)
+                    statusPill(item.status)
+                    protonPill(item.protonTier, item.linuxNative)
+                    hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
+                    deckPill(item.deck, withPrefix = false)
+                }
             }
+            span("name") { +item.name }
         }
-        span("name") { +item.name }
+        hideGameButton(item)
+    }
+}
+
+private fun FlowContent.hideGameButton(item: GameItem) {
+    val hidden = item.hidden
+    button(type = ButtonType.button, classes = "icon-btn small game-hide-btn") {
+        attributes["data-game-hide"] = ""
+        attributes["data-app-id"] = item.appId.toString()
+        attributes["data-game-name"] = item.name
+        attributes["data-hidden"] = hidden.toString()
+        attributes["title"] = if (hidden) "Unhide game" else "Hide from library"
+        attributes["aria-label"] = if (hidden) "Unhide ${item.name}" else "Hide ${item.name} from library"
+        icon(if (hidden) "eye" else "eye-off")
     }
 }
 

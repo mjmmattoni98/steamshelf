@@ -7,8 +7,10 @@ import dev.steamshelf.data.server.CreateListRequest
 import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.RemoteAccount
+import dev.steamshelf.data.server.ReorderListRequest
 import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.server.ServerApiException
+import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
@@ -126,6 +128,12 @@ class GameListsTest {
         repo.moveGameInList(created.id, 30, -1)
         assertEquals(listOf(10, 30, 20), repo.lists.value.single().appIds)
         repo.moveGameInList(created.id, 10, 1)
+        assertEquals(listOf(30, 10, 20), repo.lists.value.single().appIds)
+
+        // Full drag-and-drop reorder ignores unknown IDs and preserves omitted entries.
+        repo.reorderListGames(created.id, listOf(20, 999, 30, 20))
+        assertEquals(listOf(20, 10, 30), repo.lists.value.single().appIds)
+        repo.reorderListGames(created.id, listOf(30, 10, 20))
         assertEquals(listOf(30, 10, 20), repo.lists.value.single().appIds)
 
         // Remove game.
@@ -253,6 +261,74 @@ class GameListsTest {
         // Disconnect back to standalone removes remote negative IDs from lists.
         repo.disconnectFromServer()
         assertEquals(listOf(10, 20, 30), repo.lists.value.single { it.id == "srv-1" }.appIds)
+    }
+
+    @Test
+    fun `mergeListOrder preserves omitted slots, concurrent additions, and ignores stale or bogus IDs`() {
+        assertEquals(listOf(30, 10, 20), LibraryRepository.mergeListOrder(listOf(10, 20, 30), listOf(30, 10, 20)))
+        // Temporarily removed Steam Family game (999) keeps its slot while visible games reorder around it.
+        assertEquals(listOf(30, 999, 10, 20), LibraryRepository.mergeListOrder(listOf(10, 999, 20, 30), listOf(30, 10, 20)))
+        // Concurrent addition (40) stays in place.
+        assertEquals(listOf(30, 10, 20, 40), LibraryRepository.mergeListOrder(listOf(10, 20, 30, 40), listOf(30, 10, 20)))
+        // Concurrently deleted game (20) is not resurrected, unknown ID (888) is ignored.
+        assertEquals(listOf(30, 10), LibraryRepository.mergeListOrder(listOf(10, 30), listOf(30, 888, 10, 20, 30)))
+        assertEquals(listOf(10, 20), LibraryRepository.mergeListOrder(listOf(10, 20), listOf(999)))
+    }
+
+    @Test
+    fun `server mode reorder uses reorder endpoint and falls back to PUT on older servers`() = runTest {
+        val repo = newRepository()
+        repo.awaitLoaded()
+
+        var supportReorderEndpoint = true
+        var reorderCalls = 0
+        var putFallbackCalls = 0
+        val remoteLists = mutableListOf(GameList("srv-1", "Play next", listOf(10, 20, 30, 40)))
+        val baseSnapshot = LibrarySnapshot(
+            account = RemoteAccount(steamId = "76561198000000001", personaName = "PiUser"),
+            games = listOf(OwnedGame(10, "A"), OwnedGame(20, "B"), OwnedGame(30, "C"), OwnedGame(40, "D")),
+            lists = remoteLists,
+            lastLibrarySync = now,
+        )
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.target == "/api/v1/library" ->
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), baseSnapshot.copy(lists = remoteLists.toList())))
+                request.method == "POST" && request.target == "/api/v1/lists/srv-1/reorder" -> {
+                    if (!supportReorderEndpoint) {
+                        MockResponse(code = 404)
+                    } else {
+                        reorderCalls++
+                        val req = testJson.decodeFromString(ReorderListRequest.serializer(), request.body!!.utf8())
+                        val updated = remoteLists[0].copy(appIds = LibraryRepository.mergeListOrder(remoteLists[0].appIds, req.appIds))
+                        remoteLists[0] = updated
+                        MockResponse(code = 200, body = testJson.encodeToString(GameList.serializer(), updated))
+                    }
+                }
+                request.method == "PUT" && request.target == "/api/v1/lists/srv-1" -> {
+                    putFallbackCalls++
+                    val req = testJson.decodeFromString(UpdateListRequest.serializer(), request.body!!.utf8())
+                    val updated = remoteLists[0].copy(appIds = req.appIds!!)
+                    remoteLists[0] = updated
+                    MockResponse(code = 200, body = testJson.encodeToString(GameList.serializer(), updated))
+                }
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        repo.connectToServer(server.url("").toString().trimEnd('/'), "tok")
+        // Reorder subset [30, 10, 20] preserves game 40.
+        repo.reorderListGames("srv-1", listOf(30, 10, 20))
+        assertEquals(1, reorderCalls)
+        assertEquals(0, putFallbackCalls)
+        assertEquals(listOf(30, 10, 20, 40), repo.lists.value.single().appIds)
+
+        // Older server without /reorder falls back cleanly to PUT /api/v1/lists/{id}.
+        supportReorderEndpoint = false
+        repo.reorderListGames("srv-1", listOf(20, 30, 10))
+        assertEquals(1, putFallbackCalls)
+        assertEquals(listOf(20, 30, 10, 40), repo.lists.value.single().appIds)
     }
 
     private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(

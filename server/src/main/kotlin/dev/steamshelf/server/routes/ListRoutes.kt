@@ -10,6 +10,7 @@ import dev.steamshelf.server.views.respondHtmlFragment
 import dev.steamshelf.server.views.respondHtmlPage
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.header
 import io.ktor.server.request.receiveParameters
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -136,6 +137,27 @@ fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 try {
                     repository.removeGameFromList(listId, appId)
                     respondLists(toast = "Removed from list.")
+                } catch (_: NoSuchElementException) {
+                    call.respond(HttpStatusCode.NotFound)
+                }
+            }
+
+            post("/reorder") {
+                val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
+                    ?: return@post call.respond(HttpStatusCode.NotFound)
+                val params = call.receiveParameters()
+                val rawIds = params.getAll("appId")
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: params["appIds"]?.split(',')?.filter { it.isNotBlank() }
+                    ?: return@post call.respond(HttpStatusCode.BadRequest)
+                val appIds = rawIds.map { it.trim().toIntOrNull() ?: return@post call.respond(HttpStatusCode.BadRequest) }
+                try {
+                    repository.reorderListGames(listId, appIds)
+                    if (call.request.header("X-SteamShelf-Reorder") == "1") {
+                        call.respond(HttpStatusCode.NoContent)
+                    } else {
+                        respondLists()
+                    }
                 } catch (_: NoSuchElementException) {
                     call.respond(HttpStatusCode.NotFound)
                 }

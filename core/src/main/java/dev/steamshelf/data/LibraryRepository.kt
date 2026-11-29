@@ -998,6 +998,38 @@ class LibraryRepository(
         }
     }
 
+    /**
+     * Reorders the given games in a custom list without dropping games absent from [orderedAppIds]
+     * (such as temporarily removed Steam Family titles or games added concurrently on another device).
+     */
+    suspend fun reorderListGames(listId: String, orderedAppIds: List<Int>): GameList {
+        awaitLoaded()
+        val distinct = orderedAppIds.distinct()
+        return remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                val api = requireNotNull(serverApi)
+                val updated = try {
+                    api.reorderListGames(server, listId, distinct)
+                } catch (e: ServerApiException) {
+                    if (e.reason != ServerApiException.Reason.NOT_FOUND) throw e
+                    val local = _lists.value.firstOrNull { it.id == listId } ?: throw e
+                    api.updateList(server, listId, UpdateListRequest(appIds = mergeListOrder(local.appIds, distinct)))
+                }
+                listLock.withLock { replaceListLocked(updated) }
+                return@withLock updated
+            }
+            listLock.withLock {
+                val existing = _lists.value.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
+                val merged = mergeListOrder(existing.appIds, distinct)
+                if (merged == existing.appIds) return@withLock existing
+                val reordered = existing.copy(appIds = merged)
+                replaceListLocked(reordered)
+                reordered
+            }
+        }
+    }
+
     private suspend fun knownAppIds(): Set<Int> {
         val steamIds = games.value.mapTo(HashSet()) { it.appId }
         if (settings.serverConnection.first() == null) {
@@ -1393,5 +1425,18 @@ class LibraryRepository(
         private const val HLTB_REQUEST_SPACING_MS = 350L
         private const val HLTB_RATE_LIMIT_BACKOFF_MS = 30_000L
         const val HLTB_MAX_CONSECUTIVE_FAILURES = 8
+
+        /**
+         * Places the IDs present in both [existing] and [ordered] into their occupied slots in the order of
+         * [ordered], leaving all other IDs in [existing] in place and ignoring unknown IDs.
+         */
+        fun mergeListOrder(existing: List<Int>, ordered: List<Int>): List<Int> {
+            val existingSet = existing.toHashSet()
+            val valid = ordered.distinct().filter { it in existingSet }
+            if (valid.size <= 1) return existing
+            val inOrder = valid.toHashSet()
+            val next = valid.iterator()
+            return existing.map { id -> if (id in inOrder) next.next() else id }
+        }
     }
 }

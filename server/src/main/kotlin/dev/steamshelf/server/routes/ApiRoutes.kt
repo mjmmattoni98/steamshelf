@@ -11,6 +11,7 @@ import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.ReorderListRequest
 import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApiException
@@ -218,6 +219,18 @@ fun Route.apiRoutes(container: ServerContainer) {
                     }
                     val updated = try {
                         repository.moveGameInList(listId, appId, body.delta)
+                    } catch (_: NoSuchElementException) {
+                        return@post call.respond(HttpStatusCode.NotFound)
+                    }
+                    call.respondJson(json, GameList.serializer(), updated)
+                }
+
+                post("/reorder") {
+                    val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
+                        ?: return@post call.respond(HttpStatusCode.BadRequest)
+                    val body = call.receiveJson(json, ReorderListRequest.serializer(), OVERRIDES_BODY_LIMIT) ?: return@post
+                    val updated = try {
+                        repository.reorderListGames(listId, body.appIds)
                     } catch (_: NoSuchElementException) {
                         return@post call.respond(HttpStatusCode.NotFound)
                     }

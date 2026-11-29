@@ -16,9 +16,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 data class ListCardUi(
     val list: GameList,
@@ -36,15 +39,25 @@ class ListsViewModel(
     private val repository: LibraryRepository,
 ) : ViewModel() {
 
+    private val _pendingOrders = MutableStateFlow<Map<String, List<Int>>>(emptyMap())
+    /** Latest unconfirmed drag-and-drop orders per list; read directly on the main thread to avoid a 1-frame snap-back on drop. */
+    val pendingOrders: StateFlow<Map<String, List<Int>>> = _pendingOrders.asStateFlow()
+    private val orderTokens = AtomicLong(0L)
+    private val activeOrderTokens = ConcurrentHashMap<String, Long>()
+
     val state: StateFlow<ListsUiState> = combine(
         repository.lists,
         repository.items,
         repository.loaded,
-    ) { lists, items, loaded ->
+        _pendingOrders,
+    ) { lists, items, loaded, pendingOrders ->
         val byId = items.associateBy { it.appId }
         val cards = lists.map { list ->
-            val resolved = list.appIds.mapNotNull(byId::get)
-            ListCardUi(list, resolved, LibraryStats.of(resolved))
+            val effectiveIds = pendingOrders[list.id]?.let { pending ->
+                LibraryRepository.mergeListOrder(list.appIds, pending)
+            } ?: list.appIds
+            val resolved = effectiveIds.mapNotNull(byId::get)
+            ListCardUi(list.copy(appIds = effectiveIds), resolved, LibraryStats.of(resolved))
         }
         ListsUiState(
             loaded = loaded,
@@ -93,7 +106,29 @@ class ListsViewModel(
         val list = repository.lists.value.firstOrNull { it.id == listId } ?: return@runInlineMutation
         if (appId !in list.appIds) return@runInlineMutation
         val rest = list.appIds.filter { it != appId }
-        repository.setListGames(listId, if (toTop) listOf(appId) + rest else rest + appId)
+        repository.reorderListGames(listId, if (toTop) listOf(appId) + rest else rest + appId)
+    }
+
+    /** Persists a drag-and-drop reorder optimistically so the list doesn't snap back while saving. */
+    fun reorderGames(listId: String, orderedAppIds: List<Int>) {
+        val token = orderTokens.incrementAndGet()
+        activeOrderTokens[listId] = token
+        _pendingOrders.update { it + (listId to orderedAppIds) }
+        viewModelScope.launch {
+            mutationLock.withLock {
+                try {
+                    repository.reorderListGames(listId, orderedAppIds)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _snackbarError.value = UiText.Error(e)
+                } finally {
+                    if (activeOrderTokens.remove(listId, token)) {
+                        _pendingOrders.update { it - listId }
+                    }
+                }
+            }
+        }
     }
 
     fun clearDialogError() {

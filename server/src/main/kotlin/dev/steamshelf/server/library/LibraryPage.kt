@@ -9,6 +9,16 @@ import dev.steamshelf.model.TagOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Lightweight stats snapshot for a library view (used after quick actions like hiding a game). */
+data class LibrarySummary(
+    val view: LibraryView,
+    val shownTotal: Int,
+    val itemCount: Int,
+    val stats: LibraryStats,
+    val reviewCount: Int,
+    val targetVisible: Boolean,
+)
+
 /** Everything the library page shows for one [LibraryView]; the same numbers as the app's LibraryViewModel. */
 data class LibraryPage(
     val view: LibraryView,
@@ -65,6 +75,25 @@ data class LibraryPage(
             val effectiveView = normalizeView(view, lists)
             return withContext(Dispatchers.Default) {
                 LibraryQuery.filter(all, effectiveView.filter, effectiveView.query, lists).randomOrNull()
+            }
+        }
+
+        /** Computes summary counts and whether [targetAppId] matches [view], without sorting or tag counts. */
+        suspend fun summary(repository: LibraryRepository, view: LibraryView, targetAppId: Int): LibrarySummary {
+            val all = repository.currentItems()
+            val lists = repository.lists.value
+            val effectiveView = normalizeView(view, lists)
+            return withContext(Dispatchers.Default) {
+                val visible = LibraryQuery.filter(all, effectiveView.filter, effectiveView.query, lists)
+                val shown = if (effectiveView.filter.showHidden) all else all.filterNot { it.hidden }
+                LibrarySummary(
+                    view = effectiveView,
+                    shownTotal = shown.size,
+                    itemCount = visible.size,
+                    stats = LibraryStats.of(visible),
+                    reviewCount = shown.count { it.hltbNeedsReview },
+                    targetVisible = visible.any { it.appId == targetAppId },
+                )
             }
         }
 

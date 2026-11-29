@@ -47,8 +47,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -124,9 +126,33 @@ fun LibraryScreen(
     }
 
     val resources = LocalResources.current
+    val feedback by viewModel.feedback.collectAsStateWithLifecycle()
     LaunchedEffect(state.sync.errorId) {
         val error = state.sync.error
         if (error != null && viewModel.consumeError(state.sync.errorId)) snackbar.showSnackbar(error.message(resources))
+    }
+    LaunchedEffect(feedback?.id) {
+        val event = feedback ?: return@LaunchedEffect
+        snackbar.currentSnackbarData?.dismiss()
+        when (event) {
+            is LibraryFeedback.VisibilityChanged -> {
+                val msg = resources.getString(
+                    if (event.hidden) R.string.library_game_hidden else R.string.library_game_unhidden,
+                    event.gameName,
+                )
+                val result = snackbar.showSnackbar(
+                    message = msg,
+                    actionLabel = resources.getString(R.string.undo),
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    viewModel.restorePlayStatus(event.appId, event.previousStatus)
+                }
+            }
+            is LibraryFeedback.Error -> snackbar.showSnackbar(event.message.resolve(resources))
+        }
+        viewModel.feedbackShown(event.id)
     }
     NotificationPermissionRequest(syncRunning = state.sync.running && !state.connectedToServer)
 
@@ -265,7 +291,12 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(content.items, key = { it.appId }) { item ->
-                                GameGridCell(item, onClick = { onOpenGame(item.appId) })
+                                GameGridCell(
+                                    item = item,
+                                    onClick = { onOpenGame(item.appId) },
+                                    onToggleHidden = { viewModel.toggleHidden(item) },
+                                    modifier = Modifier.animateItem(),
+                                )
                             }
                         }
                     }
@@ -277,7 +308,13 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(content.items, key = { it.appId }) { item ->
-                                GameRow(item, prefs.sort.field, onClick = { onOpenGame(item.appId) })
+                                GameRow(
+                                    item = item,
+                                    sortField = prefs.sort.field,
+                                    onClick = { onOpenGame(item.appId) },
+                                    onToggleHidden = { viewModel.toggleHidden(item) },
+                                    modifier = Modifier.animateItem(),
+                                )
                             }
                         }
                     }

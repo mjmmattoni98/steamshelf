@@ -2,6 +2,7 @@ package dev.steamshelf.ui.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.steamshelf.R
 import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.SettingsStore
 import dev.steamshelf.model.Account
@@ -11,11 +12,14 @@ import dev.steamshelf.model.LibraryFilter
 import dev.steamshelf.model.LibraryPrefs
 import dev.steamshelf.model.LibraryQuery
 import dev.steamshelf.model.LibraryStats
+import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.SortField
 import dev.steamshelf.model.SortOption
 import dev.steamshelf.model.SyncStatus
 import dev.steamshelf.model.TagOption
 import dev.steamshelf.model.ViewMode
+import dev.steamshelf.ui.common.UiText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +38,26 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
+
+sealed interface LibraryFeedback {
+    val id: Long
+
+    data class VisibilityChanged(
+        override val id: Long,
+        val appId: Int,
+        val gameName: String,
+        val hidden: Boolean,
+        val previousStatus: PlayStatus?,
+    ) : LibraryFeedback
+
+    data class Error(
+        override val id: Long,
+        val message: UiText,
+    ) : LibraryFeedback
+}
 
 data class LibraryQueryKey(
     val filter: LibraryFilter = LibraryFilter(),
@@ -76,6 +100,11 @@ class LibraryViewModel(
     private val _prefs = MutableStateFlow<LibraryPrefs?>(null)
     val prefs: StateFlow<LibraryPrefs?> = _prefs.asStateFlow()
 
+    private val _feedback = MutableStateFlow<LibraryFeedback?>(null)
+    val feedback: StateFlow<LibraryFeedback?> = _feedback.asStateFlow()
+
+    private val feedbackIds = AtomicLong(0L)
+    private val mutationLock = Mutex()
     private var shownErrorId = 0L
 
     private val repoData = combine(
@@ -189,6 +218,53 @@ class LibraryViewModel(
     fun cancelSync() = repository.cancelSync()
 
     fun randomPick(): Int? = state.value.content.items.randomOrNull()?.appId
+
+    fun toggleHidden(item: GameItem) {
+        val target = if (item.hidden) null else PlayStatus.HIDDEN
+        val previous = item.status
+        viewModelScope.launch {
+            mutationLock.withLock {
+                try {
+                    repository.setPlayStatus(item.appId, target)
+                    _feedback.value = LibraryFeedback.VisibilityChanged(
+                        id = feedbackIds.incrementAndGet(),
+                        appId = item.appId,
+                        gameName = item.name,
+                        hidden = target == PlayStatus.HIDDEN,
+                        previousStatus = previous,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _feedback.value = LibraryFeedback.Error(
+                        id = feedbackIds.incrementAndGet(),
+                        message = UiText.Res(R.string.detail_save_failed, UiText.Error(e)),
+                    )
+                }
+            }
+        }
+    }
+
+    fun restorePlayStatus(appId: Int, status: PlayStatus?) {
+        viewModelScope.launch {
+            mutationLock.withLock {
+                try {
+                    repository.setPlayStatus(appId, status)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _feedback.value = LibraryFeedback.Error(
+                        id = feedbackIds.incrementAndGet(),
+                        message = UiText.Res(R.string.detail_save_failed, UiText.Error(e)),
+                    )
+                }
+            }
+        }
+    }
+
+    fun feedbackShown(id: Long) {
+        _feedback.update { if (it?.id == id) null else it }
+    }
 
     /** Returns true the first time a given sync error should be shown. */
     fun consumeError(id: Long): Boolean {

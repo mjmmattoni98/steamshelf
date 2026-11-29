@@ -35,8 +35,8 @@ fun FlowContent.steamImage(urls: List<String>, classes: String, alt: String = ""
 /** Where a game comes from when it isn't the user's own Steam copy: another platform, or Steam Family. */
 fun FlowContent.sourcePills(item: GameItem) {
     when {
-        item.familyShared -> pill("Family", "family", "users")
-        !item.source.isSteam -> pill(item.source.label, "neutral")
+        item.familyShared -> pill("Family", "family source-pill", "users")
+        !item.source.isSteam -> pill(item.source.label, "neutral source-pill")
     }
 }
 
@@ -84,9 +84,9 @@ fun FlowContent.hltbPill(hours: Double?, uncertain: Boolean) {
 fun FlowContent.statusPill(status: PlayStatus?) {
     when (status) {
         null -> Unit
-        PlayStatus.FINISHED -> pill(status.label, "finished", "flag")
-        PlayStatus.DROPPED -> pill(status.label, "muted", "block")
-        PlayStatus.HIDDEN -> pill(status.label, "muted", "eye-off")
+        PlayStatus.FINISHED -> pill(status.label, "finished status-pill", "flag")
+        PlayStatus.DROPPED -> pill(status.label, "muted status-pill", "block")
+        PlayStatus.HIDDEN -> pill(status.label, "muted status-pill", "eye-off")
     }
 }
 

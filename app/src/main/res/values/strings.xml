@@ -10,6 +10,7 @@
     <string name="save">Save</string>
     <string name="change">Change</string>
     <string name="clear">Clear</string>
+    <string name="undo">Undo</string>
     <string name="settings_title">Settings</string>
     <string name="joined_with_dot">%1$s · %2$s</string>
     <string name="unit_hours">%1$s h</string>
@@ -145,6 +146,10 @@
     <string name="subtitle_left">%1$s · %2$s left</string>
     <string name="subtitle_reviews">%1$s · %2$d%% positive</string>
     <string name="subtitle_recent">%1$s · %2$s last 2 weeks</string>
+    <string name="library_hide_game">Hide %1$s</string>
+    <string name="library_unhide_game">Unhide %1$s</string>
+    <string name="library_game_hidden">Hidden “%1$s”</string>
+    <string name="library_game_unhidden">Shown “%1$s”</string>
 
     <!-- Filters -->
     <string name="filters_reset_all">Reset all</string>
@@ -405,6 +410,7 @@
     <string name="lists_open_in_library">Open in library</string>
     <string name="lists_move_up">Move up</string>
     <string name="lists_move_down">Move down</string>
+    <string name="lists_drag_handle">Drag to reorder %1$s</string>
     <string name="lists_position">#%1$d of %2$d</string>
     <string name="lists_remove_game">Remove from list</string>
     <string name="lists_add_to_new">New list</string>

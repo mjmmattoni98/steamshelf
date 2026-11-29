@@ -34,14 +34,29 @@
 
   // ---- Toasts ----
 
-  function toast(message, kind = 'info') {
+  function toast(message, kind = 'info', action = null) {
     const box = $('#toasts');
     if (!box || !message) return;
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
-    el.textContent = message;
+    const text = document.createElement('span');
+    text.textContent = message;
+    el.append(text);
+    let timer = null;
+    if (action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action';
+      btn.textContent = action.label;
+      btn.addEventListener('click', () => {
+        clearTimeout(timer);
+        el.remove();
+        action.onClick();
+      });
+      el.append(btn);
+    }
     box.append(el);
-    setTimeout(() => el.remove(), kind === 'error' ? 8000 : 4500);
+    timer = setTimeout(() => el.remove(), kind === 'error' ? 8000 : action ? 6000 : 4500);
   }
 
   // Server responses can ask for a toast or to close the dialog through the HX-Trigger header.
@@ -103,6 +118,14 @@
   document.addEventListener('click', (e) => {
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
+
+    const hideBtn = target.closest('[data-game-hide]');
+    if (hideBtn) {
+      e.preventDefault();
+      handleGameHide(hideBtn);
+      return;
+    }
+
     const openBtn = target.closest('[data-filters-open]');
     if (openBtn) {
       filtersTrigger = openBtn;
@@ -191,6 +214,491 @@
   if (library?.dataset.url && location.pathname === '/' && !location.search) {
     history.replaceState(history.state, '', library.dataset.url);
   }
+
+  // ---- Quick hide / unhide in main library view ----
+
+  async function postGameStatus(appId, status) {
+    const res = await fetch(`/library/games/${encodeURIComponent(appId)}/status${location.search}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'application/json',
+        'HX-Request': 'true',
+      },
+      body: new URLSearchParams({ status: status || '' }),
+    });
+    if (res.status === 401) {
+      location.assign(res.headers.get('HX-Redirect') || '/login');
+      return null;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  function refreshLibraryResults() {
+    if (!$('#library')) return;
+    htmx.ajax('GET', location.pathname + location.search, {
+      target: '#results', select: '#results', swap: 'outerHTML',
+      headers: { 'X-SteamShelf-Refresh': '1' },
+    });
+  }
+
+  function decrementMoreOffset(list) {
+    const more = list?.querySelector('li.more[hx-get]');
+    if (!more) return;
+    const raw = more.getAttribute('hx-get');
+    if (!raw) return;
+    const url = new URL(raw, location.origin);
+    const offset = Number(url.searchParams.get('offset'));
+    if (!Number.isFinite(offset)) return;
+    url.searchParams.set('offset', String(Math.max(0, offset - 1)));
+    more.setAttribute('hx-get', url.pathname + url.search);
+    if (window.htmx?.process) htmx.process(more);
+  }
+
+  function updateCardHiddenState(btn, nowHidden, name) {
+    btn.disabled = false;
+    btn.dataset.hidden = String(nowHidden);
+    btn.title = nowHidden ? 'Unhide game' : 'Hide from library';
+    btn.setAttribute('aria-label', nowHidden ? `Unhide ${name}` : `Hide ${name} from library`);
+    const use = btn.querySelector('use');
+    if (use) use.setAttribute('href', nowHidden ? '#i-eye' : '#i-eye-off');
+
+    const card = btn.closest('.game-row, .game-cell');
+    const pills = card?.querySelector('.pills');
+    if (!pills) return;
+    pills.querySelectorAll('.status-pill').forEach((el) => el.remove());
+    if (nowHidden) {
+      const pill = document.createElement('span');
+      pill.className = 'pill muted status-pill';
+      pill.innerHTML = '<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye-off"/></svg><span>Hidden</span>';
+      const sourcePill = pills.querySelector('.source-pill');
+      pills.insertBefore(pill, sourcePill ? sourcePill.nextSibling : pills.firstChild);
+    }
+  }
+
+  async function handleGameHide(btn) {
+    if (btn.disabled) return;
+    const appId = btn.dataset.appId;
+    if (!appId) return;
+    const name = btn.dataset.gameName || 'Game';
+    const currentlyHidden = btn.dataset.hidden === 'true';
+    const nextStatus = currentlyHidden ? '' : 'hidden';
+    btn.disabled = true;
+
+    try {
+      const data = await postGameStatus(appId, nextStatus);
+      if (!data) return;
+
+      const stats = $('#results .stats');
+      if (stats) stats.textContent = data.statsLine;
+      const sheetCount = $('#sheet-count');
+      if (sheetCount) sheetCount.textContent = data.sheetCount;
+      const reviewChip = $('#results button[name="toggle"][value="hltb_review"] span');
+      if (reviewChip) {
+        reviewChip.textContent = data.reviewCount > 0
+          ? `Check HLTB matches · ${data.reviewCount}`
+          : 'Check HLTB matches';
+      }
+
+      if (!data.stillVisible) {
+        const li = btn.closest('li');
+        const ul = li?.closest('ul.games');
+        li?.remove();
+        decrementMoreOffset(ul);
+        const remaining = ul?.querySelectorAll('li:not(.more)').length ?? 0;
+        const more = ul?.querySelector('li.more');
+        if (data.itemCount === 0 || (remaining === 0 && !more)) {
+          refreshLibraryResults();
+        } else if (remaining === 0 && more && window.htmx?.trigger) {
+          htmx.trigger(more, 'revealed');
+        }
+      } else {
+        updateCardHiddenState(btn, data.status === 'hidden', name);
+      }
+
+      const prevStatus = data.previousStatus || '';
+      toast(
+        currentlyHidden ? `Shown "${name}".` : `Hidden "${name}".`,
+        'info',
+        {
+          label: 'Undo',
+          onClick: async () => {
+            try {
+              const undone = await postGameStatus(appId, prevStatus);
+              if (!undone) return;
+              refreshLibraryResults();
+              toast(currentlyHidden ? `Hidden "${name}".` : `Restored "${name}".`);
+            } catch {
+              toast("Couldn't undo that change.", 'error');
+            }
+          },
+        },
+      );
+    } catch {
+      btn.disabled = false;
+      toast("Couldn't update game status. Check your connection.", 'error');
+    }
+  }
+
+  // ---- Custom lists drag-and-drop reordering ----
+
+  const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const listItems = (list) => Array.from(list.children).filter((el) => el.classList.contains('custom-list-item'));
+  const listOrder = (list) => listItems(list).map((el) => el.dataset.appId);
+
+  function syncListMetadata(list) {
+    const items = listItems(list);
+    items.forEach((el, index) => {
+      const badge = el.querySelector('.list-rank');
+      if (badge) {
+        badge.textContent = String(index + 1);
+        badge.classList.toggle('top', index === 0);
+      }
+      const up = el.querySelector('[data-move-dir="up"]');
+      if (up) up.disabled = index === 0;
+      const down = el.querySelector('[data-move-dir="down"]');
+      if (down) down.disabled = index === items.length - 1;
+    });
+  }
+
+  function applyOrderToList(list, order) {
+    const byId = new Map(listItems(list).map((el) => [el.dataset.appId, el]));
+    order.forEach((id) => {
+      const node = byId.get(id);
+      if (node) list.append(node);
+    });
+    syncListMetadata(list);
+  }
+
+  const listSaves = new Map();
+
+  function persistListOrder(list, newOrder, previousOrder) {
+    const listId = list.dataset.listId || list.dataset.reorderUrl;
+    const url = list.dataset.reorderUrl;
+    if (!listId || !url) return;
+
+    let state = listSaves.get(listId);
+    if (!state) {
+      state = { inFlight: false, pending: null, confirmedOrder: previousOrder, list, url };
+      listSaves.set(listId, state);
+    }
+    state.list = list;
+    state.url = url;
+    state.pending = newOrder;
+    if (state.inFlight) return;
+
+    (async () => {
+      state.inFlight = true;
+      try {
+        while (state.pending) {
+          const order = state.pending;
+          state.pending = null;
+          const res = await fetch(state.url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'HX-Request': 'true',
+              'X-SteamShelf-Reorder': '1',
+            },
+            body: new URLSearchParams({ appIds: order.join(',') }),
+          });
+          if (res.status === 401) {
+            location.assign(res.headers.get('HX-Redirect') || '/login');
+            return;
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          state.confirmedOrder = order;
+        }
+      } catch {
+        state.pending = null;
+        if (state.list.isConnected && activeDrag?.list !== state.list) {
+          applyOrderToList(state.list, state.confirmedOrder);
+        }
+        toast("Couldn't save the new list order.", 'error');
+      } finally {
+        state.inFlight = false;
+        if (!state.pending) listSaves.delete(listId);
+      }
+    })();
+  }
+
+  let activeDrag = null;
+  let suppressClickItem = null;
+
+  document.addEventListener('click', (e) => {
+    if (suppressClickItem && e.target instanceof Element && suppressClickItem.contains(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClickItem = null;
+    }
+  }, true);
+
+  // Prevent native link/image ghost-drag inside reorderable custom lists.
+  document.addEventListener('dragstart', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    const list = target?.closest('.custom-list-games[data-reorder-url]');
+    if (list && listItems(list).length > 1) e.preventDefault();
+  });
+
+  function clearItemSettle(item) {
+    if (item._ssSettleTimer) {
+      clearTimeout(item._ssSettleTimer);
+      item._ssSettleTimer = 0;
+    }
+    item.style.transition = '';
+    item.style.transform = '';
+    item.classList.remove('dragging');
+  }
+
+  function updateDragPosition() {
+    if (!activeDrag || !activeDrag.active) return;
+    const { list, item, clientY, grabOffset, itemHeight } = activeDrag;
+    const listTop = list.getBoundingClientRect().top;
+    const minTop = listTop - 24;
+    const maxTop = listTop + list.offsetHeight - itemHeight + 24;
+    const desiredTop = Math.max(minTop, Math.min(maxTop, clientY - grabOffset));
+    const visualBottom = desiredTop + itemHeight;
+
+    let moved = false;
+    let beforeTops = null;
+    const recordBefore = () => {
+      if (beforeTops) return;
+      beforeTops = new Map();
+      for (const el of listItems(list)) {
+        if (el !== item) beforeTops.set(el, el.getBoundingClientRect().top);
+      }
+    };
+
+    while (true) {
+      const prev = item.previousElementSibling;
+      if (prev?.classList.contains('custom-list-item')) {
+        const prevCenter = listTop + prev.offsetTop + prev.offsetHeight / 2;
+        if (desiredTop < prevCenter) {
+          recordBefore();
+          list.insertBefore(item, prev);
+          moved = true;
+          continue;
+        }
+      }
+      const next = item.nextElementSibling;
+      if (next?.classList.contains('custom-list-item')) {
+        const nextCenter = listTop + next.offsetTop + next.offsetHeight / 2;
+        if (visualBottom > nextCenter) {
+          recordBefore();
+          list.insertBefore(item, next.nextElementSibling);
+          moved = true;
+          continue;
+        }
+      }
+      break;
+    }
+
+    if (moved) {
+      if (!reducedMotion() && beforeTops) {
+        const newListTop = list.getBoundingClientRect().top;
+        const toAnimate = [];
+        for (const [el, oldTop] of beforeTops) {
+          const dy = oldTop - (newListTop + el.offsetTop);
+          if (Math.abs(dy) > 0.5) {
+            el.style.transition = 'none';
+            el.style.transform = `translate3d(0, ${dy}px, 0)`;
+            toAnimate.push(el);
+          }
+        }
+        if (toAnimate.length > 0) {
+          void list.offsetHeight;
+          for (const el of toAnimate) {
+            el.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)';
+            el.style.transform = '';
+          }
+        }
+      }
+      syncListMetadata(list);
+    }
+
+    const naturalTop = list.getBoundingClientRect().top + item.offsetTop;
+    item.style.transform = `translate3d(0, ${desiredTop - naturalTop}px, 0)`;
+  }
+
+  function autoScrollTick() {
+    if (!activeDrag || !activeDrag.active) return;
+    const topZone = 112;
+    const bottomZone = window.innerHeight - 64;
+    const rect = activeDrag.list.getBoundingClientRect();
+    let delta = 0;
+    if (activeDrag.clientY < topZone && rect.top < topZone) {
+      delta = -Math.ceil(((topZone - activeDrag.clientY) / topZone) * 14);
+    } else if (activeDrag.clientY > bottomZone && rect.bottom > bottomZone) {
+      delta = Math.ceil(((activeDrag.clientY - bottomZone) / 64) * 14);
+    }
+    if (delta !== 0) {
+      const before = window.scrollY;
+      window.scrollBy(0, delta);
+      if (window.scrollY !== before) updateDragPosition();
+    }
+    activeDrag.rafId = requestAnimationFrame(autoScrollTick);
+  }
+
+  function activateDrag() {
+    if (!activeDrag || activeDrag.active) return;
+    activeDrag.active = true;
+    const { list, item } = activeDrag;
+    listItems(list).forEach((el) => {
+      if (el._ssSettleTimer) {
+        clearTimeout(el._ssSettleTimer);
+        el._ssSettleTimer = 0;
+      }
+      el.style.transition = '';
+      el.style.transform = '';
+      el.classList.remove('dragging');
+    });
+    const listTop = list.getBoundingClientRect().top;
+    activeDrag.grabOffset = activeDrag.startY - (listTop + item.offsetTop);
+    activeDrag.itemHeight = item.offsetHeight;
+    list.classList.add('is-dragging-list');
+    item.classList.add('dragging');
+    document.body.classList.add('is-dragging');
+    activeDrag.rafId = requestAnimationFrame(autoScrollTick);
+  }
+
+  function detachDragListeners() {
+    window.removeEventListener('pointermove', onDragMove);
+    window.removeEventListener('pointerup', onDragUp);
+    window.removeEventListener('pointercancel', onDragCancel);
+    window.removeEventListener('keydown', onDragKeyDown);
+    window.removeEventListener('blur', onDragCancel);
+  }
+
+  function finishDrag(cancelled) {
+    if (!activeDrag) return;
+    const drag = activeDrag;
+    activeDrag = null;
+    detachDragListeners();
+    if (drag.rafId) cancelAnimationFrame(drag.rafId);
+
+    if (!drag.active) return;
+    suppressClickItem = drag.item;
+    setTimeout(() => {
+      if (suppressClickItem === drag.item) suppressClickItem = null;
+    }, 0);
+    document.body.classList.remove('is-dragging');
+    drag.list.classList.remove('is-dragging-list');
+
+    if (cancelled || !drag.list.isConnected) {
+      listItems(drag.list).forEach((el) => {
+        el.style.transition = '';
+        el.style.transform = '';
+      });
+      drag.item.classList.remove('dragging');
+      if (drag.list.isConnected) {
+        drag.initialNodes.forEach((node) => drag.list.append(node));
+        syncListMetadata(drag.list);
+      }
+      return;
+    }
+
+    const item = drag.item;
+    if (!reducedMotion()) {
+      item.style.transition = 'transform 150ms cubic-bezier(0.2, 0, 0, 1)';
+      item.style.transform = '';
+      const cleanup = () => {
+        if (activeDrag?.item === item) return;
+        clearItemSettle(item);
+      };
+      item.addEventListener('transitionend', cleanup, { once: true });
+      item._ssSettleTimer = setTimeout(cleanup, 200);
+    } else {
+      clearItemSettle(item);
+    }
+
+    syncListMetadata(drag.list);
+    const newOrder = listOrder(drag.list);
+    if (newOrder.join(',') !== drag.initialOrder.join(',')) {
+      persistListOrder(drag.list, newOrder, drag.initialOrder);
+    }
+  }
+
+  function onDragMove(e) {
+    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+    activeDrag.clientY = e.clientY;
+    if (!activeDrag.active) {
+      const dx = e.clientX - activeDrag.startX;
+      const dy = e.clientY - activeDrag.startY;
+      const threshold = activeDrag.fromHandle ? 3 : 6;
+      if (Math.hypot(dx, dy) < threshold) return;
+      if (!activeDrag.fromHandle && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        finishDrag(false);
+        return;
+      }
+      activateDrag();
+    }
+    e.preventDefault();
+    updateDragPosition();
+  }
+
+  function onDragUp(e) {
+    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+    finishDrag(false);
+  }
+
+  function onDragCancel(e) {
+    if (!activeDrag) return;
+    if (e && 'pointerId' in e && e.pointerId !== activeDrag.pointerId) return;
+    finishDrag(true);
+  }
+
+  function onDragKeyDown(e) {
+    if (e.key === 'Escape' && activeDrag) {
+      e.preventDefault();
+      finishDrag(true);
+    }
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (activeDrag || !e.isPrimary) return;
+    if (e.pointerType === 'mouse' && (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+    const item = target.closest('.custom-list-item');
+    const list = item?.closest('.custom-list-games[data-reorder-url]');
+    if (!item || !list || listItems(list).length < 2) return;
+
+    const fromHandle = Boolean(target.closest('.drag-handle'));
+    if (!fromHandle) {
+      if (e.pointerType !== 'mouse') return;
+      if (target.closest('.list-item-actions, button, input, select, textarea')) return;
+    } else {
+      e.preventDefault();
+    }
+
+    activeDrag = {
+      list,
+      item,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientY: e.clientY,
+      fromHandle,
+      active: false,
+      grabOffset: 0,
+      itemHeight: 0,
+      initialOrder: listOrder(list),
+      initialNodes: listItems(list),
+      rafId: 0,
+    };
+    window.addEventListener('pointermove', onDragMove, { passive: false });
+    window.addEventListener('pointerup', onDragUp);
+    window.addEventListener('pointercancel', onDragCancel);
+    window.addEventListener('keydown', onDragKeyDown);
+    window.addEventListener('blur', onDragCancel);
+  });
+
+  document.body.addEventListener('htmx:afterSwap', (e) => {
+    if (e.detail.target?.id === 'lists') {
+      if (activeDrag && !activeDrag.list.isConnected) finishDrag(true);
+    }
+  });
 
   // ---- Live sync status (server-sent events) ----
 

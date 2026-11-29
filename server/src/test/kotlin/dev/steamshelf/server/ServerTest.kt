@@ -12,6 +12,7 @@ import dev.steamshelf.data.server.ListEntryOverride
 import dev.steamshelf.data.server.ListOverride
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.ReorderListRequest
 import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.model.Account
@@ -547,7 +548,33 @@ class ServerTest {
         val listsHtml = web.get("/lists").bodyAsText()
         assertTrue(listsHtml.contains("list-rank top"))
         assertTrue(listsHtml.contains("list-thumb"))
+        assertTrue(listsHtml.contains("drag-handle"))
+        assertTrue(listsHtml.contains("""data-reorder-url="/lists/$listId/reorder""""))
         assertTrue(listsHtml.contains("""href="/lists" class="icon-btn active" aria-current="page""""))
+
+        // Drag-and-drop reorder endpoint (silent 204 for X-SteamShelf-Reorder, HTML otherwise) and CSRF guard.
+        assertEquals(
+            HttpStatusCode.Forbidden,
+            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "620,367520") }) {
+                header(HttpHeaders.Origin, "https://evil.example")
+            }.status,
+        )
+        assertEquals(
+            HttpStatusCode.NoContent,
+            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "620,367520") }) {
+                header("X-SteamShelf-Reorder", "1")
+            }.status,
+        )
+        assertEquals(listOf(620, 367520), container.repository.lists.value.single().appIds)
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "not-an-id") }).status,
+        )
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "367520,620") }).status,
+        )
+        assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
 
         assertEquals(
             HttpStatusCode.OK,
@@ -614,6 +641,16 @@ class ServerTest {
             }.status,
         )
 
+        assertEquals(
+            HttpStatusCode.OK,
+            api.post("/api/v1/lists/${weekend.id}/reorder") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(container.json.encodeToString(ReorderListRequest.serializer(), ReorderListRequest(listOf(1145360, 620))))
+            }.status,
+        )
+        assertEquals(listOf(1145360, 620), container.repository.lists.value.single { it.id == weekend.id }.appIds)
+
         val renamed = api.put("/api/v1/lists/${weekend.id}") {
             header(HttpHeaders.Authorization, "Bearer $token")
             contentType(ContentType.Application.Json)
@@ -648,5 +685,77 @@ class ServerTest {
             api.delete("/api/v1/lists/${weekend.id}") { header(HttpHeaders.Authorization, "Bearer $token") }.status,
         )
         assertFalse(container.repository.lists.value.any { it.id == weekend.id })
+    }
+
+    @Test
+    fun `games can be hidden and restored directly from the main library view`() = app {
+        val web = browser()
+        web.setUpOwner()
+
+        // Both list and grid views expose hide controls.
+        val listHtml = web.get("/").bodyAsText()
+        assertTrue(listHtml.contains("data-game-hide"))
+        assertTrue(listHtml.contains("""data-app-id="367520""""))
+        val gridHtml = web.get("/?view=grid").bodyAsText()
+        assertTrue(gridHtml.contains("data-game-hide"))
+
+        // Set a non-default status first so we can verify previousStatus is returned for Undo.
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/games/367520/status", parameters { append("status", "finished") }).status,
+        )
+
+        // Cross-site POSTs are refused.
+        assertEquals(
+            HttpStatusCode.Forbidden,
+            web.submitForm("/library/games/367520/status", parameters { append("status", "hidden") }) {
+                header(HttpHeaders.Origin, "https://evil.example")
+                header(HttpHeaders.Accept, "application/json")
+            }.status,
+        )
+
+        // Hide Hollow Knight from main view: stillVisible=false, count drops from 3 to 2, previousStatus="finished".
+        val hideRes = web.submitForm("/library/games/367520/status", parameters { append("status", "hidden") }) {
+            header(HttpHeaders.Accept, "application/json")
+        }
+        assertEquals(HttpStatusCode.OK, hideRes.status)
+        val hideBody = hideRes.bodyAsText()
+        assertTrue(hideBody, hideBody.contains(""""status":"hidden""""))
+        assertTrue(hideBody, hideBody.contains(""""previousStatus":"finished""""))
+        assertTrue(hideBody, hideBody.contains(""""stillVisible":false"""))
+        assertTrue(hideBody, hideBody.contains(""""itemCount":2"""))
+        assertTrue(hideBody, hideBody.contains("2 games"))
+        assertEquals(PlayStatus.HIDDEN, container.repository.items.first().single { it.appId == 367520 }.status)
+        assertFalse(web.get("/").bodyAsText().contains("Hollow Knight"))
+
+        // With showHidden enabled, unhiding keeps the game visible and clears HIDDEN status.
+        val hiddenView = web.get("/?hidden=1").bodyAsText()
+        assertTrue(hiddenView.contains("Hollow Knight"))
+        assertTrue(hiddenView.contains("""data-hidden="true""""))
+        val unhideRes = web.submitForm("/library/games/367520/status?hidden=1", parameters { append("status", "") }) {
+            header(HttpHeaders.Accept, "application/json")
+        }
+        assertEquals(HttpStatusCode.OK, unhideRes.status)
+        val unhideBody = unhideRes.bodyAsText()
+        assertTrue(unhideBody, unhideBody.contains(""""previousStatus":"hidden""""))
+        assertTrue(unhideBody, unhideBody.contains(""""stillVisible":true"""))
+        assertEquals(null, container.repository.items.first().single { it.appId == 367520 }.status)
+
+        // Undo restores the previous status, and invalid inputs return 400 / 404.
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/library/games/367520/status", parameters { append("status", "finished") }) {
+                header(HttpHeaders.Accept, "application/json")
+            }.status,
+        )
+        assertEquals(PlayStatus.FINISHED, container.repository.items.first().single { it.appId == 367520 }.status)
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            web.submitForm("/library/games/367520/status", parameters { append("status", "bogus") }).status,
+        )
+        assertEquals(
+            HttpStatusCode.NotFound,
+            web.submitForm("/library/games/999999/status", parameters { append("status", "hidden") }).status,
+        )
     }
 }

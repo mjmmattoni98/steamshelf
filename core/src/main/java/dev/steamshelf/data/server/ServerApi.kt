@@ -71,6 +71,9 @@ data class UpdateListRequest(
 @Serializable
 data class MoveGameRequest(val delta: Int)
 
+@Serializable
+data class ReorderListRequest(val appIds: List<Int>)
+
 /** A short-lived Steam sign-in token the server uses once to fetch the Steam Family library. */
 @Serializable
 data class FamilyImportRequest(val accessToken: String)
@@ -276,6 +279,17 @@ class ServerApi(
             .addPathSegment("games")
             .addPathSegment(appId.toString())
             .addPathSegment("move")
+            .build()
+        val request = authorizedRequest(connection, url).post(body).build()
+        return executeJson(request, GameList.serializer())
+    }
+
+    suspend fun reorderListGames(connection: ServerConnection, listId: String, appIds: List<Int>): GameList {
+        val body = json.encodeToString(ReorderListRequest.serializer(), ReorderListRequest(appIds))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val url = endpoint(connection, "api/v1/lists").newBuilder()
+            .addPathSegment(listId)
+            .addPathSegment("reorder")
             .build()
         val request = authorizedRequest(connection, url).post(body).build()
         return executeJson(request, GameList.serializer())

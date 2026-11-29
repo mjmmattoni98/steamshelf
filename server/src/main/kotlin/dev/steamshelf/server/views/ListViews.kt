@@ -56,7 +56,7 @@ fun HTML.listsPage(lists: List<ListCardModel>, chrome: PageChrome, createError: 
             }
             h1 { +"Custom lists" }
             p("hint") {
-                +"Create prioritized lists of the games you want to play next. Reorder them anytime or filter your library by any list."
+                +"Create prioritized lists of the games you want to play next. Drag games to reorder them anytime or filter your library by any list."
             }
 
             section("card") {
@@ -135,8 +135,19 @@ private fun FlowContent.listCard(model: ListCardModel) {
             p("hint") { +"No games in this list yet. Add one below or from any game's page." }
         } else {
             ol("custom-list-games") {
+                attributes["data-list-id"] = list.id
+                attributes["data-reorder-url"] = "/lists/${list.id}/reorder"
+                val canReorder = model.items.size > 1
                 model.items.forEachIndexed { index, item ->
                     li("custom-list-item") {
+                        attributes["data-app-id"] = item.appId.toString()
+                        if (canReorder) {
+                            span("drag-handle") {
+                                attributes["title"] = "Drag to reorder"
+                                attributes["aria-hidden"] = "true"
+                                icon("grip")
+                            }
+                        }
                         a(href = "/games/${item.appId}", classes = "list-game-link") {
                             div("list-thumb") {
                                 steamImage(item.headerUrls, "list-art")
@@ -160,6 +171,7 @@ private fun FlowContent.listCard(model: ListCardModel) {
                                 listsTarget()
                                 input(type = InputType.hidden, name = "dir") { value = "up" }
                                 button(type = ButtonType.submit, classes = "icon-btn small") {
+                                    attributes["data-move-dir"] = "up"
                                     if (index == 0) attributes["disabled"] = "disabled"
                                     attributes["title"] = "Move up"
                                     attributes["aria-label"] = "Move ${item.name} up"
@@ -171,6 +183,7 @@ private fun FlowContent.listCard(model: ListCardModel) {
                                 listsTarget()
                                 input(type = InputType.hidden, name = "dir") { value = "down" }
                                 button(type = ButtonType.submit, classes = "icon-btn small") {
+                                    attributes["data-move-dir"] = "down"
                                     if (index == model.items.lastIndex) attributes["disabled"] = "disabled"
                                     attributes["title"] = "Move down"
                                     attributes["aria-label"] = "Move ${item.name} down"
