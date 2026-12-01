@@ -4,23 +4,31 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.protondb.ProtonDbApi
+import dev.steamshelf.data.server.CustomTitleResponse
+import dev.steamshelf.data.server.CustomTitleUpdate
 import dev.steamshelf.data.server.GameDetailsResponse
 import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbResponse
 import dev.steamshelf.data.server.HltbUpdate
+import dev.steamshelf.data.server.ImportedGameOverride
 import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.PlayStatusUpdate
 import dev.steamshelf.data.server.RemoteAccount
 import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.server.ServerApiException
 import dev.steamshelf.data.server.ServerUrl
+import dev.steamshelf.data.server.SteamMatchAction
+import dev.steamshelf.data.server.SteamMatchUpdate
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.PlayStatus
+import dev.steamshelf.model.ProtonInfo
+import dev.steamshelf.model.ProtonTier
 import dev.steamshelf.model.StoreInfo
 import dev.steamshelf.model.SyncProblem
 import kotlinx.coroutines.CancellationException
@@ -398,6 +406,199 @@ class ServerSyncTest {
         assertEquals("tok-2", settings.serverConnection.first()?.token)
         assertEquals(PlayStatus.FINISHED, serverStatus)
         assertEquals(PlayStatus.FINISHED, repo.items.first().single { it.appId == 10 }.status)
+    }
+
+    @Test
+    fun `connected client searches Steam, updates Steam match and sets alternative title through server API`() = runTest {
+        val importedId = -101
+        val matchStore = StoreInfo(
+            appId = 2840770,
+            fetchedAt = now,
+            found = true,
+            headerImage = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2840770/header.jpg",
+        )
+        val match = SteamStoreMatch(2840770, "Avatar: Frontiers of Pandora", matchStore)
+        val snapshot = LibrarySnapshot(
+            account = RemoteAccount(steamId = "76561198000000001", personaName = "PiPlayer"),
+            games = listOf(
+                OwnedGame(appId = 10, name = "Hollow Knight"),
+                OwnedGame(appId = importedId, name = "AFOP", source = LibrarySource.UBISOFT_CONNECT, playtimeKnown = false),
+            ),
+        )
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.target == "/api/v1/library" ->
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), snapshot))
+                request.method == "GET" && request.target.startsWith("/api/v1/steam/search") ->
+                    MockResponse(code = 200, body = testJson.encodeToString(ListSerializer(SteamStoreMatch.serializer()), listOf(match)))
+                request.method == "PUT" && request.target == "/api/v1/games/$importedId/steam" -> {
+                    val body = testJson.decodeFromString(SteamMatchUpdate.serializer(), request.body!!.utf8())
+                    val response = when (body.action) {
+                        SteamMatchAction.PICK -> GameDetailsResponse(
+                            store = matchStore.copy(appId = importedId, steamAppId = 2840770, manual = true),
+                            proton = ProtonInfo(appId = importedId, fetchedAt = now, tier = ProtonTier.GOLD, total = 50),
+                        )
+                        SteamMatchAction.NONE -> GameDetailsResponse(
+                            store = StoreInfo(appId = importedId, fetchedAt = now, found = false, manual = true),
+                            proton = null,
+                        )
+                        SteamMatchAction.AUTO -> GameDetailsResponse(
+                            store = StoreInfo(appId = importedId, fetchedAt = now, found = false),
+                            proton = null,
+                        )
+                    }
+                    MockResponse(code = 200, body = testJson.encodeToString(GameDetailsResponse.serializer(), response))
+                }
+                request.method == "PUT" && request.target == "/api/v1/games/$importedId/title" -> {
+                    val body = testJson.decodeFromString(CustomTitleUpdate.serializer(), request.body!!.utf8())
+                    val response = CustomTitleResponse(
+                        customTitle = body.title,
+                        store = if (body.title != null) matchStore.copy(appId = importedId, steamAppId = 2840770) else StoreInfo(importedId, now, found = false),
+                        proton = if (body.title != null) ProtonInfo(importedId, now, tier = ProtonTier.GOLD, total = 50) else null,
+                        hltb = if (body.title != null) HltbInfo(importedId, now, hltbId = 99, name = body.title, mainSeconds = 79_200) else HltbInfo(importedId, now),
+                    )
+                    MockResponse(code = 200, body = testJson.encodeToString(CustomTitleResponse.serializer(), response))
+                }
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        val repo = newRepository()
+        repo.connectToServer(server.url("").toString().trimEnd('/'), "tok")
+
+        val results = repo.searchSteam("Avatar")
+        assertEquals(listOf(2840770), results.map { it.appId })
+
+        repo.setSteamMatch(importedId, results.single())
+        var item = repo.items.first().single { it.appId == importedId }
+        assertEquals(2840770, item.steamAppId)
+        assertTrue(item.store?.manual == true)
+        assertEquals(ProtonTier.GOLD, item.protonTier)
+
+        repo.setNoSteamMatch(importedId)
+        item = repo.items.first().single { it.appId == importedId }
+        assertNull(item.steamAppId)
+        assertNull(item.proton)
+
+        repo.setCustomTitle(importedId, "Avatar: Frontiers of Pandora")
+        item = repo.items.first().single { it.appId == importedId }
+        assertEquals("Avatar: Frontiers of Pandora", item.name)
+        assertEquals("AFOP", item.originalName)
+        assertEquals(2840770, item.steamAppId)
+        assertEquals(ProtonTier.GOLD, item.protonTier)
+        assertEquals("Avatar: Frontiers of Pandora", item.hltb?.name)
+    }
+
+    @Test
+    fun `mergeUserOverrides preserves existing server custom titles and manual Steam matches while adding missing ones`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "PiUser", null, null))
+        settings.setLastLibrarySync(now)
+        cacheDir.mkdirs()
+        cacheDir.resolve("games.json").writeText(
+            testJson.encodeToString(ListSerializer(OwnedGame.serializer()), listOf(OwnedGame(10, "Hollow Knight"))),
+        )
+        val repo = newRepository()
+        repo.awaitLoaded()
+        repo.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP\nAC3")
+        val byName = repo.items.first().associateBy { it.originalName }
+        val afop = byName.getValue("AFOP")
+        val ac3 = byName.getValue("AC3")
+
+        // Server already has a custom title for AC3; incoming mobile override has both AFOP and AC3.
+        repo.setCustomTitle(ac3.appId, "Assassin's Creed III (Server)")
+        val merged = repo.mergeUserOverrides(
+            UserOverridesImport(
+                imported = listOf(
+                    ImportedGameOverride(
+                        source = LibrarySource.UBISOFT_CONNECT,
+                        name = "AFOP",
+                        customTitle = "Avatar: Frontiers of Pandora",
+                        store = StoreInfo(appId = -999, fetchedAt = now, found = true, steamAppId = 2840770, manual = true),
+                    ),
+                    ImportedGameOverride(
+                        source = LibrarySource.UBISOFT_CONNECT,
+                        name = "AC3",
+                        customTitle = "Assassin's Creed III (Mobile)",
+                    ),
+                ),
+            ),
+        )
+        assertTrue(merged)
+        val updatedAfop = repo.items.first().single { it.appId == afop.appId }
+        val updatedAc3 = repo.items.first().single { it.appId == ac3.appId }
+        assertEquals("Avatar: Frontiers of Pandora", updatedAfop.name)
+        assertEquals(2840770, updatedAfop.steamAppId)
+        assertTrue(updatedAfop.store?.manual == true)
+        assertEquals("Assassin's Creed III (Server)", updatedAc3.name)
+    }
+
+    @Test
+    fun `mergeUserOverrides rematches existing automatic Steam and HLTB entries for newly accepted alternative titles`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "PiUser", null, null))
+        settings.setLastLibrarySync(now)
+        cacheDir.mkdirs()
+        cacheDir.resolve("games.json").writeText(
+            testJson.encodeToString(ListSerializer(OwnedGame.serializer()), listOf(OwnedGame(10, "Hollow Knight"))),
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                "/IStoreQueryService/SearchSuggestions/v1/" -> MockResponse(
+                    code = 200,
+                    body = """{"response":{"store_items":[{"item_type":0,"id":2840770,"appid":2840770,"name":"Avatar: Frontiers of Pandora","type":0,"success":1,"assets":{"asset_url_format":"steam/apps/2840770/${'$'}{FILENAME}","header":"header.jpg"}}]}}""",
+                )
+                "/api/v1/reports/summaries/2840770.json" -> MockResponse(
+                    code = 200,
+                    body = """{"tier":"gold","total":12,"confidence":"good"}""",
+                )
+                "/api/search/site/init" -> MockResponse(code = 200, body = """{"token":"t"}""")
+                "/api/search/site" -> MockResponse(
+                    code = 200,
+                    body = """{"data":[{"game_id":555,"game_name":"Avatar: Frontiers of Pandora","game_image":"avatar.jpg","comp_main":79200}]}""",
+                )
+                else -> MockResponse(code = 404)
+            }
+        }
+        val seedRepo = newRepository()
+        seedRepo.awaitLoaded()
+        seedRepo.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP")
+        val afopId = seedRepo.items.first().single { it.originalName == "AFOP" }.appId
+        // Pre-populate stale automatic Steam + HLTB entries on the server before migration.
+        cacheDir.resolve("store.json").writeText(
+            testJson.encodeToString(
+                ListSerializer(StoreInfo.serializer()),
+                listOf(StoreInfo(appId = afopId, fetchedAt = now, found = true, steamAppId = 999, manual = false)),
+            ),
+        )
+        cacheDir.resolve("hltb.json").writeText(
+            testJson.encodeToString(
+                ListSerializer(HltbInfo.serializer()),
+                listOf(HltbInfo(appId = afopId, fetchedAt = now, hltbId = 111, name = "Wrong Game", mainSeconds = 3600, manual = false)),
+            ),
+        )
+        val repo = newRepository()
+        repo.awaitLoaded()
+        assertEquals(999, repo.items.first().single { it.appId == afopId }.steamAppId)
+
+        assertTrue(
+            repo.mergeUserOverrides(
+                UserOverridesImport(
+                    imported = listOf(
+                        ImportedGameOverride(
+                            source = LibrarySource.UBISOFT_CONNECT,
+                            name = "AFOP",
+                            customTitle = "Avatar: Frontiers of Pandora",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val migrated = repo.items.first().single { it.appId == afopId }
+        assertEquals("Avatar: Frontiers of Pandora", migrated.name)
+        assertEquals(2840770, migrated.steamAppId)
+        assertEquals(ProtonTier.GOLD, migrated.protonTier)
+        assertEquals("Avatar: Frontiers of Pandora", migrated.hltb?.name)
     }
 
     private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(

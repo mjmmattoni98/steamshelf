@@ -48,6 +48,8 @@ data class StoreInfo(
     val language: String? = null,
     /** Matched Steam AppID when [appId] is a negative local ID for an imported game; null for Steam games or misses. */
     val steamAppId: Int? = null,
+    /** True when the user picked or rejected this Steam match by hand; never overwritten automatically. */
+    val manual: Boolean = false,
 )
 
 enum class DeckCompat(val code: Int) {
@@ -179,6 +181,26 @@ data class GameList(
             }
             return cleaned
         }
+    }
+}
+
+/** Validation for user-supplied alternative titles on imported non-Steam games. */
+object CustomTitle {
+    const val MAX_LENGTH = 200
+    private val SPACES = Regex("\\s+")
+
+    /** Normalizes an optional alternative title; blank input returns null (meaning clear override). */
+    fun normalize(raw: String?): String? {
+        if (raw == null) return null
+        require(raw.none { it.isISOControl() && it != '\t' }) {
+            "Alternative title must be a single line of at most $MAX_LENGTH characters."
+        }
+        val cleaned = raw.trim().replace(SPACES, " ")
+        if (cleaned.isEmpty()) return null
+        require(cleaned.length <= MAX_LENGTH) {
+            "Alternative title must be at most $MAX_LENGTH characters."
+        }
+        return cleaned
     }
 }
 

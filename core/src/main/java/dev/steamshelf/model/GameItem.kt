@@ -15,12 +15,25 @@ data class GameItem(
     val hltb: HltbInfo?,
     /** The user's own status; null means automatic (derived from playtime). */
     val status: PlayStatus? = null,
+    /** User-supplied alternative title for an imported game; null uses [OwnedGame.name]. */
+    val customTitle: String? = null,
 ) {
     val appId: Int get() = game.appId
-    val name: String get() = game.name
+    val originalName: String get() = game.name
+    val name: String get() = customTitle?.takeIf { it.isNotBlank() } ?: game.name
     val source: LibrarySource get() = game.source
     val familyShared: Boolean get() = game.familyShared
-    val searchKey: String = TextNormalizer.normalize(game.name)
+    val searchKey: String = buildString {
+        val primary = TextNormalizer.normalize(name)
+        append(primary)
+        if (!customTitle.isNullOrBlank()) {
+            val orig = TextNormalizer.normalize(game.name)
+            if (orig.isNotEmpty() && orig != primary) {
+                append(' ')
+                append(orig)
+            }
+        }
+    }
 
     val playtimeHours: Double = game.playtimeForever / 60.0
 

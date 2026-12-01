@@ -7,6 +7,9 @@ import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.hltb.HltbRateLimitedException
+import dev.steamshelf.data.steam.SteamApiException
+import dev.steamshelf.data.steam.SteamMatcher
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.PlayStatus
@@ -32,6 +35,13 @@ data class MatchSearchState(
     val query: String,
     val searching: Boolean = false,
     val results: List<HltbGame> = emptyList(),
+    val error: UiText? = null,
+)
+
+data class SteamMatchSearchState(
+    val query: String,
+    val searching: Boolean = false,
+    val results: List<SteamStoreMatch> = emptyList(),
     val error: UiText? = null,
 )
 
@@ -86,10 +96,17 @@ class GameDetailViewModel(
     private val _matchSearch = MutableStateFlow<MatchSearchState?>(null)
     val matchSearch: StateFlow<MatchSearchState?> = _matchSearch.asStateFlow()
 
+    private val _steamSearch = MutableStateFlow<SteamMatchSearchState?>(null)
+    val steamSearch: StateFlow<SteamMatchSearchState?> = _steamSearch.asStateFlow()
+
+    private val _titleBusy = MutableStateFlow(false)
+    val titleBusy: StateFlow<Boolean> = _titleBusy.asStateFlow()
+
     private val _error = MutableStateFlow<UiText?>(null)
     val error: StateFlow<UiText?> = _error.asStateFlow()
 
     private var searchJob: Job? = null
+    private var steamSearchJob: Job? = null
     private val mutationLock = Mutex()
 
     init {
@@ -156,6 +173,118 @@ class GameDetailViewModel(
     fun pick(match: HltbGame) {
         closeMatchDialog()
         mutate { repository.setHltbMatch(appId, match) }
+    }
+
+    fun openSteamMatchDialog() {
+        val item = (loadState.value as? GameLoadState.Ready)?.item ?: return
+        if (item.source.isSteam) return
+        val queries = SteamMatcher.searchQueries(item.name).ifEmpty { listOf(item.name) }
+        _steamSearch.value = SteamMatchSearchState(queries.first())
+        steamSearchJob?.cancel()
+        steamSearchJob = viewModelScope.launch {
+            for (query in queries) {
+                _steamSearch.update { it?.copy(query = query) }
+                runSteamSearch(query)
+                val current = _steamSearch.value ?: return@launch
+                if (current.results.isNotEmpty() || current.error != null) return@launch
+            }
+        }
+    }
+
+    fun closeSteamMatchDialog() {
+        steamSearchJob?.cancel()
+        _steamSearch.value = null
+    }
+
+    fun onSteamQueryChange(query: String) {
+        steamSearchJob?.cancel()
+        if (query.isBlank()) {
+            _steamSearch.update { it?.copy(query = query, searching = false, results = emptyList(), error = null) }
+            return
+        }
+        _steamSearch.update { it?.copy(query = query, searching = true, error = null) }
+        steamSearchJob = viewModelScope.launch {
+            delay(450)
+            runSteamSearch(query)
+        }
+    }
+
+    fun searchSteam(query: String) {
+        steamSearchJob?.cancel()
+        steamSearchJob = viewModelScope.launch { runSteamSearch(query) }
+    }
+
+    private suspend fun runSteamSearch(query: String) {
+        if (query.isBlank()) return
+        _steamSearch.update { it?.copy(searching = true, error = null) }
+        try {
+            val results = repository.searchSteam(query)
+            _steamSearch.update { it?.copy(searching = false, results = results) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SteamApiException) {
+            _steamSearch.update { it?.copy(searching = false, error = UiText.Error(e)) }
+        } catch (e: Exception) {
+            _steamSearch.update { it?.copy(searching = false, error = UiText.Res(R.string.match_search_failed, UiText.Error(e))) }
+        }
+    }
+
+    fun pickSteam(match: SteamStoreMatch) {
+        closeSteamMatchDialog()
+        viewModelScope.launch {
+            mutationLock.withLock {
+                _loading.value = true
+                try {
+                    repository.setSteamMatch(appId, match)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _error.value = UiText.Res(R.string.detail_save_failed, UiText.Error(e))
+                } finally {
+                    _loading.value = false
+                }
+            }
+        }
+    }
+
+    fun pickNoSteamMatch() {
+        closeSteamMatchDialog()
+        mutate { repository.setNoSteamMatch(appId) }
+    }
+
+    fun autoMatchSteam() {
+        closeSteamMatchDialog()
+        viewModelScope.launch {
+            mutationLock.withLock {
+                _loading.value = true
+                try {
+                    repository.rematchSteam(appId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _error.value = UiText.Res(R.string.detail_save_failed, UiText.Error(e))
+                } finally {
+                    _loading.value = false
+                }
+            }
+        }
+    }
+
+    fun saveCustomTitle(rawTitle: String?) {
+        viewModelScope.launch {
+            mutationLock.withLock {
+                _titleBusy.value = true
+                try {
+                    repository.setCustomTitle(appId, rawTitle)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _error.value = UiText.Res(R.string.detail_save_failed, UiText.Error(e))
+                } finally {
+                    _titleBusy.value = false
+                }
+            }
+        }
     }
 
     /** The automatic match is right: stop flagging it and never replace it. */

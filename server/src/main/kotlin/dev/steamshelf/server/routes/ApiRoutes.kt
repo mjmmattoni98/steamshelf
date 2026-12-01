@@ -3,6 +3,8 @@ package dev.steamshelf.server.routes
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.server.CreateListRequest
+import dev.steamshelf.data.server.CustomTitleResponse
+import dev.steamshelf.data.server.CustomTitleUpdate
 import dev.steamshelf.data.server.FamilyImportRequest
 import dev.steamshelf.data.server.GameDetailsResponse
 import dev.steamshelf.data.server.HltbAction
@@ -12,9 +14,12 @@ import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
 import dev.steamshelf.data.server.ReorderListRequest
+import dev.steamshelf.data.server.SteamMatchAction
+import dev.steamshelf.data.server.SteamMatchUpdate
 import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApiException
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameList
 import dev.steamshelf.server.userMessage
 import dev.steamshelf.server.ServerContainer
@@ -92,6 +97,79 @@ fun Route.apiRoutes(container: ServerContainer) {
                 return@get call.respond(HttpStatusCode.TooManyRequests)
             }
             call.respondJson(json, ListSerializer(HltbGame.serializer()), results)
+        }
+
+        get("/steam/search") {
+            val query = call.request.queryParameters["q"]?.trim().orEmpty()
+            if (query.isEmpty()) {
+                return@get call.respondJson(json, ListSerializer(SteamStoreMatch.serializer()), emptyList())
+            }
+            val results = try {
+                repository.searchSteam(query)
+            } catch (e: SteamApiException) {
+                val status = if (e.reason == SteamApiException.Reason.RATE_LIMITED) {
+                    HttpStatusCode.TooManyRequests
+                } else {
+                    HttpStatusCode.BadGateway
+                }
+                return@get call.respondText(e.userMessage(), status = status)
+            }
+            call.respondJson(json, ListSerializer(SteamStoreMatch.serializer()), results)
+        }
+
+        put("/games/{appId}/steam") {
+            val appId = call.parameters["appId"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
+            val item = details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
+            if (item.source.isSteam) {
+                return@put call.respondText("Steam games already have a fixed Steam AppID.", status = HttpStatusCode.BadRequest)
+            }
+            val body = call.receiveJson(json, SteamMatchUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
+            try {
+                when (body.action) {
+                    SteamMatchAction.NONE -> repository.setNoSteamMatch(appId)
+                    SteamMatchAction.AUTO -> repository.rematchSteam(appId)
+                    SteamMatchAction.PICK -> {
+                        val match = body.match?.takeIf { it.appId > 0 }
+                            ?: return@put call.respond(HttpStatusCode.BadRequest)
+                        repository.setSteamMatch(appId, match)
+                    }
+                }
+            } catch (e: SteamApiException) {
+                val status = if (e.reason == SteamApiException.Reason.RATE_LIMITED) {
+                    HttpStatusCode.TooManyRequests
+                } else {
+                    HttpStatusCode.BadGateway
+                }
+                return@put call.respondText(e.userMessage(), status = status)
+            } catch (e: IllegalArgumentException) {
+                return@put call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
+            }
+            val updated = details.item(appId)
+            call.respondJson(
+                json,
+                GameDetailsResponse.serializer(),
+                GameDetailsResponse(updated?.store, updated?.proton, updated?.hltb),
+            )
+        }
+
+        put("/games/{appId}/title") {
+            val appId = call.parameters["appId"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
+            val item = details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
+            if (item.source.isSteam) {
+                return@put call.respondText("Alternative titles are only supported for imported games.", status = HttpStatusCode.BadRequest)
+            }
+            val body = call.receiveJson(json, CustomTitleUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
+            try {
+                repository.setCustomTitle(appId, body.title)
+            } catch (e: IllegalArgumentException) {
+                return@put call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
+            }
+            val updated = details.item(appId)
+            call.respondJson(
+                json,
+                CustomTitleResponse.serializer(),
+                CustomTitleResponse(updated?.customTitle, updated?.store, updated?.proton, updated?.hltb),
+            )
         }
 
         post("/games/{appId}/ensure-details") {

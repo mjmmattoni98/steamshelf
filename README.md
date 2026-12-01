@@ -9,7 +9,9 @@ An Android app, and a web app you host yourself, for browsing your Steam library
 - **Other game libraries**: import Ubisoft Connect, GOG, Epic Games, EA, Battle.net, PlayStation and
   Nintendo Switch into the same library. Imported games are automatically matched against Steam for
   artwork, store metadata, Steam Deck status and ProtonDB ratings (falling back to HowLongToBeat
-  artwork for titles not on Steam), alongside HowLongToBeat times and custom game statuses.
+  artwork for titles not on Steam), alongside HowLongToBeat times and custom game statuses. If an
+  imported title is abbreviated or misses a match, you can search Steam manually or set an alternative
+  title on the game page to re-match artwork, ProtonDB and HowLongToBeat automatically.
 - **Library**: list or grid of every game you own, with playtime, last played, ProtonDB tier,
   Steam Deck status and HowLongToBeat time on each card, plus a progress bar showing how much of a
   typical main-story run you've played.

@@ -8,6 +8,7 @@ import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -123,6 +124,9 @@ class GameDetails(
     private val searchResults = object : LinkedHashMap<Int, HltbGame>(MAX_REMEMBERED, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<Int, HltbGame>): Boolean = size > MAX_REMEMBERED
     }
+    private val steamSearchResults = object : LinkedHashMap<Int, SteamStoreMatch>(MAX_REMEMBERED, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, SteamStoreMatch>): Boolean = size > MAX_REMEMBERED
+    }
 
     /**
      * Starts fetching whatever [item] is missing (store data, ProtonDB, HLTB) unless that was tried in the
@@ -159,6 +163,16 @@ class GameDetails(
     }
 
     fun searchResult(hltbId: Int): HltbGame? = synchronized(searchResultsLock) { searchResults[hltbId] }
+
+    suspend fun searchSteam(query: String): List<SteamStoreMatch> {
+        val results = repository.searchSteam(query)
+        synchronized(searchResultsLock) {
+            results.forEach { steamSearchResults[it.appId] = it }
+        }
+        return results
+    }
+
+    fun steamSearchResult(steamAppId: Int): SteamStoreMatch? = synchronized(searchResultsLock) { steamSearchResults[steamAppId] }
 
     suspend fun item(appId: Int): GameItem? = repository.item(appId)
 

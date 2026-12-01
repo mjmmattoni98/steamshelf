@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,7 +28,9 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -36,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -57,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,6 +104,8 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
     val listDialogBusy by viewModel.listDialogBusy.collectAsStateWithLifecycle()
     val listDialogError by viewModel.listDialogError.collectAsStateWithLifecycle()
     val matchSearch by viewModel.matchSearch.collectAsStateWithLifecycle()
+    val steamSearch by viewModel.steamSearch.collectAsStateWithLifecycle()
+    val titleBusy by viewModel.titleBusy.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -180,15 +188,21 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
             val steamAppId = game.steamAppId
             if (steamAppId != null) {
                 ProtonCard(game, loading, onOpen = { openUrl(context, ProtonDbApi.pageUrl(steamAppId)) })
-                StoreCard(game, tagNames)
+                StoreCard(
+                    game,
+                    tagNames,
+                    onChangeMatch = if (!game.source.isSteam) viewModel::openSteamMatchDialog else null,
+                )
                 Links(
                     onStore = { openUrl(context, "https://store.steampowered.com/app/$steamAppId", externalApp = true) },
                     onSteamDb = { openUrl(context, "https://steamdb.info/app/$steamAppId/") },
                 )
-            } else if (!game.source.isSteam && game.store == null && loading) {
-                SectionCard(stringResource(R.string.proton_store_loading_title)) {
-                    LoadingRow(stringResource(R.string.proton_store_loading))
+                if (!game.source.isSteam) {
+                    AlternativeTitleCard(game, busy = titleBusy, onSave = viewModel::saveCustomTitle)
                 }
+            } else if (!game.source.isSteam) {
+                UnmatchedSteamCard(game, loading, onSearchSteam = viewModel::openSteamMatchDialog)
+                AlternativeTitleCard(game, busy = titleBusy, onSave = viewModel::saveCustomTitle)
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -224,6 +238,19 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
             onDismiss = viewModel::closeMatchDialog,
         )
     }
+
+    steamSearch?.let { search ->
+        SteamMatchDialog(
+            gameName = item?.name.orEmpty(),
+            state = search,
+            onQueryChange = viewModel::onSteamQueryChange,
+            onSearch = viewModel::searchSteam,
+            onPick = viewModel::pickSteam,
+            onNoMatch = viewModel::pickNoSteamMatch,
+            onAutoMatch = viewModel::autoMatchSteam,
+            onDismiss = viewModel::closeSteamMatchDialog,
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -239,6 +266,13 @@ private fun Header(game: GameItem) {
                 .clip(RoundedCornerShape(12.dp)),
         )
         Text(game.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        if (game.customTitle != null) {
+            Text(
+                stringResource(R.string.detail_imported_as, game.originalName),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         val byline = listOfNotNull(
             game.store?.developers?.firstOrNull(),
             game.store?.releaseDate?.takeIf { it > 0 }?.let { formatDate(it) },
@@ -548,7 +582,11 @@ private val PLAYER_CATEGORY_NAMES = mapOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StoreCard(game: GameItem, tagNames: Map<Int, String>) {
+private fun StoreCard(
+    game: GameItem,
+    tagNames: Map<Int, String>,
+    onChangeMatch: (() -> Unit)? = null,
+) {
     val store = game.store ?: return
     if (!store.found) return
     val res = LocalResources.current
@@ -587,6 +625,95 @@ private fun StoreCard(game: GameItem, tagNames: Map<Int, String>) {
         }
         store.shortDescription?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onChangeMatch != null) {
+            if (store.manual) {
+                Text(
+                    stringResource(R.string.steam_matched_manual),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(onClick = onChangeMatch) {
+                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(stringResource(R.string.hltb_wrong_game))
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnmatchedSteamCard(
+    game: GameItem,
+    loading: Boolean,
+    onSearchSteam: () -> Unit,
+) {
+    val store = game.store
+    SectionCard(stringResource(R.string.store_title)) {
+        when {
+            store == null && loading -> LoadingRow(stringResource(R.string.proton_store_loading))
+            store == null -> Text(stringResource(R.string.steam_not_fetched), style = MaterialTheme.typography.bodyMedium)
+            store.manual -> Text(stringResource(R.string.steam_marked_missing), style = MaterialTheme.typography.bodyMedium)
+            game.headerUrls.isEmpty() -> Text(stringResource(R.string.steam_no_match_no_art), style = MaterialTheme.typography.bodyMedium)
+            else -> Text(stringResource(R.string.steam_no_match), style = MaterialTheme.typography.bodyMedium)
+        }
+        OutlinedButton(onClick = onSearchSteam) {
+            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(stringResource(R.string.steam_search))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AlternativeTitleCard(
+    game: GameItem,
+    busy: Boolean,
+    onSave: (String?) -> Unit,
+) {
+    var draft by rememberSaveable(game.appId, game.customTitle) { mutableStateOf(game.customTitle.orEmpty()) }
+    SectionCard(stringResource(R.string.alt_title_heading)) {
+        Text(
+            stringResource(R.string.alt_title_hint, game.originalName),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            singleLine = true,
+            enabled = !busy,
+            label = { Text(stringResource(R.string.alt_title_label)) },
+            placeholder = { Text(stringResource(R.string.alt_title_placeholder)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (!busy) onSave(draft) }),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (game.headerUrls.isEmpty()) {
+                Button(onClick = { onSave(draft) }, enabled = !busy) {
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(stringResource(R.string.alt_title_save))
+                }
+            } else {
+                OutlinedButton(onClick = { onSave(draft) }, enabled = !busy) {
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(stringResource(R.string.alt_title_save))
+                }
+            }
+            if (game.customTitle != null) {
+                TextButton(onClick = { onSave(null) }, enabled = !busy) {
+                    Text(stringResource(R.string.alt_title_reset))
+                }
+            }
         }
     }
 }

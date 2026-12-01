@@ -11,6 +11,7 @@ import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonInfo
+import dev.steamshelf.model.ProtonTier
 import dev.steamshelf.model.StoreInfo
 import dev.steamshelf.model.SyncPhase
 import dev.steamshelf.model.SyncProblem
@@ -43,6 +44,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -619,6 +621,215 @@ class LibraryRepositoryTest {
         assertEquals("Action", repository.tagNames.value[19])
     }
 
+    @Test
+    fun `manual Steam match attaches artwork and ProtonDB and survives clearEnrichment and resync`() = runTest {
+        signIn()
+        settings.setAutoHltb(false)
+        backend.games = listOf(1 to "Steam One")
+        backend.storeCatalog = listOf(2840770 to "Avatar: Frontiers of Pandora")
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP")
+        repository.runSync(force = false)
+
+        val imported = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }
+        assertNull(imported.steamAppId)
+        assertTrue(imported.headerUrls.isEmpty())
+
+        val hits = repository.searchSteam("Avatar")
+        assertEquals(listOf(2840770), hits.map { it.appId })
+
+        backend.clearRequests()
+        repository.setSteamMatch(imported.appId, hits.single())
+
+        val matched = repository.items.first().single { it.appId == imported.appId }
+        assertEquals(2840770, matched.steamAppId)
+        assertTrue(matched.store?.manual == true)
+        assertEquals(ProtonTier.GOLD, matched.protonTier)
+        assertTrue(matched.headerUrls.any { it.contains("/2840770/header.jpg") })
+
+        // clearEnrichment keeps the manual Steam binding and re-fetches store details via GetItems, not search.
+        backend.clearRequests()
+        repository.clearEnrichment()
+        repository.runSync(force = false)
+
+        val afterClear = repository.items.first().single { it.appId == imported.appId }
+        assertEquals(2840770, afterClear.steamAppId)
+        assertTrue(afterClear.store?.manual == true)
+        assertTrue(2840770 in backend.storeRequests)
+        assertTrue(backend.storeSearches.isEmpty())
+    }
+
+    @Test
+    fun `marking imported game not on Steam clears ProtonDB and is not overwritten by sync`() = runTest {
+        signIn()
+        settings.setAutoHltb(false)
+        backend.games = listOf(1 to "Steam One")
+        backend.storeCatalog = listOf(2840770 to "Avatar: Frontiers of Pandora")
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "Avatar: Frontiers of Pandora")
+        repository.runSync(force = false)
+
+        val imported = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }
+        assertEquals(2840770, imported.steamAppId)
+        assertEquals(ProtonTier.GOLD, imported.protonTier)
+
+        repository.setNoSteamMatch(imported.appId)
+        val unmarked = repository.items.first().single { it.appId == imported.appId }
+        assertNull(unmarked.steamAppId)
+        assertNull(unmarked.proton)
+        assertTrue(unmarked.store?.let { it.manual && !it.found } == true)
+
+        // Forced sync does not re-search a game the user marked as not on Steam.
+        backend.clearRequests()
+        repository.runSync(force = true)
+        assertTrue(backend.storeSearches.isEmpty())
+        assertNull(repository.items.first().single { it.appId == imported.appId }.steamAppId)
+
+        // Auto-match clears the manual override and matches Steam + ProtonDB again.
+        repository.rematchSteam(imported.appId)
+        val rematched = repository.items.first().single { it.appId == imported.appId }
+        assertEquals(2840770, rematched.steamAppId)
+        assertFalse(rematched.store?.manual == true)
+        assertEquals(ProtonTier.GOLD, rematched.protonTier)
+    }
+
+    @Test
+    fun `setting alternative title rematches Steam, ProtonDB and HLTB while preserving re-import identity`() = runTest {
+        signIn()
+        backend.games = listOf(1 to "Steam One")
+        backend.storeCatalog = listOf(2840770 to "Avatar: Frontiers of Pandora")
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP")
+        repository.runSync(force = false)
+
+        val imported = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }
+        assertEquals("AFOP", imported.name)
+        assertNull(imported.steamAppId)
+
+        repository.setCustomTitle(imported.appId, "  Avatar: Frontiers of Pandora  ")
+
+        val renamed = repository.items.first().single { it.appId == imported.appId }
+        assertEquals("Avatar: Frontiers of Pandora", renamed.name)
+        assertEquals("AFOP", renamed.originalName)
+        assertEquals("Avatar: Frontiers of Pandora", renamed.customTitle)
+        assertTrue(renamed.searchKey.contains("avatar frontiers of pandora"))
+        assertTrue(renamed.searchKey.contains("afop"))
+        assertEquals(2840770, renamed.steamAppId)
+        assertEquals(ProtonTier.GOLD, renamed.protonTier)
+        assertEquals("Avatar: Frontiers of Pandora", renamed.hltb?.name)
+        assertTrue(renamed.headerUrls.any { it.contains("/2840770/header.jpg") })
+
+        // Re-importing the original abbreviated title from Playnite preserves the negative ID and custom title.
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP")
+        val afterReimport = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }
+        assertEquals(imported.appId, afterReimport.appId)
+        assertEquals("Avatar: Frontiers of Pandora", afterReimport.name)
+
+        // Survives flush + reload from disk.
+        repository.flush()
+        val reloaded = newRepository()
+        reloaded.awaitLoaded()
+        assertEquals("Avatar: Frontiers of Pandora", reloaded.items.first().single { it.appId == imported.appId }.name)
+
+        // Resetting restores the original title and re-matches against it.
+        repository.setCustomTitle(imported.appId, "   ")
+        val reset = repository.items.first().single { it.appId == imported.appId }
+        assertEquals("AFOP", reset.name)
+        assertNull(reset.customTitle)
+        assertNull(reset.steamAppId)
+    }
+
+    @Test
+    fun `in-flight sync does not overwrite Steam or HLTB match from an alternative title edit`() = runTest {
+        signIn()
+        backend.games = listOf(1 to "Steam One")
+        backend.storeCatalog = listOf(2840770 to "Avatar: Frontiers of Pandora")
+        val repository = newRepository()
+        repository.awaitLoaded()
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP")
+        val imported = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }
+
+        // Pause the sync's Steam search for "AFOP" while the user saves the full alternative title.
+        val searchEntered = CountDownLatch(1)
+        val releaseSearch = CountDownLatch(1)
+        backend.storeSearchGateTerm = "AFOP"
+        backend.storeSearchEntered = searchEntered
+        backend.storeSearchGate = releaseSearch
+
+        val syncJob = launch { repository.runSync(force = false) }
+        awaitReal { searchEntered.count == 0L }
+        repository.setCustomTitle(imported.appId, "Avatar: Frontiers of Pandora")
+        releaseSearch.countDown()
+        syncJob.join()
+
+        val afterSync = repository.items.first().single { it.appId == imported.appId }
+        assertEquals("Avatar: Frontiers of Pandora", afterSync.name)
+        assertEquals(2840770, afterSync.steamAppId)
+        assertEquals(ProtonTier.GOLD, afterSync.protonTier)
+        assertEquals("Avatar: Frontiers of Pandora", afterSync.hltb?.name)
+    }
+
+    @Test
+    fun `in-flight ProtonDB sync does not restore old rating after Not on Steam`() = runTest {
+        signIn()
+        settings.setAutoHltb(false)
+        backend.games = listOf(1 to "Steam One")
+        backend.storeCatalog = listOf(2840770 to "Avatar: Frontiers of Pandora")
+        val repository = newRepository()
+        repository.awaitLoaded()
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "Avatar: Frontiers of Pandora")
+        val imported = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }
+
+        val protonEntered = CountDownLatch(1)
+        val releaseProton = CountDownLatch(1)
+        backend.protonGateAppId = 2840770
+        backend.protonEntered = protonEntered
+        backend.protonGate = releaseProton
+
+        val syncJob = launch { repository.runSync(force = false) }
+        awaitReal { protonEntered.count == 0L }
+        repository.setNoSteamMatch(imported.appId)
+        releaseProton.countDown()
+        syncJob.join()
+
+        val afterSync = repository.items.first().single { it.appId == imported.appId }
+        assertNull(afterSync.steamAppId)
+        assertNull(afterSync.proton)
+    }
+
+    @Test
+    fun `failed rematch after title change does not delete a fresh match committed concurrently`() = runTest {
+        signIn()
+        settings.setAutoHltb(false)
+        backend.games = listOf(1 to "Steam One")
+        backend.storeCatalog = listOf(2840770 to "Avatar: Frontiers of Pandora")
+        val repository = newRepository()
+        repository.awaitLoaded()
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP")
+        val imported = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }
+
+        // Pause and then fail only the first Steam search (from setCustomTitle), while a concurrent ensureDetails
+        // commits a fresh match for the new title before the failed rematch completes.
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        backend.storeSearchGateTerm = "Avatar: Frontiers of Pandora"
+        backend.storeSearchEntered = firstEntered
+        backend.storeSearchGate = releaseFirst
+        backend.storeSearchFailFirstGated = true
+
+        val titleJob = launch { repository.setCustomTitle(imported.appId, "Avatar: Frontiers of Pandora") }
+        awaitReal { firstEntered.count == 0L }
+        repository.ensureDetails(imported.appId)
+        assertEquals(2840770, repository.items.first().single { it.appId == imported.appId }.steamAppId)
+        releaseFirst.countDown()
+        titleJob.join()
+
+        val finalItem = repository.items.first().single { it.appId == imported.appId }
+        assertEquals("Avatar: Frontiers of Pandora", finalItem.name)
+        assertEquals(2840770, finalItem.steamAppId)
+        assertEquals(ProtonTier.GOLD, finalItem.protonTier)
+    }
+
     // endregion
 
     private fun TestScope.newRepository(clock: () -> Long = { now }): LibraryRepository {
@@ -698,6 +909,13 @@ class LibraryRepositoryTest {
         @Volatile var localizedStoreNames: Map<Pair<String, Int>, String> = emptyMap()
         @Volatile var steamDown = false
         @Volatile var hltbFails = false
+        @Volatile var storeSearchGateTerm: String? = null
+        @Volatile var storeSearchEntered: CountDownLatch? = null
+        @Volatile var storeSearchGate: CountDownLatch? = null
+        @Volatile var storeSearchFailFirstGated = false
+        private val storeSearchGatedOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile var protonGateAppId: Int? = null
+        @Volatile var protonEntered: CountDownLatch? = null
         @Volatile var protonGate: CountDownLatch? = null
         val storeRequests = CopyOnWriteArrayList<Int>()
         val storeSearches = CopyOnWriteArrayList<String>()
@@ -749,6 +967,11 @@ class LibraryRepositoryTest {
                     val term = input.getValue("search_term").jsonPrimitive.content
                     val lang = input["context"]?.jsonObject?.get("language")?.jsonPrimitive?.content ?: "english"
                     storeSearches += term
+                    if (storeSearchGateTerm == term && (!storeSearchFailFirstGated || storeSearchGatedOnce.compareAndSet(false, true))) {
+                        storeSearchEntered?.countDown()
+                        storeSearchGate?.await(5, TimeUnit.SECONDS)
+                        if (storeSearchFailFirstGated) return MockResponse(code = 500)
+                    }
                     val needle = dev.steamshelf.data.steam.SteamMatcher.normalize(term)
                     val hits = storeCatalog.filter { (_, name) ->
                         needle.isNotEmpty() && dev.steamshelf.data.steam.SteamMatcher.normalize(name).contains(needle)
@@ -766,8 +989,12 @@ class LibraryRepositoryTest {
                     jsonResponse("""{"response":{"tags":[{"tagid":19,"name":"$action"}]}}""")
                 }
                 path.startsWith("/api/v1/reports/summaries/") -> {
-                    protonRequests += path.substringAfterLast('/').removeSuffix(".json").toInt()
-                    protonGate?.await(5, TimeUnit.SECONDS)
+                    val requestedId = path.substringAfterLast('/').removeSuffix(".json").toInt()
+                    protonRequests += requestedId
+                    if (protonGateAppId == null || protonGateAppId == requestedId) {
+                        protonEntered?.countDown()
+                        protonGate?.await(5, TimeUnit.SECONDS)
+                    }
                     jsonResponse("""{"tier":"gold","total":12,"confidence":"good"}""")
                 }
                 path == "/api/search/site/init" -> jsonResponse("""{"token":"t"}""")

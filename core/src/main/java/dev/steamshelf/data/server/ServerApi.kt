@@ -3,6 +3,8 @@ package dev.steamshelf.data.server
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.net.fetch
+import dev.steamshelf.data.steam.SteamApiException
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
@@ -56,6 +58,7 @@ data class LibrarySnapshot(
     val statuses: Map<Int, PlayStatus> = emptyMap(),
     val tagNames: Map<Int, String> = emptyMap(),
     val lists: List<GameList> = emptyList(),
+    val customTitles: Map<Int, String> = emptyMap(),
     val lastLibrarySync: Long = 0,
 )
 
@@ -107,6 +110,26 @@ data class HltbUpdate(
 data class HltbResponse(val hltb: HltbInfo? = null)
 
 @Serializable
+enum class SteamMatchAction { NONE, AUTO, PICK }
+
+@Serializable
+data class SteamMatchUpdate(
+    val action: SteamMatchAction,
+    val match: SteamStoreMatch? = null,
+)
+
+@Serializable
+data class CustomTitleUpdate(val title: String? = null)
+
+@Serializable
+data class CustomTitleResponse(
+    val customTitle: String? = null,
+    val store: StoreInfo? = null,
+    val proton: ProtonInfo? = null,
+    val hltb: HltbInfo? = null,
+)
+
+@Serializable
 data class GameDetailsResponse(
     val store: StoreInfo? = null,
     val proton: ProtonInfo? = null,
@@ -119,6 +142,8 @@ data class ImportedGameOverride(
     val name: String,
     val status: PlayStatus? = null,
     val hltb: HltbInfo? = null,
+    val customTitle: String? = null,
+    val store: StoreInfo? = null,
 )
 
 @Serializable
@@ -183,13 +208,28 @@ class ServerApi(
         val url = endpoint(connection, "api/v1/hltb/search").newBuilder()
             .addQueryParameter("q", query)
             .build()
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${connection.token}")
-            .header("Accept", "application/json")
-            .get()
-            .build()
+        val request = authorizedRequest(connection, url).get().build()
         return executeJson(request, ListSerializer(HltbGame.serializer()))
+    }
+
+    suspend fun searchSteam(connection: ServerConnection, query: String): List<SteamStoreMatch> {
+        val url = endpoint(connection, "api/v1/steam/search").newBuilder()
+            .addQueryParameter("q", query)
+            .build()
+        val request = authorizedRequest(connection, url).get().build()
+        return executeJson(request, ListSerializer(SteamStoreMatch.serializer()), ::steamRateLimited)
+    }
+
+    suspend fun updateSteamMatch(connection: ServerConnection, appId: Int, update: SteamMatchUpdate): GameDetailsResponse {
+        val body = json.encodeToString(SteamMatchUpdate.serializer(), update).toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/games/$appId/steam").put(body).build()
+        return executeJson(request, GameDetailsResponse.serializer(), ::steamRateLimited)
+    }
+
+    suspend fun setCustomTitle(connection: ServerConnection, appId: Int, title: String?): CustomTitleResponse {
+        val body = json.encodeToString(CustomTitleUpdate.serializer(), CustomTitleUpdate(title)).toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/games/$appId/title").put(body).build()
+        return executeJson(request, CustomTitleResponse.serializer())
     }
 
     suspend fun ensureDetails(connection: ServerConnection, appId: Int): GameDetailsResponse {
@@ -309,9 +349,13 @@ class ServerApi(
     private fun request(connection: ServerConnection, pathSegments: String): Request.Builder =
         authorizedRequest(connection, endpoint(connection, pathSegments))
 
-    private suspend fun <T> executeJson(request: Request, serializer: KSerializer<T>): T {
+    private suspend fun <T> executeJson(
+        request: Request,
+        serializer: KSerializer<T>,
+        rateLimitError: () -> Throwable = ::HltbRateLimitedException,
+    ): T {
         val result = http.fetch(request)
-        checkStatus(result.code, result.body)
+        checkStatus(result.code, result.body, rateLimitError)
         return try {
             json.decodeFromString(serializer, result.body)
         } catch (e: Exception) {
@@ -324,16 +368,25 @@ class ServerApi(
         checkStatus(result.code, result.body)
     }
 
-    private fun checkStatus(code: Int, body: String) {
+    private fun checkStatus(
+        code: Int,
+        body: String,
+        rateLimitError: () -> Throwable = ::HltbRateLimitedException,
+    ) {
         if (code in 200..299) return
         when (code) {
             400, 422 -> throw ServerApiException(ServerApiException.Reason.INVALID_INPUT, body.trim().take(200).ifEmpty { null })
             401, 403 -> throw ServerApiException(ServerApiException.Reason.UNAUTHORIZED, code.toString())
             404 -> throw ServerApiException(ServerApiException.Reason.NOT_FOUND, code.toString())
-            429 -> throw HltbRateLimitedException()
+            429 -> throw rateLimitError()
             else -> throw ServerApiException(ServerApiException.Reason.HTTP_ERROR, code.toString())
         }
     }
+
+    private fun steamRateLimited() = SteamApiException(
+        SteamApiException.Reason.RATE_LIMITED,
+        "Steam is rate limiting requests. Try again in a few minutes.",
+    )
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

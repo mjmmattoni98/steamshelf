@@ -10,7 +10,7 @@ import java.util.Locale
  * exclusives or delisted games aren't attached to the wrong Steam app.
  */
 object SteamMatcher {
-    /** High bar because there is no manual Steam-match picker; misses fall back to HLTB artwork instead. */
+    /** High bar for automatic matching so unrelated titles aren't attached; misses can be matched manually or use HLTB artwork. */
     const val MIN_SIMILARITY = 0.85
 
     private val trademarks = Regex("[™®©]")

@@ -2,6 +2,8 @@ package dev.steamshelf.server
 
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.server.CreateListRequest
+import dev.steamshelf.data.server.CustomTitleResponse
+import dev.steamshelf.data.server.CustomTitleUpdate
 import dev.steamshelf.data.server.GameDetailsResponse
 import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbResponse
@@ -13,14 +15,18 @@ import dev.steamshelf.data.server.ListOverride
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
 import dev.steamshelf.data.server.ReorderListRequest
+import dev.steamshelf.data.server.SteamMatchAction
+import dev.steamshelf.data.server.SteamMatchUpdate
 import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.fake.FakeBackend
+import dev.steamshelf.server.fake.FakeGame
 import dev.steamshelf.server.fake.FakeOpenId
 import dev.steamshelf.server.fake.SampleLibrary
 import io.ktor.client.HttpClient
@@ -776,5 +782,129 @@ class ServerTest {
             HttpStatusCode.NotFound,
             web.submitForm("/library/games/999999/status", parameters { append("status", "hidden") }).status,
         )
+    }
+
+    @Test
+    fun `imported games support manual Steam search and alternative titles on web and mobile API`() = app {
+        backend.storeCatalog = listOf(
+            FakeGame(
+                appId = 2840770,
+                name = "Avatar: Frontiers of Pandora",
+                deck = 2,
+                protonTier = "gold",
+                hltbMainHours = 22.0,
+                releaseYear = 2023,
+                developer = "Massive Entertainment",
+            ),
+        )
+        val web = browser()
+        web.setUpOwner()
+        runBlocking {
+            container.repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "AFOP")
+            container.repository.runSync(force = false)
+        }
+        val afop = runBlocking { container.repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT } }
+
+        // Unmatched imported game page shows Steam search and Alternative title cards.
+        val initialPage = web.get("/games/${afop.appId}").bodyAsText()
+        assertTrue(initialPage.contains("Search Steam"))
+        assertTrue(initialPage.contains("Alternative title"))
+        assertTrue(initialPage.contains("""id="steam-dialog""""))
+
+        // Manual Steam search + pick attaches artwork, ProtonDB and store details.
+        val searchHtml = web.get("/games/${afop.appId}/steam/search?q=Avatar").bodyAsText()
+        assertTrue(searchHtml.contains("Avatar: Frontiers of Pandora"))
+        assertTrue(searchHtml.contains("steam-match-art"))
+        val pickRes = web.submitForm("/games/${afop.appId}/steam/pick", parameters { append("id", "2840770") })
+        assertEquals(HttpStatusCode.OK, pickRes.status)
+        val pickedHtml = pickRes.bodyAsText()
+        assertTrue(pickedHtml.contains("Matched by you on Steam"))
+        assertTrue(pickedHtml.contains("Wrong game?"))
+        assertTrue(pickedHtml.contains("/2840770/header.jpg"))
+        assertEquals(2840770, runBlocking { container.repository.item(afop.appId)?.steamAppId })
+
+        // "Not on Steam" clears the match and ProtonDB; "Auto-match" removes manual override.
+        val noneHtml = web.post("/games/${afop.appId}/steam/none").bodyAsText()
+        assertTrue(noneHtml.contains("Marked as not on Steam."))
+        assertEquals(null, runBlocking { container.repository.item(afop.appId)?.steamAppId })
+        assertEquals(HttpStatusCode.OK, web.post("/games/${afop.appId}/steam/auto").status)
+        assertFalse(runBlocking { container.repository.item(afop.appId)?.store?.manual == true })
+
+        // Setting an alternative title renames display title and auto-matches Steam, ProtonDB and HLTB.
+        val titledHtml = web.submitForm(
+            "/games/${afop.appId}/title",
+            parameters { append("title", "Avatar: Frontiers of Pandora") },
+        ).bodyAsText()
+        assertTrue(titledHtml.contains("Avatar: Frontiers of Pandora"))
+        assertTrue(titledHtml.contains("Imported as AFOP"))
+        assertTrue(titledHtml.contains("/2840770/header.jpg"))
+        val updated = runBlocking { container.repository.item(afop.appId)!! }
+        assertEquals(2840770, updated.steamAppId)
+        assertEquals("Avatar: Frontiers of Pandora", updated.hltb?.name)
+
+        // Library search matches both the alternative title and the original imported title.
+        assertTrue(web.get("/?q=Avatar").bodyAsText().contains("Avatar: Frontiers of Pandora"))
+        assertTrue(web.get("/?q=AFOP").bodyAsText().contains("Avatar: Frontiers of Pandora"))
+
+        // Reset restores the original title.
+        val resetHtml = web.submitForm("/games/${afop.appId}/title", parameters { append("reset", "1") }).bodyAsText()
+        assertTrue(resetHtml.contains(">AFOP<"))
+        assertEquals(null, runBlocking { container.repository.item(afop.appId)?.customTitle })
+
+        // Mobile API parity: Steam search, Steam match update, and alternative title.
+        val token = runBlocking { container.serverSettings.generateApiToken() }
+        val api = createClient { followRedirects = false }
+        val apiSearch = api.get("/api/v1/steam/search?q=Avatar") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.OK, apiSearch.status)
+        val matches = container.json.decodeFromString(ListSerializer(SteamStoreMatch.serializer()), apiSearch.bodyAsText())
+        assertEquals(listOf(2840770), matches.map { it.appId })
+
+        val apiPick = api.put("/api/v1/games/${afop.appId}/steam") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(SteamMatchUpdate.serializer(), SteamMatchUpdate(SteamMatchAction.PICK, matches.single())))
+        }
+        assertEquals(HttpStatusCode.OK, apiPick.status)
+        val pickDetails = container.json.decodeFromString(GameDetailsResponse.serializer(), apiPick.bodyAsText())
+        assertEquals(2840770, pickDetails.store?.steamAppId)
+        assertTrue(pickDetails.store?.manual == true)
+        assertTrue(pickDetails.proton != null)
+
+        // Steam-native games reject manual Steam matching and alternative titles with 400.
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            api.put("/api/v1/games/367520/steam") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(container.json.encodeToString(SteamMatchUpdate.serializer(), SteamMatchUpdate(SteamMatchAction.NONE)))
+            }.status,
+        )
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            api.put("/api/v1/games/367520/title") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(container.json.encodeToString(CustomTitleUpdate.serializer(), CustomTitleUpdate("Other")))
+            }.status,
+        )
+
+        // API alternative title updates snapshot and returns fresh metadata.
+        val apiTitle = api.put("/api/v1/games/${afop.appId}/title") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(CustomTitleUpdate.serializer(), CustomTitleUpdate("Avatar: Frontiers of Pandora")))
+        }
+        assertEquals(HttpStatusCode.OK, apiTitle.status)
+        val titleResp = container.json.decodeFromString(CustomTitleResponse.serializer(), apiTitle.bodyAsText())
+        assertEquals("Avatar: Frontiers of Pandora", titleResp.customTitle)
+        assertEquals("Avatar: Frontiers of Pandora", titleResp.hltb?.name)
+
+        val snap = container.json.decodeFromString(
+            LibrarySnapshot.serializer(),
+            api.get("/api/v1/library") { header(HttpHeaders.Authorization, "Bearer $token") }.bodyAsText(),
+        )
+        assertEquals("Avatar: Frontiers of Pandora", snap.customTitles[afop.appId])
     }
 }

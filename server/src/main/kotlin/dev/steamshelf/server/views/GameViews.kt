@@ -4,6 +4,10 @@ import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.protondb.ProtonDbApi
+import dev.steamshelf.data.steam.SteamMatcher
+import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.model.CustomTitle
+import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
@@ -21,6 +25,7 @@ import kotlinx.html.InputType
 import kotlinx.html.a
 import kotlinx.html.button
 import kotlinx.html.dd
+import kotlinx.html.details
 import kotlinx.html.div
 import kotlinx.html.dl
 import kotlinx.html.dt
@@ -39,8 +44,11 @@ import kotlinx.html.section
 import kotlinx.html.small
 import kotlinx.html.span
 import kotlinx.html.strong
+import kotlinx.html.summary
 import kotlinx.html.ul
 import kotlinx.html.visit
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.math.roundToInt
 
 /** The game page. While details are still being fetched, #game reloads itself every couple of seconds. */
@@ -56,6 +64,7 @@ fun HTML.gamePage(
     page(item.name, chrome, "page-game") {
         gameContent(item, tagNames, lists, knownAppIds, loading, now)
         hltbDialog(item)
+        if (!item.source.isSteam) steamDialog(item)
     }
 }
 
@@ -69,6 +78,11 @@ fun FlowContent.gameContent(
 ) {
     div("game") {
         id = "game"
+        attributes["data-game-name"] = item.name
+        attributes["data-hltb-query"] = HltbMatcher.searchQuery(item.name)
+        if (!item.source.isSteam) {
+            attributes["data-steam-query"] = SteamMatcher.searchQueries(item.name).firstOrNull() ?: item.name
+        }
         if (loading) {
             attributes["hx-get"] = "/games/${item.appId}"
             attributes["hx-trigger"] = "load delay:1500ms"
@@ -96,12 +110,14 @@ fun FlowContent.gameContent(
                         externalLink("https://store.steampowered.com/app/$steamAppId", "Steam store", "btn")
                         externalLink("https://steamdb.info/app/$steamAppId/", "SteamDB", "btn")
                     }
-                }
-            } else if (!item.source.isSteam && item.store == null && loading) {
-                div("game-column") {
-                    card("ProtonDB & Steam") {
-                        loadingRow("Looking up Steam and ProtonDB details…")
+                    if (!item.source.isSteam) {
+                        alternativeTitleCard(item, open = item.customTitle != null || item.headerUrls.isEmpty())
                     }
+                }
+            } else if (!item.source.isSteam) {
+                div("game-column") {
+                    unmatchedSteamCard(item, loading)
+                    alternativeTitleCard(item, open = true)
                 }
             }
         }
@@ -113,6 +129,9 @@ private fun FlowContent.gameHeader(item: GameItem) {
         steamImage(item.headerUrls, "header-art", alt = item.name, lazy = false)
         div("game-title") {
             h1 { +item.name }
+            if (item.customTitle != null) {
+                p("hint") { +"Imported as ${item.originalName}" }
+            }
             val byline = listOfNotNull(
                 item.store?.developers?.firstOrNull(),
                 item.store?.releaseDate?.takeIf { it > 0 }?.let { Format.date(it) },
@@ -394,6 +413,78 @@ private fun FlowContent.storeCard(item: GameItem, tagNames: Map<Int, String>) {
             div("pills tags") { tags.forEach { pill(it, "muted") } }
         }
         store.shortDescription?.takeIf { it.isNotBlank() }?.let { p("description") { +it } }
+        if (!item.source.isSteam) {
+            if (store.manual) p("match-line") { span { +"Matched by you on Steam" } }
+            div("actions") {
+                button(type = ButtonType.button, classes = "btn") {
+                    attributes["data-dialog-open"] = "steam-dialog"
+                    icon("edit")
+                    span { +"Wrong game?" }
+                }
+            }
+        }
+    }
+}
+
+private fun FlowContent.unmatchedSteamCard(item: GameItem, loading: Boolean) {
+    val store = item.store
+    card("Steam") {
+        when {
+            store == null && loading -> loadingRow("Looking up Steam and ProtonDB details…")
+            store == null -> p { +"Not fetched yet. Sync the library, or search manually." }
+            store.manual -> p { +"Marked as not on Steam." }
+            item.headerUrls.isEmpty() -> p {
+                +"No Steam match found. Search Steam to add artwork, ProtonDB ratings and store details — or match on HowLongToBeat for cover art."
+            }
+            else -> p { +"No Steam match found. Search Steam to add Steam artwork, ProtonDB ratings and store details." }
+        }
+        div("actions") {
+            button(type = ButtonType.button, classes = "btn") {
+                attributes["data-dialog-open"] = "steam-dialog"
+                icon("search")
+                span { +"Search Steam" }
+            }
+        }
+    }
+}
+
+private fun FlowContent.alternativeTitleCard(item: GameItem, open: Boolean) {
+    fun FlowContent.body() {
+        p("hint") {
+            +"Use a different title for display and automatic Steam / HowLongToBeat matching. Imported as “${item.originalName}”."
+        }
+        form(action = "/games/${item.appId}/title", method = FormMethod.post, classes = "inline-form") {
+            attributes["hx-post"] = "/games/${item.appId}/title"
+            gameTarget()
+            label("field") {
+                span("sr-only") { +"Alternative title" }
+                input(type = InputType.text, name = "title") {
+                    value = item.customTitle.orEmpty()
+                    placeholder = "Enter full or Steam title…"
+                    maxLength = CustomTitle.MAX_LENGTH.toString()
+                    attributes["autocomplete"] = "off"
+                }
+            }
+            div("actions") {
+                button(type = ButtonType.submit, classes = if (item.headerUrls.isEmpty()) "btn primary" else "btn") {
+                    span { +"Save & match" }
+                }
+                if (item.customTitle != null) {
+                    button(type = ButtonType.submit, name = "reset", classes = "btn ghost") {
+                        value = "1"
+                        span { +"Reset" }
+                    }
+                }
+            }
+        }
+    }
+    if (open) {
+        card("Alternative title") { body() }
+    } else {
+        details("card title-details") {
+            summary { +"Alternative title" }
+            body()
+        }
     }
 }
 
@@ -423,13 +514,17 @@ private fun FlowContent.hltbDialog(item: GameItem) {
     dialogElement("dialog") {
         id = "hltb-dialog"
         attributes["aria-labelledby"] = "hltb-title"
+        attributes["data-query-attr"] = "hltbQuery"
         div("dialog-head") {
             div {
                 h2 {
                     id = "hltb-title"
                     +"Match on HowLongToBeat"
                 }
-                p { +item.name }
+                p {
+                    attributes["data-dialog-subtitle"] = ""
+                    +item.name
+                }
             }
             button(type = ButtonType.button, classes = "icon-btn") {
                 attributes["data-dialog-close"] = ""
@@ -509,6 +604,115 @@ fun hltbResultsFragment(appId: Int, results: List<HltbGame>, error: String?, sho
                                     Format.seconds(result.completionist)?.let { "100% $it" },
                                 ).joinToString(" · ")
                                 span("times") { +times.ifEmpty { "No times yet" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "Match on Steam": lets the user pick a Steam store entry (artwork, ProtonDB, Deck compat) for an imported game. */
+private fun FlowContent.steamDialog(item: GameItem) {
+    dialogElement("dialog") {
+        id = "steam-dialog"
+        attributes["aria-labelledby"] = "steam-title"
+        attributes["data-query-attr"] = "steamQuery"
+        div("dialog-head") {
+            div {
+                h2 {
+                    id = "steam-title"
+                    +"Match on Steam"
+                }
+                p {
+                    attributes["data-dialog-subtitle"] = ""
+                    +item.name
+                }
+            }
+            button(type = ButtonType.button, classes = "icon-btn") {
+                attributes["data-dialog-close"] = ""
+                attributes["aria-label"] = "Close"
+                icon("x")
+            }
+        }
+        form(classes = "dialog-search") {
+            attributes["hx-get"] = "/games/${item.appId}/steam/search"
+            attributes["hx-target"] = "#steam-results"
+            attributes["hx-swap"] = "innerHTML"
+            attributes["hx-trigger"] = "submit, input changed delay:450ms from:#steam-q"
+            attributes["hx-sync"] = "#steam-dialog:replace"
+            attributes["hx-indicator"] = "#steam-dialog"
+            label("search") {
+                icon("search")
+                input(type = InputType.search, name = "q") {
+                    id = "steam-q"
+                    value = SteamMatcher.searchQueries(item.name).firstOrNull() ?: item.name
+                    attributes["aria-label"] = "Search Steam"
+                    attributes["autocomplete"] = "off"
+                    attributes["enterkeyhint"] = "search"
+                }
+            }
+        }
+        div("match-results") {
+            id = "steam-results"
+            attributes["hx-get"] = "/games/${item.appId}/steam/search?auto=1"
+            attributes["hx-trigger"] = "dialog-open"
+            attributes["hx-swap"] = "innerHTML"
+            attributes["hx-sync"] = "#steam-dialog:replace"
+            attributes["hx-indicator"] = "#steam-dialog"
+            attributes["aria-live"] = "polite"
+        }
+        div("dialog-actions") {
+            button(type = ButtonType.button, classes = "btn") {
+                attributes["hx-post"] = "/games/${item.appId}/steam/none"
+                gameTarget()
+                +"Not on Steam"
+            }
+            button(type = ButtonType.button, classes = "btn") {
+                attributes["hx-post"] = "/games/${item.appId}/steam/auto"
+                gameTarget()
+                +"Auto-match"
+            }
+        }
+    }
+}
+
+/** Results for the Steam match dialog; [shownQuery] is the search that produced them when it differs from the typed one. */
+fun steamResultsFragment(appId: Int, results: List<SteamStoreMatch>, error: String?, shownQuery: String?): String = renderFragment {
+    when {
+        error != null -> p("error-text") { +error }
+        results.isEmpty() -> p("muted-text") { +"No results. Try a shorter or different name." }
+        else -> div {
+            if (shownQuery != null) p("hint") { +"Results for “$shownQuery”" }
+            ul("match-list") {
+                results.forEach { result ->
+                    val store = result.store
+                    val artUrls = listOfNotNull(
+                        store.headerImage,
+                        "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${result.appId}/header.jpg",
+                    ).distinct()
+                    val year = store.releaseDate?.takeIf { it > 0 }?.let {
+                        Instant.ofEpochSecond(it).atZone(ZoneOffset.UTC).year.toString()
+                    }
+                    val meta = listOfNotNull(year, store.developers.firstOrNull()).joinToString(" · ")
+                    val deck = DeckCompat.of(store.deckCompat)
+                    val summary = listOfNotNull(
+                        store.reviewPercent?.takeIf { (store.reviewCount ?: 0) > 0 }?.let { "$it% positive" },
+                        deck.takeIf { it != DeckCompat.UNKNOWN }?.let { "Deck ${it.label}" },
+                    ).joinToString(" · ")
+                    li {
+                        button(type = ButtonType.button, name = "id", classes = "match") {
+                            value = result.appId.toString()
+                            attributes["hx-post"] = "/games/$appId/steam/pick"
+                            attributes["hx-target"] = "#game"
+                            attributes["hx-select"] = "#game"
+                            attributes["hx-swap"] = "outerHTML"
+                            steamImage(artUrls, "match-art steam-match-art")
+                            span("match-info") {
+                                strong { +result.name }
+                                if (meta.isNotEmpty()) span("meta") { +meta }
+                                span("times") { +summary.ifEmpty { "Steam AppID ${result.appId}" } }
                             }
                         }
                     }

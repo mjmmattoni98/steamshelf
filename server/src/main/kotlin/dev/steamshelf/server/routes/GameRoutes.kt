@@ -3,6 +3,9 @@ package dev.steamshelf.server.routes
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.hltb.HltbRateLimitedException
+import dev.steamshelf.data.steam.SteamApiException
+import dev.steamshelf.data.steam.SteamMatcher
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.ServerContainer
@@ -13,10 +16,12 @@ import dev.steamshelf.server.views.gamePage
 import dev.steamshelf.server.views.hltbResultsFragment
 import dev.steamshelf.server.views.respondHtmlFragment
 import dev.steamshelf.server.views.respondHtmlPage
+import dev.steamshelf.server.views.steamResultsFragment
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveParameters
 import io.ktor.server.response.header
+import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
@@ -190,6 +195,92 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
             // Say which search found these when the automatic one had to fall back to another name.
             val shown = used?.takeIf { it != queries.firstOrNull() }
             call.respondHtmlFragment(hltbResultsFragment(item.appId, results, error, shown))
+        }
+
+        post("/title") {
+            val item = game() ?: return@post
+            if (item.source.isSteam) {
+                return@post respondGame(item, toast = "Alternative titles are only supported for imported games.")
+            }
+            val params = call.receiveParameters()
+            val raw = if (params["reset"] == "1") null else params["title"]
+            val toast = try {
+                val saved = repository.setCustomTitle(item.appId, raw)
+                if (saved == null) "Reset to original title." else "Title updated."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                e.message
+            } catch (e: Exception) {
+                e.userMessage()
+            }
+            respondGame(item, toast = toast)
+        }
+
+        post("/steam/none") {
+            val item = game() ?: return@post
+            if (item.source.isSteam) return@post respondGame(item)
+            repository.setNoSteamMatch(item.appId)
+            respondGame(item, closeDialog = true)
+        }
+
+        post("/steam/auto") {
+            val item = game() ?: return@post
+            if (item.source.isSteam) return@post respondGame(item)
+            val failure = try {
+                repository.rematchSteam(item.appId)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.userMessage()
+            }
+            respondGame(item, closeDialog = failure == null, toast = failure)
+        }
+
+        post("/steam/pick") {
+            val item = game() ?: return@post
+            if (item.source.isSteam) return@post respondGame(item)
+            val match = call.receiveParameters()["id"]?.toIntOrNull()?.let(details::steamSearchResult)
+            if (match == null) {
+                respondGame(item, toast = "That search result expired. Search again and pick it once more.")
+                return@post
+            }
+            repository.setSteamMatch(item.appId, match)
+            respondGame(item, closeDialog = true)
+        }
+
+        get("/steam/search") {
+            val item = game() ?: return@get
+            if (item.source.isSteam) {
+                call.respond(HttpStatusCode.BadRequest)
+                return@get
+            }
+            val typed = call.request.queryParameters["q"]?.trim().orEmpty()
+            val queries = if (call.request.queryParameters["auto"] == "1") {
+                SteamMatcher.searchQueries(item.name)
+            } else {
+                listOf(typed)
+            }.filter { it.isNotBlank() }.distinct()
+
+            var results = emptyList<SteamStoreMatch>()
+            var used: String? = null
+            var error: String? = null
+            try {
+                for (query in queries) {
+                    results = details.searchSteam(query)
+                    used = query
+                    if (results.isNotEmpty()) break
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SteamApiException) {
+                error = e.userMessage()
+            } catch (e: Exception) {
+                error = "Search failed: ${e.userMessage()}"
+            }
+            val shown = used?.takeIf { it != queries.firstOrNull() }
+            call.respondHtmlFragment(steamResultsFragment(item.appId, results, error, shown))
         }
     }
 }

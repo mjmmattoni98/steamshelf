@@ -153,6 +153,16 @@
     if (opener) {
       const dialog = document.getElementById(opener.dataset.dialogOpen);
       if (dialog) {
+        const game = $('#game');
+        if (game) {
+          const subtitle = dialog.querySelector('[data-dialog-subtitle]');
+          if (subtitle && game.dataset.gameName) subtitle.textContent = game.dataset.gameName;
+          const queryAttr = dialog.dataset.queryAttr;
+          const input = dialog.querySelector('input[type="search"]');
+          if (input && queryAttr && game.dataset[queryAttr] != null) {
+            input.value = game.dataset[queryAttr];
+          }
+        }
         dialog.showModal();
         // The dialog runs its automatic search each time it opens, like the app.
         const results = dialog.querySelector('[hx-trigger="dialog-open"]');
@@ -697,6 +707,11 @@
   document.body.addEventListener('htmx:afterSwap', (e) => {
     if (e.detail.target?.id === 'lists') {
       if (activeDrag && !activeDrag.list.isConnected) finishDrag(true);
+    }
+    const game = $('#game');
+    if (game?.dataset.gameName) {
+      const nextTitle = `${game.dataset.gameName} · SteamShelf`;
+      if (document.title !== nextTitle) document.title = nextTitle;
     }
   });
 

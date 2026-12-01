@@ -47,6 +47,7 @@ data class SteamProfile(
 )
 
 /** One game hit from Steam store search, already carrying full store metadata. */
+@Serializable
 data class SteamStoreMatch(
     val appId: Int,
     val name: String,
