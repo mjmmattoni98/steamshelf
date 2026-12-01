@@ -57,13 +57,23 @@ data class GameItem(
     val linuxNative: Boolean = store?.linux == true
     val protonTier: ProtonTier? = proton?.tier
 
+    /** Steam AppID for store/ProtonDB/SteamDB links and Steam artwork, or null for unmatched imported games. */
+    val steamAppId: Int? = when {
+        source.isSteam -> game.appId
+        store?.found == true -> store.steamAppId?.takeIf { it > 0 }
+        else -> null
+    }
+
     val releaseYear: Int? = store?.releaseDate?.takeIf { it > 0 }?.let {
         Instant.ofEpochSecond(it).atZone(ZoneOffset.UTC).year
     }
 
+    private val hltbImageUrl: String? = hltb?.takeIf { it.found }?.resolvedImageUrl
+
     val headerUrls: List<String> = listOfNotNull(
         store?.headerImage,
         steamAsset("header.jpg"),
+        hltbImageUrl,
     ).distinct()
 
     val capsuleUrls: List<String> = (listOfNotNull(
@@ -77,7 +87,7 @@ data class GameItem(
     ) + headerUrls).distinct()
 
     private fun steamAsset(file: String): String? =
-        if (source.isSteam) "$STEAM_ASSETS/${game.appId}/$file" else null
+        steamAppId?.let { "$STEAM_ASSETS/$it/$file" }
 }
 
 object TextNormalizer {

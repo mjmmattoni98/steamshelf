@@ -46,6 +46,13 @@ data class SteamProfile(
     val profileUrl: String?,
 )
 
+/** One game hit from Steam store search, already carrying full store metadata. */
+data class SteamStoreMatch(
+    val appId: Int,
+    val name: String,
+    val store: StoreInfo,
+)
+
 /** Steam Web API + public store endpoints. */
 class SteamApi(
     private val client: OkHttpClient,
@@ -184,14 +191,7 @@ class SteamApi(
                 put("language", language)
                 put("country_code", countryCode)
             }
-            putJsonObject("data_request") {
-                put("include_basic_info", true)
-                put("include_tag_count", 20)
-                put("include_platforms", true)
-                put("include_release", true)
-                put("include_reviews", true)
-                put("include_assets", true)
-            }
+            putJsonObject("data_request") { putStoreDataRequest() }
         }
         val url = api("IStoreBrowseService/GetItems/v1/")
             .addQueryParameter("input_json", input.toString())
@@ -204,6 +204,52 @@ class SteamApi(
             if (item == null || item.success != 1) StoreInfo(appId = id, fetchedAt = now, found = false)
             else item.toStoreInfo(id, now, language)
         }
+    }
+
+    /**
+     * Searches the public Steam store catalog for base games matching [query], returning full store metadata
+     * in [language] in a single request.
+     */
+    suspend fun searchStore(
+        query: String,
+        countryCode: String,
+        now: Long,
+        language: String = SteamLanguage.ENGLISH,
+        maxResults: Int = 10,
+    ): List<SteamStoreMatch> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val input = buildJsonObject {
+            put("search_term", trimmed)
+            put("max_results", maxResults)
+            putJsonObject("filters") {
+                putJsonObject("type_filters") { put("include_games", true) }
+            }
+            putJsonObject("context") {
+                put("language", language)
+                put("country_code", countryCode)
+            }
+            putJsonObject("data_request") { putStoreDataRequest() }
+        }
+        val url = api("IStoreQueryService/SearchSuggestions/v1/")
+            .addQueryParameter("input_json", input.toString())
+            .build()
+        val items = json.decodeFromString<StoreItemsEnvelope>(get(url)).response.storeItems
+        return items.mapNotNull { item ->
+            val id = item.appid?.takeIf { it > 0 } ?: item.id?.takeIf { it > 0 } ?: return@mapNotNull null
+            val name = item.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            if (item.success != 1 || item.type != 0) return@mapNotNull null
+            SteamStoreMatch(appId = id, name = name, store = item.toStoreInfo(id, now, language))
+        }
+    }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putStoreDataRequest() {
+        put("include_basic_info", true)
+        put("include_tag_count", 20)
+        put("include_platforms", true)
+        put("include_release", true)
+        put("include_reviews", true)
+        put("include_assets", true)
     }
 
     suspend fun getTagNames(language: String = SteamLanguage.ENGLISH): Map<Int, String> {
@@ -375,6 +421,8 @@ private data class StoreItemsResponse(@SerialName("store_items") val storeItems:
 private data class StoreItemDto(
     val id: Int? = null,
     val appid: Int? = null,
+    val name: String? = null,
+    val type: Int = 0,
     val success: Int = 0,
     val tagids: List<Int> = emptyList(),
     val categories: CategoriesDto? = null,

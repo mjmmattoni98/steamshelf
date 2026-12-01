@@ -167,6 +167,36 @@ class LibraryQueryTest {
         assertTrue(PlayStateFilter.IN_PROGRESS.matches(item(5, "Long", minutes = 60, deck = 0, tier = null, mainHours = 10.0)))
     }
 
+    @Test
+    fun `matched imported games match ProtonDB and Deck filters while unmatched ones do not`() {
+        val matchedImported = GameItem(
+            game = OwnedGame(-1, "Far Cry 5", source = LibrarySource.UBISOFT_CONNECT, playtimeKnown = false),
+            store = StoreInfo(-1, now, found = true, deckCompat = 2, tagIds = listOf(1), reviewPercent = 81, headerImage = "https://cdn/header.jpg", steamAppId = 552520),
+            proton = ProtonInfo(-1, now, tier = ProtonTier.GOLD),
+            hltb = HltbInfo(-1, now, hltbId = 50, mainSeconds = 64_800, imageUrl = "https://howlongtobeat.com/games/fc5.jpg"),
+        )
+        val unmatchedImported = GameItem(
+            game = OwnedGame(-2, "Super Mario Odyssey", source = LibrarySource.NINTENDO_SWITCH, playtimeKnown = false),
+            store = StoreInfo(-2, now, found = false),
+            proton = null,
+            hltb = HltbInfo(-2, now, hltbId = 51, mainSeconds = 45_000, releaseYear = 2017, imageUrl = "https://howlongtobeat.com/games/smo.png"),
+        )
+        val items = listOf(matchedImported, unmatchedImported)
+
+        assertEquals(552520, matchedImported.steamAppId)
+        assertEquals(null, unmatchedImported.steamAppId)
+        assertEquals(listOf("https://cdn/header.jpg", "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/552520/header.jpg", "https://howlongtobeat.com/games/fc5.jpg"), matchedImported.headerUrls)
+        assertEquals(listOf("https://howlongtobeat.com/games/smo.png"), unmatchedImported.headerUrls)
+        assertEquals(listOf("https://howlongtobeat.com/games/smo.png"), unmatchedImported.capsuleUrls)
+        assertEquals(null, unmatchedImported.releaseYear)
+
+        assertEquals(listOf("Far Cry 5"), names(LibraryQuery.apply(items, LibraryFilter(proton = setOf(ProtonFilter.GOLD)), "", SortOption())))
+        assertEquals(listOf("Far Cry 5"), names(LibraryQuery.apply(items, LibraryFilter(deck = setOf(DeckFilter.PLAYABLE)), "", SortOption())))
+        assertEquals(emptyList<String>(), names(LibraryQuery.apply(items, LibraryFilter(proton = setOf(ProtonFilter.NO_REPORTS)), "", SortOption())))
+        assertEquals(emptyList<String>(), names(LibraryQuery.apply(items, LibraryFilter(deck = setOf(DeckFilter.UNKNOWN)), "", SortOption())))
+        assertEquals(listOf("Far Cry 5"), names(LibraryQuery.apply(items, LibraryFilter(minReviewPercent = 80), "", SortOption())))
+    }
+
     // endregion
 
     private fun names(items: List<GameItem>) = items.map { it.name }

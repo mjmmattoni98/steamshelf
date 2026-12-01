@@ -4,6 +4,7 @@ import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.data.steam.SteamMatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -78,5 +79,17 @@ class LiveApiTest {
         assertNotNull(hk.headerImage)
         assertFalse(items.first { it.appId == 999999999 }.found)
         assertTrue(steam.getTagNames().size > 100)
+    }
+
+    @Test
+    fun `steam store search matches imported titles`() = runBlocking {
+        val steam = SteamApi(http, json)
+        val candidates = steam.searchStore("Far Cry 5", "US", 0)
+        val match = SteamMatcher.bestMatch("Far Cry 5", candidates)
+        println("Far Cry 5 search match: $match")
+        assertNotNull(match)
+        assertEquals(552520, match!!.appId)
+        assertNotNull(match.store.headerImage)
+        assertTrue(match.store.tagIds.isNotEmpty())
     }
 }

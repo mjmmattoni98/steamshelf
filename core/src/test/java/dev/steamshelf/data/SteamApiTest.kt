@@ -164,4 +164,39 @@ class SteamApiTest {
         assertEquals(mapOf(19 to "Action", 492 to "Indie"), api.getTagNames("french"))
         assertEquals("french", server.takeRequest().url.queryParameter("language"))
     }
+
+    @Test
+    fun `store search filters to base games and parses full store metadata`() = runTest {
+        server.enqueue(
+            jsonResponse(
+                """{"response":{"store_items":[
+                    {"item_type":0,"id":552520,"appid":552520,"name":"Far Cry® 5","type":0,"success":1,
+                     "tagids":[1695],"platforms":{"windows":true,"steam_deck_compat_category":2},
+                     "reviews":{"summary_filtered":{"review_count":1000,"percent_positive":81,"review_score_label":"Very Positive"}},
+                     "assets":{"asset_url_format":"steam/apps/552520/${'$'}{FILENAME}","header":"header.jpg","library_capsule":"capsule.jpg"}},
+                    {"item_type":0,"id":763820,"appid":763820,"name":"Far Cry® 5 - Season Pass","type":4,"success":1},
+                    {"item_type":0,"id":999,"appid":999,"name":"Failed","type":0,"success":15}
+                ]}}""",
+            ),
+        )
+
+        val results = api.searchStore("Far Cry 5", "US", now = 99, language = "spanish")
+
+        assertEquals(1, results.size)
+        val match = results.single()
+        assertEquals(552520, match.appId)
+        assertEquals("Far Cry® 5", match.name)
+        assertEquals(2, match.store.deckCompat)
+        assertEquals(81, match.store.reviewPercent)
+        assertEquals("spanish", match.store.language)
+        assertEquals("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/552520/header.jpg", match.store.headerImage)
+        assertEquals("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/552520/capsule.jpg", match.store.capsuleImage)
+
+        val request = server.takeRequest()
+        assertEquals("/IStoreQueryService/SearchSuggestions/v1/", request.url.encodedPath)
+        val input = request.url.queryParameter("input_json")!!
+        assertTrue(input.contains("\"search_term\":\"Far Cry 5\""))
+        assertTrue(input.contains("\"include_games\":true"))
+        assertTrue(input.contains("\"language\":\"spanish\""))
+    }
 }

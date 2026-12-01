@@ -8,6 +8,8 @@ enum class LibrarySource(val label: String) {
     UBISOFT_CONNECT("Ubisoft Connect"),
     GOG("GOG"),
     EPIC_GAMES("Epic Games"),
+    EA("EA"),
+    BATTLE_NET("Battle.net"),
     PLAYSTATION("PlayStation"),
     NINTENDO_SWITCH("Nintendo Switch");
 

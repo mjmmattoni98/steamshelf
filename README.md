@@ -6,8 +6,10 @@ An Android app, and a web app you host yourself, for browsing your Steam library
 ## Features
 
 - **Sign in through Steam** (OpenID, on Steam's own login page) or paste your SteamID / profile URL.
-- **Other game libraries**: import Ubisoft Connect, GOG, Epic Games, PlayStation and Nintendo Switch
-  into the same library. Filter by source and use HowLongToBeat and custom game statuses on imported titles.
+- **Other game libraries**: import Ubisoft Connect, GOG, Epic Games, EA, Battle.net, PlayStation and
+  Nintendo Switch into the same library. Imported games are automatically matched against Steam for
+  artwork, store metadata, Steam Deck status and ProtonDB ratings (falling back to HowLongToBeat
+  artwork for titles not on Steam), alongside HowLongToBeat times and custom game statuses.
 - **Library**: list or grid of every game you own, with playtime, last played, ProtonDB tier,
   Steam Deck status and HowLongToBeat time on each card, plus a progress bar showing how much of a
   typical main-story run you've played.
@@ -71,13 +73,13 @@ extra pass at the end to pick the change up. Turning a source off stops it mid-s
 ## Import other libraries
 
 After Steam setup, open **Settings → Other game libraries** on Android or web. Choose Ubisoft Connect,
-GOG, Epic Games, PlayStation or Nintendo Switch, then enter one title per line. You can add a tab and the
+GOG, Epic Games, EA, Battle.net, PlayStation or Nintendo Switch, then enter one title per line. You can add a tab and the
 total minutes played after a title. Omit the minutes if you don't have playtime data.
 
 To import a connected library in bulk from [Playnite](https://api.playnite.link/docs/) on Windows:
 
 1. Set up the provider under **Add-ons → Extension settings → Libraries** and update your Playnite
-   library. The Epic Games, GOG and Ubisoft Connect integrations are available as Playnite library
+   library. The Epic Games, GOG, Ubisoft Connect, EA and Battle.net integrations are available as Playnite library
    add-ons. For consoles, use the [PlayStation](https://github.com/XenorPLxx/playnite-library-psn)
    or [Nintendo](https://github.com/XenorPLxx/playnite-library-nintendo) library add-on.
 2. Copy [tools/playnite-exporter](tools/playnite-exporter) into `%AppData%\Playnite\Extensions` (or
@@ -89,8 +91,9 @@ To import a connected library in bulk from [Playnite](https://api.playnite.link/
 
 Each import replaces that platform's list. Titles that are still present keep their game statuses and
 hand-picked HowLongToBeat matches. Repeat the export when the provider's library changes. SteamShelf
-stores library snapshots and doesn't sign in to these providers. Steam-specific store details, ProtonDB,
-and Steam Deck data are available for Steam titles.
+stores library snapshots and doesn't sign in to these providers. Imported titles are automatically
+matched against the Steam store for artwork, store details, ProtonDB ratings and Steam Deck status,
+falling back to HowLongToBeat artwork when a title isn't on Steam.
 
 ### Sync Epic and GOG from Heroic
 

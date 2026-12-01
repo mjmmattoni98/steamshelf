@@ -54,11 +54,15 @@ data class FakeGame(
 class FakeBackend(
     @Volatile var games: List<FakeGame>,
     val tagNames: Map<Int, String> = SampleLibrary.TAG_NAMES,
+    @Volatile var storeCatalog: List<FakeGame> = emptyList(),
 ) : Dispatcher() {
     @Volatile var openIdValid = true
     val openIdChecks = AtomicInteger()
     val hltbSearches = CopyOnWriteArrayList<String>()
     private val json = Json
+
+    private fun allCatalog(): List<FakeGame> =
+        if (storeCatalog.isEmpty()) games else (games + storeCatalog).distinctBy { it.appId }
 
     override fun dispatch(request: RecordedRequest): MockResponse {
         val url = request.url
@@ -120,11 +124,24 @@ class FakeBackend(
             "/IStoreBrowseService/GetItems/v1/" -> {
                 val input = json.parseToJsonElement(url.queryParameter("input_json")!!).jsonObject
                 val ids = input.getValue("ids").jsonArray.map { it.jsonObject.getValue("appid").jsonPrimitive.int }
-                val byId = games.associateBy { it.appId }
+                val byId = allCatalog().associateBy { it.appId }
                 ok(
                     buildJsonObject {
                         putJsonObject("response") {
                             putJsonArray("store_items") { ids.mapNotNull(byId::get).forEach { add(storeItem(it)) } }
+                        }
+                    },
+                )
+            }
+            "/IStoreQueryService/SearchSuggestions/v1/" -> {
+                val input = json.parseToJsonElement(url.queryParameter("input_json")!!).jsonObject
+                val term = input.getValue("search_term").jsonPrimitive.content
+                val needle = normalize(term)
+                val hits = allCatalog().filter { g -> needle.isNotEmpty() && normalize(g.name).contains(needle) }
+                ok(
+                    buildJsonObject {
+                        putJsonObject("response") {
+                            putJsonArray("store_items") { hits.forEach { add(storeItem(it)) } }
                         }
                     },
                 )
@@ -134,7 +151,7 @@ class FakeBackend(
             else -> when {
                 path.startsWith("/api/v1/reports/summaries/") -> {
                     val id = path.substringAfterLast('/').removeSuffix(".json").toIntOrNull()
-                    val tier = games.firstOrNull { it.appId == id }?.protonTier
+                    val tier = allCatalog().firstOrNull { it.appId == id }?.protonTier
                     if (tier == null) MockResponse(code = 404)
                     else ok(
                         buildJsonObject {
@@ -156,6 +173,8 @@ class FakeBackend(
         put("item_type", 0)
         put("id", g.appId)
         put("appid", g.appId)
+        put("name", g.name)
+        put("type", 0)
         put("success", 1)
         putJsonArray("tagids") { g.tagIds.forEach { add(it) } }
         putJsonObject("categories") {
@@ -183,6 +202,12 @@ class FakeBackend(
             put("steamos_linux", g.linux)
             put("steam_deck_compat_category", g.deck)
         }
+        putJsonObject("assets") {
+            put("asset_url_format", "steam/apps/${g.appId}/\${FILENAME}")
+            put("header", "header.jpg")
+            put("library_capsule", "library_600x900.jpg")
+            put("library_hero", "library_hero.jpg")
+        }
     }
 
     private fun hltbSearch(request: RecordedRequest): MockResponse {
@@ -190,7 +215,7 @@ class FakeBackend(
         val query = body.getValue("searchTerms").jsonArray.joinToString(" ") { it.jsonPrimitive.content }
         hltbSearches += query
         val needle = normalize(query)
-        val hits = games.filter { g ->
+        val hits = allCatalog().filter { g ->
             g.hltbMainHours != null && needle.isNotEmpty() &&
                 (normalize(g.name).contains(needle) || normalize(g.hltbName ?: g.name).contains(needle))
         }
@@ -203,6 +228,7 @@ class FakeBackend(
                             put("game_id", 100_000 + g.appId % 100_000)
                             put("game_name", g.hltbName ?: g.name)
                             put("game_type", "game")
+                            put("game_image", "${g.appId}_cover.jpg")
                             put("comp_main", main)
                             put("comp_plus", (main * 1.6).toLong())
                             put("comp_100", (main * 2.8).toLong())

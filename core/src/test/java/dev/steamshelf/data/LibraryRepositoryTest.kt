@@ -108,23 +108,141 @@ class LibraryRepositoryTest {
     }
 
     @Test
-    fun `platform games get HowLongToBeat matches without querying Steam or ProtonDB for their local IDs`() = runTest {
+    fun `platform games match Steam for store info and ProtonDB, and fall back to HLTB art when not on Steam`() = runTest {
         seedThreeGames()
+        backend.storeCatalog = listOf(
+            552520 to "Far Cry 5",
+            2344520 to "Diablo IV",
+        )
         val repository = newRepository()
-        repository.importLibrary(LibrarySource.PLAYSTATION, "Game One\t150")
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "Far Cry 5\t150")
+        repository.importLibrary(LibrarySource.BATTLE_NET, "Diablo IV")
+        repository.importLibrary(LibrarySource.PLAYSTATION, "Astro Bot")
+        repository.importLibrary(LibrarySource.EA, "Star Wars Exclusive")
         repository.runSync(force = false)
 
+        // Never query Steam GetItems or ProtonDB using negative local IDs; matched imported games use their Steam AppID.
         assertEquals(setOf(2, 3), backend.storeRequests.toSet())
-        assertEquals(setOf(2, 3), backend.protonRequests.toSet())
-        assertEquals(setOf("Game One", "Game Two"), backend.hltbSearches.toSet())
+        assertTrue(backend.protonRequests.none { it < 0 })
+        assertEquals(setOf(2, 3, 552520, 2344520), backend.protonRequests.toSet())
+        assertTrue("Far Cry 5" in backend.storeSearches)
+        assertTrue("Diablo IV" in backend.storeSearches)
+        assertTrue("Astro Bot" in backend.storeSearches)
 
         val reloaded = newRepository()
         reloaded.awaitLoaded()
-        val imported = reloaded.items.first().single { it.source == LibrarySource.PLAYSTATION }
-        assertTrue(imported.appId < 0)
-        assertEquals(150, imported.game.playtimeForever)
-        assertEquals(36_000L, imported.hltb?.mainSeconds)
-        assertTrue(imported.headerUrls.isEmpty())
+        val byName = reloaded.items.first().associateBy { it.name }
+
+        val farCry = byName.getValue("Far Cry 5")
+        assertTrue(farCry.appId < 0)
+        assertEquals(552520, farCry.steamAppId)
+        assertEquals(150, farCry.game.playtimeForever)
+        assertEquals(true, farCry.store?.found)
+        assertEquals(true, farCry.linuxNative)
+        assertEquals(dev.steamshelf.model.ProtonTier.GOLD, farCry.protonTier)
+        assertEquals(36_000L, farCry.hltb?.mainSeconds)
+        assertTrue(farCry.headerUrls.first().contains("/552520/header.jpg"))
+        assertTrue(farCry.capsuleUrls.first().contains("/552520/library_capsule.jpg"))
+
+        val diablo = byName.getValue("Diablo IV")
+        assertEquals(LibrarySource.BATTLE_NET, diablo.source)
+        assertEquals(2344520, diablo.steamAppId)
+        assertEquals(dev.steamshelf.model.ProtonTier.GOLD, diablo.protonTier)
+
+        val astro = byName.getValue("Astro Bot")
+        assertEquals(LibrarySource.PLAYSTATION, astro.source)
+        assertEquals(null, astro.steamAppId)
+        assertEquals(false, astro.store?.found)
+        assertEquals(null, astro.proton)
+        assertEquals(listOf("https://howlongtobeat.com/games/astro_bot.jpg"), astro.headerUrls)
+        assertEquals(listOf("https://howlongtobeat.com/games/astro_bot.jpg"), astro.capsuleUrls)
+
+        // Language change refreshes already-matched imported games via batched GetItems without re-searching Steam.
+        backend.clearRequests()
+        language = "german"
+        reloaded.runSync(force = false)
+        assertTrue(setOf(1, 2, 3, 552520, 2344520).all { it in backend.storeRequests })
+        assertTrue(backend.storeSearches.isEmpty())
+        assertEquals("german", reloaded.items.first().single { it.name == "Far Cry 5" }.store?.language)
+    }
+
+    @Test
+    fun `pre-upgrade imported games trigger auto-sync and backfill missing HLTB cover art, including manual matches`() = runTest {
+        seedThreeGames()
+        cacheDir.resolve("tags.json").writeText("""{"19":"Action"}""")
+        settings.setLastLibrarySync(now - 60_000)
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.NINTENDO_SWITCH, "Super Mario Odyssey\nMetroid Dread")
+        val byName = repository.items.first().filter { it.source == LibrarySource.NINTENDO_SWITCH }.associateBy { it.name }
+        val marioId = byName.getValue("Super Mario Odyssey").appId
+        val metroidId = byName.getValue("Metroid Dread").appId
+        val metroidHltbId = "Metroid Dread".hashCode() and 0xffff
+        // Simulate pre-upgrade HLTB cache entries (imageUrl == null), one automatic and one manually confirmed/picked.
+        write(
+            "hltb.json",
+            ListSerializer(HltbInfo.serializer()),
+            listOf(
+                HltbInfo(1, fetchedAt = now - 86_400_000L, hltbId = 100, name = "Game One", mainSeconds = 3600, similarity = 1.0),
+                HltbInfo(marioId, fetchedAt = now - 86_400_000L, hltbId = 200, name = "Super Mario Odyssey", mainSeconds = 45_000, similarity = 1.0),
+                HltbInfo(metroidId, fetchedAt = 1_000L, hltbId = metroidHltbId, name = "Metroid Dread", mainSeconds = 12_345, similarity = 1.0, manual = true),
+            ),
+        )
+        val upgraded = newRepository()
+        assertTrue(upgraded.shouldAutoSync())
+
+        upgraded.runSync(force = false)
+
+        val updated = upgraded.items.first().associateBy { it.name }
+        val mario = updated.getValue("Super Mario Odyssey")
+        assertEquals(false, mario.store?.found)
+        assertEquals(listOf("https://howlongtobeat.com/games/super_mario_odyssey.jpg"), mario.headerUrls)
+
+        val metroid = updated.getValue("Metroid Dread")
+        assertEquals(false, metroid.store?.found)
+        assertEquals(listOf("https://howlongtobeat.com/games/metroid_dread.jpg"), metroid.headerUrls)
+        // Manual match metadata and times must be preserved when backfilling imageUrl.
+        val metroidHltb = metroid.hltb!!
+        assertTrue(metroidHltb.manual)
+        assertEquals(metroidHltbId, metroidHltb.hltbId)
+        assertEquals(12_345L, metroidHltb.mainSeconds)
+        assertFalse(upgraded.shouldAutoSync())
+    }
+
+    @Test
+    fun `non-English store search falls back to English for matching and fetches localized store metadata`() = runTest {
+        seedThreeGames()
+        language = "russian"
+        backend.storeCatalog = listOf(292030 to "The Witcher 3: Wild Hunt")
+        backend.localizedStoreNames = mapOf(("russian" to 292030) to "Ведьмак 3: Дикая Охота")
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.GOG, "The Witcher 3: Wild Hunt")
+
+        repository.runSync(force = false)
+
+        val witcher = repository.items.first().single { it.source == LibrarySource.GOG }
+        assertEquals(292030, witcher.steamAppId)
+        assertEquals(true, witcher.store?.found)
+        assertEquals("russian", witcher.store?.language)
+        assertEquals(dev.steamshelf.model.ProtonTier.GOLD, witcher.protonTier)
+        assertTrue(292030 in backend.storeRequests)
+        assertTrue(292030 in backend.protonRequests)
+    }
+
+    @Test
+    fun `ensureDetails enriches an imported game with Steam store, ProtonDB and HLTB on demand`() = runTest {
+        seedThreeGames()
+        backend.storeCatalog = listOf(447040 to "Watch_Dogs® 2")
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.UBISOFT_CONNECT, "WATCH_DOGS 2")
+        val importedId = repository.items.first().single { it.source == LibrarySource.UBISOFT_CONNECT }.appId
+
+        repository.ensureDetails(importedId)
+
+        val item = repository.item(importedId)!!
+        assertEquals(447040, item.steamAppId)
+        assertEquals(dev.steamshelf.model.ProtonTier.GOLD, item.protonTier)
+        assertEquals(36_000L, item.hltb?.mainSeconds)
+        assertTrue(item.headerUrls.first().contains("/447040/header.jpg"))
     }
 
     @Test
@@ -576,19 +694,26 @@ class LibraryRepositoryTest {
     private class FakeBackend : Dispatcher() {
         @Volatile var games: List<Pair<Int, String>> = emptyList()
         @Volatile var familyApps: List<Pair<Int, String>> = emptyList()
+        @Volatile var storeCatalog: List<Pair<Int, String>> = emptyList()
+        @Volatile var localizedStoreNames: Map<Pair<String, Int>, String> = emptyMap()
         @Volatile var steamDown = false
         @Volatile var hltbFails = false
         @Volatile var protonGate: CountDownLatch? = null
         val storeRequests = CopyOnWriteArrayList<Int>()
+        val storeSearches = CopyOnWriteArrayList<String>()
         val protonRequests = CopyOnWriteArrayList<Int>()
         val hltbSearches = CopyOnWriteArrayList<String>()
         val tagLanguages = CopyOnWriteArrayList<String>()
 
         fun clearRequests() {
             storeRequests.clear()
+            storeSearches.clear()
             protonRequests.clear()
             hltbSearches.clear()
         }
+
+        private fun storeItemJson(id: Int, name: String): String =
+            """{"item_type":0,"id":$id,"appid":$id,"name":"$name","type":0,"success":1,"tagids":[19],"platforms":{"steamos_linux":true,"steam_deck_compat_category":2},"assets":{"asset_url_format":"steam/apps/$id/${'$'}{FILENAME}","header":"header.jpg","library_capsule":"library_capsule.jpg"}}"""
 
         override fun dispatch(request: RecordedRequest): MockResponse {
             val url = request.url
@@ -612,9 +737,25 @@ class LibraryRepositoryTest {
                     val input = testJson.parseToJsonElement(url.queryParameter("input_json")!!).jsonObject
                     val ids = input.getValue("ids").jsonArray.map { it.jsonObject.getValue("appid").jsonPrimitive.int }
                     storeRequests += ids
+                    val names = (games + storeCatalog).toMap()
                     jsonResponse(
                         ids.joinToString(",", """{"response":{"store_items":[""", "]}}") { id ->
-                            """{"item_type":0,"id":$id,"appid":$id,"success":1,"tagids":[19],"platforms":{"steamos_linux":true}}"""
+                            storeItemJson(id, names[id] ?: "App $id")
+                        },
+                    )
+                }
+                path == "/IStoreQueryService/SearchSuggestions/v1/" -> {
+                    val input = testJson.parseToJsonElement(url.queryParameter("input_json")!!).jsonObject
+                    val term = input.getValue("search_term").jsonPrimitive.content
+                    val lang = input["context"]?.jsonObject?.get("language")?.jsonPrimitive?.content ?: "english"
+                    storeSearches += term
+                    val needle = dev.steamshelf.data.steam.SteamMatcher.normalize(term)
+                    val hits = storeCatalog.filter { (_, name) ->
+                        needle.isNotEmpty() && dev.steamshelf.data.steam.SteamMatcher.normalize(name).contains(needle)
+                    }
+                    jsonResponse(
+                        hits.joinToString(",", """{"response":{"store_items":[""", "]}}") { (id, name) ->
+                            storeItemJson(id, localizedStoreNames[lang to id] ?: name)
                         },
                     )
                 }
@@ -634,8 +775,9 @@ class LibraryRepositoryTest {
                     val body = testJson.parseToJsonElement(request.body!!.utf8()).jsonObject
                     val query = body.getValue("searchTerms").jsonArray.joinToString(" ") { it.jsonPrimitive.content }
                     hltbSearches += query
+                    val slug = query.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
                     if (hltbFails) MockResponse(code = 500)
-                    else jsonResponse("""{"data":[{"game_id":${query.hashCode() and 0xffff},"game_name":"$query","comp_main":36000}]}""")
+                    else jsonResponse("""{"data":[{"game_id":${query.hashCode() and 0xffff},"game_name":"$query","game_image":"$slug.jpg","comp_main":36000}]}""")
                 }
                 else -> MockResponse(code = 404)
             }

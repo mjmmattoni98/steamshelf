@@ -46,6 +46,8 @@ data class StoreInfo(
     val heroImage: String? = null,
     /** Steam language code the text fields were fetched in; null for caches written before this field existed (English). */
     val language: String? = null,
+    /** Matched Steam AppID when [appId] is a negative local ID for an imported game; null for Steam games or misses. */
+    val steamAppId: Int? = null,
 )
 
 enum class DeckCompat(val code: Int) {
@@ -106,8 +108,12 @@ data class HltbInfo(
     val similarity: Double = 0.0,
     /** True when the user picked, confirmed or rejected the match by hand; never overwritten automatically. */
     val manual: Boolean = false,
+    /** Cover artwork URL from HowLongToBeat; empty when checked with no image, null for pre-upgrade caches. */
+    val imageUrl: String? = null,
 ) {
     val found: Boolean get() = hltbId != null
+
+    val resolvedImageUrl: String? get() = imageUrl?.takeIf { it.isNotBlank() }
 
     /** An automatic match whose name is only a fuzzy fit, so the user should check it. */
     val needsReview: Boolean get() = found && !manual && similarity < CONFIDENT_SIMILARITY

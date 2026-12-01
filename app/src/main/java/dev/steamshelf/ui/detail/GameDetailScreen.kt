@@ -177,13 +177,18 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
                 onConfirmMatch = viewModel::confirmMatch,
                 onOpen = { id -> openUrl(context, HltbApi.pageUrl(id)) },
             )
-            if (game.source.isSteam) {
-                ProtonCard(game, loading, onOpen = { openUrl(context, ProtonDbApi.pageUrl(game.appId)) })
+            val steamAppId = game.steamAppId
+            if (steamAppId != null) {
+                ProtonCard(game, loading, onOpen = { openUrl(context, ProtonDbApi.pageUrl(steamAppId)) })
                 StoreCard(game, tagNames)
                 Links(
-                    onStore = { openUrl(context, "https://store.steampowered.com/app/${game.appId}", externalApp = true) },
-                    onSteamDb = { openUrl(context, "https://steamdb.info/app/${game.appId}/") },
+                    onStore = { openUrl(context, "https://store.steampowered.com/app/$steamAppId", externalApp = true) },
+                    onSteamDb = { openUrl(context, "https://steamdb.info/app/$steamAppId/") },
                 )
+            } else if (!game.source.isSteam && game.store == null && loading) {
+                SectionCard(stringResource(R.string.proton_store_loading_title)) {
+                    LoadingRow(stringResource(R.string.proton_store_loading))
+                }
             }
             Spacer(Modifier.height(16.dp))
         }

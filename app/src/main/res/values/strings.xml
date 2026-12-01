@@ -221,6 +221,8 @@
     <string name="hltb_uncertain_badge">Possible HowLongToBeat match; check it on the game page</string>
     <string name="hltb_confirm_match">It\'s right</string>
     <string name="proton_title">ProtonDB</string>
+    <string name="proton_store_loading_title">ProtonDB &amp; Steam</string>
+    <string name="proton_store_loading">Looking up Steam and ProtonDB details…</string>
     <string name="proton_loading">Loading ProtonDB rating…</string>
     <string name="proton_not_fetched">Not fetched yet.</string>
     <string name="proton_no_reports">No ProtonDB reports for this game yet.</string>

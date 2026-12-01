@@ -36,7 +36,7 @@ enum class ProtonFilter {
     BORKED,
     NO_REPORTS;
 
-    fun matches(item: GameItem): Boolean = item.source.isSteam && when (this) {
+    fun matches(item: GameItem): Boolean = item.steamAppId != null && when (this) {
         NATIVE -> item.linuxNative
         PLATINUM -> item.protonTier == ProtonTier.PLATINUM
         GOLD -> item.protonTier == ProtonTier.GOLD
@@ -54,7 +54,7 @@ enum class DeckFilter(val compat: DeckCompat) {
     UNSUPPORTED(DeckCompat.UNSUPPORTED),
     UNKNOWN(DeckCompat.UNKNOWN);
 
-    fun matches(item: GameItem): Boolean = item.source.isSteam && item.deck == compat
+    fun matches(item: GameItem): Boolean = item.steamAppId != null && item.deck == compat
 }
 
 @Serializable

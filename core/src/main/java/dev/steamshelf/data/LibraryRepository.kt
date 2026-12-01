@@ -18,7 +18,9 @@ import dev.steamshelf.data.server.ServerUrl
 import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamLanguage
+import dev.steamshelf.data.steam.SteamMatcher
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
@@ -237,7 +239,7 @@ class LibraryRepository(
     suspend fun importLibraries(libraries: Map<LibrarySource, List<ImportedTitle>>, keepKnownPlaytime: Boolean = false) {
         if (libraries.isEmpty()) return
         settings.replaceImportedLibraries(libraries, keepKnownPlaytime)
-        if (settings.syncPrefs.first().autoHltb) requestSyncPass()
+        if (libraries.values.any { it.isNotEmpty() }) requestSyncPass()
     }
 
     suspend fun removeImportedLibrary(source: LibrarySource) = settings.replaceImportedLibraries(mapOf(source to emptyList()))
@@ -309,7 +311,8 @@ class LibraryRepository(
         if (settings.account.first() == null) return false
         val last = settings.syncPrefs.first().lastLibrarySync
         val languageChanged = _tagNames.value.isNotEmpty() && (tagLanguage.value ?: SteamLanguage.ENGLISH) != storeLanguage()
-        return games.value.isEmpty() || clock() - last > AUTO_SYNC_INTERVAL_MS || languageChanged
+        val importedNeedsEnrichment = settings.importedGames.first().any { store.value[it.appId] == null }
+        return games.value.isEmpty() || clock() - last > AUTO_SYNC_INTERVAL_MS || languageChanged || importedNeedsEnrichment
     }
 
     /** Reloads the library from Steam (or the connected server), then fills in anything missing or stale. No-op if already running. */
@@ -444,8 +447,8 @@ class LibraryRepository(
                 tagLanguage.value = language
             }
         }
-        syncStore(owned, refreshBefore, language)?.let(problems::add)
-        if (prefs.autoProtonDb) syncProton(owned, refreshBefore)?.let(problems::add)
+        syncStore(owned, imported, refreshBefore, language)?.let(problems::add)
+        if (prefs.autoProtonDb) syncProton(owned + imported, refreshBefore)?.let(problems::add)
         if (prefs.autoHltb) syncHltb(owned + imported, refreshBefore)?.let(problems::add)
         return true
     }
@@ -650,6 +653,8 @@ class LibraryRepository(
                     liveServerConnection.value = null
                     lastRemotePull = 0L
                     games.update { list -> list.filter { it.source.isSteam } }
+                    store.update { map -> map.filterKeys { it > 0 } }
+                    proton.update { map -> map.filterKeys { it > 0 } }
                     statuses.update { map -> map.filterKeys { it > 0 } }
                     hltbTimes.update { map -> map.filterKeys { it > 0 } }
                     _lists.update { all -> all.map { it.copy(appIds = it.appIds.filter { id -> id > 0 }) } }
@@ -728,8 +733,12 @@ class LibraryRepository(
         if (settings.serverConnection.first() != null) {
             remoteSyncLock.withLock {
                 val server = settings.serverConnection.first() ?: return@withLock
-                val missing = hltbTimes.value[appId] == null ||
-                    (game.source.isSteam && (store.value[appId] == null || proton.value[appId] == null))
+                val currentStore = store.value[appId]
+                val currentHltb = hltbTimes.value[appId]
+                val missing = currentHltb == null ||
+                    currentStore == null ||
+                    (resolvedSteamAppId(game, currentStore) != null && proton.value[appId] == null) ||
+                    needsHltbImageBackfill(game, currentStore, currentHltb)
                 if (!missing) return@withLock
                 val api = requireNotNull(serverApi)
                 attempt { api.ensureDetails(server, appId) }?.let { details ->
@@ -741,21 +750,61 @@ class LibraryRepository(
             return@coroutineScope
         }
         val now = clock()
-        launch {
-            if (game.source.isSteam && store.value[appId] == null) {
-                attempt { steam.getStoreItems(listOf(appId), country(), now, storeLanguage()) }
-                    ?.let { infos -> store.update { it + infos.associateBy(StoreInfo::appId) } }
+        if (game.source.isSteam) {
+            launch {
+                if (store.value[appId] == null) {
+                    attempt { steam.getStoreItems(listOf(appId), country(), now, storeLanguage()) }
+                        ?.let { infos -> store.update { it + infos.associateBy(StoreInfo::appId) } }
+                }
             }
-        }
-        launch {
-            if (game.source.isSteam && proton.value[appId] == null) {
-                attempt { protonDb.summary(appId, now) }?.let { info -> proton.update { it + (appId to info) } }
+            launch {
+                if (proton.value[appId] == null) {
+                    attempt { protonDb.summary(appId, now) }?.let { info -> proton.update { it + (appId to info) } }
+                }
             }
-        }
-        launch {
-            if (hltbTimes.value[appId] == null) {
-                attempt { lookupHltb(game) }?.let { info ->
-                    hltbTimes.update { current -> if (appId in current) current else current + (appId to info) }
+            launch {
+                if (hltbTimes.value[appId] == null) {
+                    attempt { lookupHltb(game) }?.let { info ->
+                        hltbTimes.update { current -> if (appId in current) current else current + (appId to info) }
+                    }
+                }
+            }
+        } else {
+            val needHltbNow = hltbTimes.value[appId] == null
+            launch {
+                var currentStore = store.value[appId]
+                if (currentStore == null) {
+                    attempt { lookupImportedStore(game, country(), now, storeLanguage()) }?.let { info ->
+                        store.update { it + (appId to info) }
+                        currentStore = info
+                    }
+                }
+                val steamId = resolvedSteamAppId(game, currentStore)
+                if (steamId != null && proton.value[appId] == null) {
+                    attempt { protonDb.summary(steamId, now).copy(appId = appId) }?.let { info ->
+                        proton.update { it + (appId to info) }
+                    }
+                }
+                val existingHltb = hltbTimes.value[appId]
+                if (!needHltbNow && existingHltb != null && needsHltbImageBackfill(game, currentStore, existingHltb)) {
+                    val updated = if (existingHltb.manual) {
+                        attempt { backfillHltbImage(existingHltb) }
+                    } else {
+                        attempt { lookupHltb(game) }
+                    }
+                    updated?.let { info ->
+                        hltbTimes.update { current ->
+                            val cur = current[appId]
+                            if (canUpdateHltb(cur, info)) current + (appId to info) else current
+                        }
+                    }
+                }
+            }
+            if (needHltbNow) {
+                launch {
+                    attempt { lookupHltb(game) }?.let { info ->
+                        hltbTimes.update { current -> if (appId in current) current else current + (appId to info) }
+                    }
                 }
             }
         }
@@ -1090,40 +1139,172 @@ class LibraryRepository(
 
     // region sync phases
 
-    private suspend fun syncStore(owned: List<OwnedGame>, refreshBefore: Long?, language: String): SyncProblem? {
+    private suspend fun syncStore(
+        owned: List<OwnedGame>,
+        imported: List<OwnedGame>,
+        refreshBefore: Long?,
+        language: String,
+    ): SyncProblem? {
         val now = clock()
-        val todo = owned.map { it.appId }.filter { id ->
-            val info = store.value[id]
+        fun storeDue(info: StoreInfo?): Boolean =
             info == null || refreshDue(info.fetchedAt, refreshBefore) ||
                 now - info.fetchedAt > (if (info.found) STORE_TTL_MS else STORE_MISS_TTL_MS) ||
                 // Fetched in another language: the device language changed since.
                 (info.found && (info.language ?: SteamLanguage.ENGLISH) != language)
+
+        val batchTargets = mutableListOf<Pair<Int, Int>>()
+        owned.forEach { game ->
+            if (storeDue(store.value[game.appId])) batchTargets += game.appId to game.appId
         }
-        if (todo.isEmpty()) return null
+        val searchTargets = mutableListOf<OwnedGame>()
+        imported.forEach { game ->
+            val existing = store.value[game.appId]
+            if (!storeDue(existing)) return@forEach
+            val knownSteamId = existing?.takeIf { it.found }?.steamAppId?.takeIf { it > 0 }
+            if (knownSteamId != null && refreshBefore == null) {
+                batchTargets += game.appId to knownSteamId
+            } else {
+                searchTargets += game
+            }
+        }
+
+        val total = batchTargets.size + searchTargets.size
+        if (total == 0) return null
         var done = 0
-        var failedBatches = 0
-        setPhase(SyncPhase.STORE, 0, todo.size)
-        for (batch in todo.chunked(STORE_BATCH_SIZE)) {
-            val infos = attempt { steam.getStoreItems(batch, country(), now, language) }
-            if (infos == null) failedBatches++ else store.update { it + infos.associateBy(StoreInfo::appId) }
-            done += batch.size
-            setPhase(SyncPhase.STORE, done, todo.size)
+        val failures = AtomicInteger()
+        setPhase(SyncPhase.STORE, 0, total)
+
+        if (batchTargets.isNotEmpty()) {
+            val targetsBySteamId = batchTargets.groupBy({ it.second }, { it.first })
+            val uniqueSteamIds = targetsBySteamId.keys.toList()
+            for (batch in uniqueSteamIds.chunked(STORE_BATCH_SIZE)) {
+                val infos = attempt { steam.getStoreItems(batch, country(), now, language) }
+                val batchTargetCount = batch.sumOf { targetsBySteamId.getValue(it).size }
+                if (infos == null) {
+                    failures.incrementAndGet()
+                } else {
+                    val updates = HashMap<Int, StoreInfo>(batchTargetCount)
+                    val clearedProton = mutableListOf<Int>()
+                    for (info in infos) {
+                        for (localId in targetsBySteamId.getValue(info.appId)) {
+                            if (localId > 0) {
+                                updates[localId] = info
+                            } else {
+                                val mapped = if (info.found) info.copy(appId = localId, steamAppId = info.appId)
+                                else StoreInfo(appId = localId, fetchedAt = now, found = false)
+                                updates[localId] = mapped
+                                if (!info.found) clearedProton += localId
+                            }
+                        }
+                    }
+                    store.update { it + updates }
+                    if (clearedProton.isNotEmpty()) proton.update { it - clearedProton }
+                }
+                done += batchTargetCount
+                setPhase(SyncPhase.STORE, done, total)
+            }
         }
-        return if (failedBatches > 0) SyncProblem.StoreIncomplete else null
+
+        if (searchTargets.isNotEmpty()) {
+            val byId = searchTargets.associateBy { it.appId }
+            val consecutiveRateLimits = AtomicInteger()
+            val previousSteamIds = searchTargets.associate { it.appId to store.value[it.appId]?.steamAppId }
+            try {
+                runBatched(
+                    phase = SyncPhase.STORE,
+                    ids = searchTargets.map { it.appId },
+                    concurrency = STEAM_SEARCH_CONCURRENCY,
+                    target = store,
+                    progressOffset = done,
+                    progressTotal = total,
+                ) { id ->
+                    val game = byId.getValue(id)
+                    val info = lookupImportedStoreForSync(game, country(), now, language, consecutiveRateLimits)
+                    if (info == null) {
+                        failures.incrementAndGet()
+                    } else if (previousSteamIds[id] != info.steamAppId) {
+                        // Steam match changed or disappeared: drop stale ProtonDB data so syncProton refreshes it.
+                        proton.update { it - id }
+                    }
+                    delay(STEAM_SEARCH_SPACING_MS)
+                    info
+                }
+            } catch (_: SteamSearchRateLimited) {
+                failures.incrementAndGet()
+            }
+        }
+
+        return if (failures.get() > 0) SyncProblem.StoreIncomplete else null
     }
 
-    private suspend fun syncProton(owned: List<OwnedGame>, refreshBefore: Long?): SyncProblem? {
+    private suspend fun lookupImportedStore(
+        game: OwnedGame,
+        countryCode: String,
+        now: Long,
+        language: String,
+    ): StoreInfo {
+        val queries = SteamMatcher.searchQueries(game.name)
+        for (query in queries) {
+            val candidates = steam.searchStore(query, countryCode, now, language)
+            val best = SteamMatcher.bestMatch(game.name, candidates)
+            if (best != null) {
+                return best.store.copy(appId = game.appId, steamAppId = best.appId)
+            }
+        }
+        if (language != SteamLanguage.ENGLISH) {
+            for (query in queries) {
+                val candidates = steam.searchStore(query, countryCode, now, SteamLanguage.ENGLISH)
+                val best = SteamMatcher.bestMatch(game.name, candidates)
+                if (best != null) {
+                    val localized = attempt { steam.getStoreItems(listOf(best.appId), countryCode, now, language) }
+                        ?.firstOrNull()
+                        ?.takeIf { it.found }
+                    return (localized ?: best.store).copy(appId = game.appId, steamAppId = best.appId)
+                }
+            }
+        }
+        return StoreInfo(appId = game.appId, fetchedAt = now, found = false)
+    }
+
+    private suspend fun lookupImportedStoreForSync(
+        game: OwnedGame,
+        countryCode: String,
+        now: Long,
+        language: String,
+        consecutiveRateLimits: AtomicInteger,
+    ): StoreInfo? = try {
+        lookupImportedStore(game, countryCode, now, language).also {
+            consecutiveRateLimits.set(0)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SteamApiException) {
+        if (e.reason == SteamApiException.Reason.RATE_LIMITED) {
+            if (consecutiveRateLimits.incrementAndGet() >= STEAM_SEARCH_MAX_RATE_LIMITS) {
+                throw SteamSearchRateLimited()
+            }
+        }
+        null
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun syncProton(allGames: List<OwnedGame>, refreshBefore: Long?): SyncProblem? {
         val now = clock()
-        val todo = owned.map { it.appId }.filter { id ->
-            val info = proton.value[id]
-            info == null || refreshDue(info.fetchedAt, refreshBefore) || now - info.fetchedAt > PROTON_TTL_MS
+        val todo = allGames.mapNotNull { game ->
+            val steamId = resolvedSteamAppId(game, store.value[game.appId]) ?: return@mapNotNull null
+            val info = proton.value[game.appId]
+            val due = info == null || refreshDue(info.fetchedAt, refreshBefore) || now - info.fetchedAt > PROTON_TTL_MS
+            if (due) game.appId to steamId else null
         }
         if (todo.isEmpty()) return null
+        val steamIdByLocalId = todo.toMap()
         val failures = AtomicInteger()
         try {
-            runBatched(SyncPhase.PROTONDB, todo, concurrency = 6, target = proton) { id ->
+            runBatched(SyncPhase.PROTONDB, todo.map { it.first }, concurrency = 6, target = proton) { id ->
                 if (livePrefs.value?.autoProtonDb == false) throw SourceTurnedOff()
-                attempt { protonDb.summary(id, now) } ?: run { failures.incrementAndGet(); null }
+                val steamId = steamIdByLocalId.getValue(id)
+                attempt { protonDb.summary(steamId, now).copy(appId = id) } ?: run { failures.incrementAndGet(); null }
             }
         } catch (_: SourceTurnedOff) {
             return null
@@ -1138,6 +1319,7 @@ class LibraryRepository(
                 val info = hltbTimes.value[game.appId]
                 when {
                     info == null -> true
+                    needsHltbImageBackfill(game, store.value[game.appId], info) -> true
                     info.manual -> false
                     refreshDue(info.fetchedAt, refreshBefore) -> true
                     else -> now - info.fetchedAt > if (info.found) HLTB_TTL_MS else HLTB_MISS_TTL_MS
@@ -1149,11 +1331,15 @@ class LibraryRepository(
         val byId = todo.associateBy { it.appId }
         val consecutiveFailures = AtomicInteger()
         return try {
-            // A match the user picked while this phase was running wins over the automatic one.
-            val keepManual = { old: HltbInfo? -> old?.manual != true }
-            runBatched(SyncPhase.HLTB, todo.map { it.appId }, concurrency = 2, target = hltbTimes, replace = keepManual) { id ->
+            runBatched(SyncPhase.HLTB, todo.map { it.appId }, concurrency = 2, target = hltbTimes, replace = ::canUpdateHltb) { id ->
                 if (livePrefs.value?.autoHltb == false) throw SourceTurnedOff()
-                val info = lookupHltbWithRetry(byId.getValue(id))
+                val game = byId.getValue(id)
+                val existing = hltbTimes.value[id]
+                val info = if (existing?.manual == true && needsHltbImageBackfill(game, store.value[id], existing)) {
+                    withHltbRetry { backfillHltbImage(existing) }
+                } else {
+                    withHltbRetry { lookupHltb(game) }
+                }
                 if (info == null) {
                     if (consecutiveFailures.incrementAndGet() >= HLTB_MAX_CONSECUTIVE_FAILURES) throw HltbUnavailable()
                 } else {
@@ -1176,13 +1362,33 @@ class LibraryRepository(
 
     private class HltbUnavailable : Exception()
 
+    private class SteamSearchRateLimited : Exception()
+
     /** The user switched a source off in settings while its phase was running. */
     private class SourceTurnedOff : Exception()
 
-    private suspend fun lookupHltbWithRetry(game: OwnedGame): HltbInfo? {
+    private fun resolvedSteamAppId(game: OwnedGame, info: StoreInfo?): Int? = when {
+        game.source.isSteam -> game.appId
+        info?.found == true -> info.steamAppId?.takeIf { it > 0 }
+        else -> null
+    }
+
+    /** Pre-upgrade HLTB cache entries lacked [HltbInfo.imageUrl]; backfill once for non-Steam games without Steam art. */
+    private fun needsHltbImageBackfill(game: OwnedGame, storeInfo: StoreInfo?, hltbInfo: HltbInfo?): Boolean =
+        !game.source.isSteam &&
+            storeInfo?.found != true &&
+            hltbInfo != null &&
+            hltbInfo.found &&
+            hltbInfo.imageUrl == null
+
+    /** A match the user picked while a sync ran wins, except when backfilling missing artwork onto the same match. */
+    private fun canUpdateHltb(old: HltbInfo?, incoming: HltbInfo): Boolean =
+        old?.manual != true || (incoming.manual && old.hltbId == incoming.hltbId && old.imageUrl == null)
+
+    private suspend fun withHltbRetry(block: suspend () -> HltbInfo): HltbInfo? {
         repeat(3) { attemptNo ->
             try {
-                return lookupHltb(game)
+                return block()
             } catch (_: HltbRateLimitedException) {
                 delay(HLTB_RATE_LIMIT_BACKOFF_MS * (attemptNo + 1))
             } catch (e: CancellationException) {
@@ -1192,6 +1398,17 @@ class LibraryRepository(
             }
         }
         return null
+    }
+
+    private suspend fun backfillHltbImage(existing: HltbInfo): HltbInfo {
+        val targetId = existing.hltbId ?: return existing
+        val name = existing.name?.takeIf { it.isNotBlank() } ?: return existing.copy(imageUrl = "")
+        val queries = (listOf(name, HltbMatcher.searchQuery(name)) + HltbMatcher.fallbackQueries(name)).distinct()
+        for (query in queries) {
+            val hit = hltb.search(query, size = 20).firstOrNull { it.id == targetId }
+            if (hit != null) return existing.copy(imageUrl = hit.imageUrl.orEmpty())
+        }
+        return existing.copy(imageUrl = "")
     }
 
     private suspend fun lookupHltb(game: OwnedGame): HltbInfo {
@@ -1215,7 +1432,9 @@ class LibraryRepository(
         ids: List<Int>,
         concurrency: Int,
         target: MutableStateFlow<Map<Int, T>>,
-        replace: (old: T?) -> Boolean = { true },
+        replace: (old: T?, incoming: T) -> Boolean = { _, _ -> true },
+        progressOffset: Int = 0,
+        progressTotal: Int = ids.size,
         fetch: suspend (Int) -> T?,
     ) = coroutineScope {
         if (ids.isEmpty()) return@coroutineScope
@@ -1229,12 +1448,12 @@ class LibraryRepository(
                     if (pending.remove(k, v)) snapshot[k] = v
                 }
                 if (snapshot.isNotEmpty()) {
-                    target.update { current -> current + snapshot.filterKeys { replace(current[it]) } }
+                    target.update { current -> current + snapshot.filter { (id, incoming) -> replace(current[id], incoming) } }
                 }
             }
-            setPhase(phase, done.get(), ids.size)
+            setPhase(phase, progressOffset + done.get(), progressTotal)
         }
-        setPhase(phase, 0, ids.size)
+        setPhase(phase, progressOffset, progressTotal)
         val flusher = launch {
             while (isActive) {
                 delay(FLUSH_INTERVAL_MS)
@@ -1377,6 +1596,7 @@ class LibraryRepository(
         releaseYear = releaseYear,
         similarity = similarity,
         manual = manual,
+        imageUrl = imageUrl.orEmpty(),
     )
 
     /** Runs [block], turning failures into null but letting cancellation through. */
@@ -1420,6 +1640,9 @@ class LibraryRepository(
         const val HLTB_MISS_TTL_MS = 14 * DAY_MS
 
         private const val STORE_BATCH_SIZE = 50
+        private const val STEAM_SEARCH_CONCURRENCY = 3
+        private const val STEAM_SEARCH_SPACING_MS = 100L
+        private const val STEAM_SEARCH_MAX_RATE_LIMITS = 3
         const val FLUSH_INTERVAL_MS = 750L
         const val PERSIST_INTERVAL_MS = 3_000L
         private const val HLTB_REQUEST_SPACING_MS = 350L

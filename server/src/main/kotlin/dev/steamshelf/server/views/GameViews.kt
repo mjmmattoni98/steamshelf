@@ -87,13 +87,20 @@ fun FlowContent.gameContent(
                 listsCard(item, lists, knownAppIds)
                 hltbCard(item, loading)
             }
-            if (item.source.isSteam) {
+            val steamAppId = item.steamAppId
+            if (steamAppId != null) {
                 div("game-column") {
-                    protonCard(item, loading)
+                    protonCard(item, steamAppId, loading)
                     storeCard(item, tagNames)
                     div("link-row") {
-                        externalLink("https://store.steampowered.com/app/${item.appId}", "Steam store", "btn")
-                        externalLink("https://steamdb.info/app/${item.appId}/", "SteamDB", "btn")
+                        externalLink("https://store.steampowered.com/app/$steamAppId", "Steam store", "btn")
+                        externalLink("https://steamdb.info/app/$steamAppId/", "SteamDB", "btn")
+                    }
+                }
+            } else if (!item.source.isSteam && item.store == null && loading) {
+                div("game-column") {
+                    card("ProtonDB & Steam") {
+                        loadingRow("Looking up Steam and ProtonDB details…")
                     }
                 }
             }
@@ -329,7 +336,7 @@ private fun FlowContent.hltbCard(item: GameItem, loading: Boolean) {
 
 private fun polled(count: Int): String? = count.takeIf { it > 0 }?.let { "${Format.count(it)} polled" }
 
-private fun FlowContent.protonCard(item: GameItem, loading: Boolean) {
+private fun FlowContent.protonCard(item: GameItem, steamAppId: Int, loading: Boolean) {
     val info = item.proton
     val tier = info?.tier
     card("ProtonDB") {
@@ -352,7 +359,7 @@ private fun FlowContent.protonCard(item: GameItem, loading: Boolean) {
             }
         }
         if (item.linuxNative) p("native-note") { +"This game has a native Linux version." }
-        div("actions") { externalLink(ProtonDbApi.pageUrl(item.appId), "Open on ProtonDB", "btn ghost") }
+        div("actions") { externalLink(ProtonDbApi.pageUrl(steamAppId), "Open on ProtonDB", "btn ghost") }
     }
 }
 

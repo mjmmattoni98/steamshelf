@@ -271,6 +271,8 @@ class ServerTest {
             "ubisoft_connect" to "Beyond Good & Evil",
             "gog" to "Hollow Knight",
             "epic_games" to "Alan Wake 2",
+            "ea" to "Mass Effect Legendary Edition",
+            "battle_net" to "Diablo IV",
             "playstation" to "Astro Bot",
             "nintendo_switch" to "Super Mario Odyssey",
         )
@@ -281,19 +283,36 @@ class ServerTest {
             val response = client.submitForm(path, parameters { append("games", name) })
             assertEquals("/settings#platform-libraries", response.headers[HttpHeaders.Location])
         }
-        assertEquals(8, container.repository.items.first().size)
+        withTimeout(10_000) {
+            while (container.repository.sync.value.running ||
+                container.repository.items.first().any { !it.source.isSteam && it.store == null }
+            ) delay(20)
+        }
+        assertEquals(10, container.repository.items.first().size)
         val imported = container.repository.items.first().single { it.source == LibrarySource.GOG }
         assertTrue(imported.appId < 0)
+        assertEquals(367520, imported.steamAppId)
+        val unmatched = container.repository.items.first().single { it.source == LibrarySource.PLAYSTATION }
+        assertEquals(null, unmatched.steamAppId)
 
         val filtered = client.get("/?source=gog").bodyAsText()
         assertTrue(filtered.contains("Hollow Knight"))
         assertTrue(filtered.contains("Playtime unavailable"))
+        assertTrue(filtered.contains("/367520/header.jpg"))
+        assertTrue(filtered.contains("Verified"))
         assertFalse(filtered.contains("Alan Wake 2"))
         assertFalse(filtered.contains("/games/367520"))
         assertFalse(client.get("/?source=gog&play=unplayed").bodyAsText().contains("Hollow Knight"))
+        assertTrue(client.get("/?source=gog&proton=platinum").bodyAsText().contains("Hollow Knight"))
+        assertTrue(client.get("/?source=ea").bodyAsText().contains("Mass Effect Legendary Edition"))
+        assertTrue(client.get("/?source=battle_net").bodyAsText().contains("Diablo IV"))
 
         val gamePath = "/games/${imported.appId}"
-        assertFalse(client.get(gamePath).bodyAsText().contains("store.steampowered.com"))
+        val matchedPage = client.get(gamePath).bodyAsText()
+        assertTrue(matchedPage.contains("https://store.steampowered.com/app/367520"))
+        assertTrue(matchedPage.contains("https://www.protondb.com/app/367520"))
+        assertTrue(matchedPage.contains("https://steamdb.info/app/367520/"))
+        assertFalse(client.get("/games/${unmatched.appId}").bodyAsText().contains("store.steampowered.com"))
         assertEquals(HttpStatusCode.OK, client.submitForm(gamePath + "/status", parameters { append("status", "finished") }).status)
         assertEquals(HttpStatusCode.OK, client.post(gamePath + "/hltb/none").status)
 
@@ -316,7 +335,7 @@ class ServerTest {
         }.status)
         assertEquals(HttpStatusCode.Found, client.post("$gogPath/remove").status)
         assertEquals(HttpStatusCode.NotFound, client.get(gamePath).status)
-        assertEquals(7, container.repository.items.first().size)
+        assertEquals(9, container.repository.items.first().size)
     }
 
     @Test
