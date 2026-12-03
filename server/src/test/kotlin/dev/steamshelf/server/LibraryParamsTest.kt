@@ -37,7 +37,7 @@ class LibraryParamsTest {
         val view = LibraryView(
             prefs = LibraryPrefs(
                 filter = LibraryFilter(
-                    playStates = setOf(PlayStateFilter.IN_PROGRESS, PlayStateFilter.UNPLAYED),
+                    playStates = setOf(PlayStateFilter.IN_PROGRESS, PlayStateFilter.UNPLAYED, PlayStateFilter.FINISHED),
                     proton = setOf(ProtonFilter.GOLD),
                     deck = setOf(DeckFilter.VERIFIED),
                     length = setOf(LengthFilter.SHORT),
@@ -55,7 +55,7 @@ class LibraryParamsTest {
         )
         val encoded = LibraryParams.encode(view)
         assertEquals(
-            "q=dark+souls&play=unplayed&play=in_progress&proton=gold&deck=verified&length=short&review=80&tag=19&tag=492" +
+            "q=dark+souls&play=unplayed&play=in_progress&play=finished&proton=gold&deck=verified&length=short&review=80&tag=19&tag=492" +
                 "&controller=1&hltb_review=1&hidden=1&rating=at_least_8&sort=time_left&desc=1&view=grid",
             encoded,
         )
@@ -82,6 +82,11 @@ class LibraryParamsTest {
         assertEquals(setOf(ProtonFilter.NATIVE, ProtonFilter.PLATINUM, ProtonFilter.GOLD), linux.filter.proton)
         assertTrue(LibraryToggle.LINUX.isOn(linux.filter))
         assertEquals(emptySet<ProtonFilter>(), LibraryToggle.LINUX.apply(linux).filter.proton)
+
+        val finished = LibraryToggle.FINISHED.apply(LibraryView())
+        assertEquals(setOf(PlayStateFilter.FINISHED), finished.filter.playStates)
+        assertTrue(LibraryToggle.FINISHED.isOn(finished.filter))
+        assertEquals(emptySet<PlayStateFilter>(), LibraryToggle.FINISHED.apply(finished).filter.playStates)
 
         val under15 = LibraryToggle.UNDER_15H.apply(LibraryView())
         assertEquals(setOf(LengthFilter.SHORT, LengthFilter.MEDIUM), under15.filter.length)

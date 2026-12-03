@@ -61,6 +61,7 @@ fun PlayStateFilter.labelRes(): Int = when (this) {
     PlayStateFilter.TRIED -> R.string.play_state_tried
     PlayStateFilter.IN_PROGRESS -> R.string.play_state_in_progress
     PlayStateFilter.BEATEN -> R.string.play_state_beaten
+    PlayStateFilter.FINISHED -> R.string.status_finished
     PlayStateFilter.RECENT -> R.string.play_state_recent
     PlayStateFilter.DROPPED -> R.string.status_dropped
 }

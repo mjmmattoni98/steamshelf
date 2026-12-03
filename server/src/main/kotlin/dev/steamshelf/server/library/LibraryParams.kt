@@ -140,6 +140,7 @@ val Enum<*>.key: String get() = name.lowercase()
 enum class LibraryToggle(val label: String?) {
     UNPLAYED("Never played"),
     IN_PROGRESS("In progress"),
+    FINISHED("Finished"),
     LINUX("Runs great on Linux"),
     DECK_VERIFIED("Deck Verified"),
     UNDER_15H("Under 15 h"),
@@ -152,6 +153,7 @@ enum class LibraryToggle(val label: String?) {
     fun isOn(filter: LibraryFilter): Boolean = when (this) {
         UNPLAYED -> PlayStateFilter.UNPLAYED in filter.playStates
         IN_PROGRESS -> PlayStateFilter.IN_PROGRESS in filter.playStates
+        FINISHED -> PlayStateFilter.FINISHED in filter.playStates
         LINUX -> filter.proton.containsAll(LINUX_READY)
         DECK_VERIFIED -> DeckFilter.VERIFIED in filter.deck
         UNDER_15H -> filter.length == UNDER_15H_LENGTHS
@@ -167,6 +169,7 @@ enum class LibraryToggle(val label: String?) {
         return when (this) {
             UNPLAYED -> withFilter(f.copy(playStates = f.playStates.toggle(PlayStateFilter.UNPLAYED)))
             IN_PROGRESS -> withFilter(f.copy(playStates = f.playStates.toggle(PlayStateFilter.IN_PROGRESS)))
+            FINISHED -> withFilter(f.copy(playStates = f.playStates.toggle(PlayStateFilter.FINISHED)))
             LINUX -> withFilter(f.copy(proton = if (f.proton.containsAll(LINUX_READY)) f.proton - LINUX_READY else f.proton + LINUX_READY))
             DECK_VERIFIED -> withFilter(f.copy(deck = f.deck.toggle(DeckFilter.VERIFIED)))
             UNDER_15H -> withFilter(f.copy(length = if (f.length == UNDER_15H_LENGTHS) emptySet() else UNDER_15H_LENGTHS))
@@ -178,7 +181,7 @@ enum class LibraryToggle(val label: String?) {
     }
 
     companion object {
-        val QUICK = listOf(UNPLAYED, IN_PROGRESS, LINUX, DECK_VERIFIED, UNDER_15H, RECENT)
+        val QUICK = listOf(UNPLAYED, IN_PROGRESS, FINISHED, LINUX, DECK_VERIFIED, UNDER_15H, RECENT)
         private val LINUX_READY = setOf(ProtonFilter.NATIVE, ProtonFilter.PLATINUM, ProtonFilter.GOLD)
         private val UNDER_15H_LENGTHS = setOf(LengthFilter.SHORT, LengthFilter.MEDIUM)
 

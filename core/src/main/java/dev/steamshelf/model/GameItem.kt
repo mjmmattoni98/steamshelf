@@ -46,6 +46,7 @@ data class GameItem(
 
     val hidden: Boolean get() = status == PlayStatus.HIDDEN
     val dropped: Boolean get() = status == PlayStatus.DROPPED
+    val finished: Boolean get() = status == PlayStatus.FINISHED
 
     /** Marked finished by the user, or (with no verdict of theirs) played at least a typical main-story run. */
     val beaten: Boolean = when (status) {

@@ -428,6 +428,9 @@ private fun QuickFilters(
             Quick(R.string.quick_in_progress, PlayStateFilter.IN_PROGRESS in filter.playStates) {
                 it.copy(playStates = it.playStates.toggle(PlayStateFilter.IN_PROGRESS))
             },
+            Quick(R.string.status_finished, PlayStateFilter.FINISHED in filter.playStates) {
+                it.copy(playStates = it.playStates.toggle(PlayStateFilter.FINISHED))
+            },
             Quick(R.string.quick_linux, filter.proton.containsAll(LINUX_READY)) {
                 it.copy(proton = if (it.proton.containsAll(LINUX_READY)) it.proton - LINUX_READY else it.proton + LINUX_READY)
             },

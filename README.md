@@ -16,7 +16,7 @@ An Android app, and a web app you host yourself, for browsing your Steam library
   Steam Deck status and HowLongToBeat time on each card, plus a progress bar showing how much of a
   typical main-story run you've played.
 - **Filters** (combine freely; options within a group are OR-ed, groups are AND-ed):
-  - Play status: never played, played < 2 h, started but not beaten, past main story, played in the last 2 weeks,
+  - Play status: never played, played < 2 h, started but not beaten, past main story, finished, played in the last 2 weeks,
     dropped; plus "show hidden games"
   - ProtonDB: native Linux, Platinum, Gold, Silver, Bronze, Borked, no reports
   - Steam Deck: Verified, Playable, Unsupported, Unknown
@@ -25,7 +25,7 @@ An Android app, and a web app you host yourself, for browsing your Steam library
   - Players: single-player, co-op, multiplayer, local/split screen, full controller support
   - Steam review score (70 / 80 / 90 %+)
   - Steam tags (searchable, must match all selected)
-- **Quick chips** for the common cases: Never played, In progress, Runs great on Linux, Deck Verified, Under 15 h,
+- **Quick chips** for the common cases: Never played, In progress, Finished, Runs great on Linux, Deck Verified, Under 15 h,
   Played recently, and "Check HLTB matches" when some matches are uncertain.
 - **Sorting** by name, playtime, last played, time to beat, time left to beat, ProtonDB rating,
   Steam reviews or release date.

@@ -126,6 +126,25 @@ class LibraryQueryTest {
         val elsewhere = item(1, "Played elsewhere", minutes = 0, deck = 0, tier = null, mainHours = 5.0, status = PlayStatus.FINISHED)
         assertFalse(PlayStateFilter.UNPLAYED.matches(elsewhere))
         assertTrue(PlayStateFilter.BEATEN.matches(elsewhere))
+        assertTrue(PlayStateFilter.FINISHED.matches(elsewhere))
+    }
+
+    @Test
+    fun `finished filter matches only games marked finished and excludes automatic beaten games`() {
+        val markedFinished = item(1, "Marked Finished", minutes = 60, deck = 0, tier = null, mainHours = 20.0, status = PlayStatus.FINISHED)
+        val beatenByTime = item(2, "Beaten By Time", minutes = 600, deck = 0, tier = null, mainHours = 5.0)
+        val dropped = item(3, "Dropped", minutes = 300, deck = 0, tier = null, mainHours = 5.0, status = PlayStatus.DROPPED)
+        val unplayed = item(4, "Unplayed", minutes = 0, deck = 0, tier = null, mainHours = 5.0)
+        val all = listOf(markedFinished, beatenByTime, dropped, unplayed)
+
+        assertEquals(
+            listOf("Marked Finished"),
+            names(LibraryQuery.apply(all, LibraryFilter(playStates = setOf(PlayStateFilter.FINISHED)), "", SortOption())),
+        )
+        assertEquals(
+            listOf("Beaten By Time", "Marked Finished"),
+            names(LibraryQuery.apply(all, LibraryFilter(playStates = setOf(PlayStateFilter.BEATEN)), "", SortOption())),
+        )
     }
 
     @Test

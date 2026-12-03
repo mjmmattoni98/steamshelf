@@ -1079,5 +1079,21 @@ class ServerTest {
         val settingsHtml = web.get("/settings").bodyAsText()
         assertTrue(settingsHtml.contains("""data-theme-control"""))
         assertTrue(settingsHtml.contains("Appearance"))
+
+        // Play status filter and quick chip expose "Finished" and match only games marked finished.
+        assertTrue(fullPage.contains("""name="play"""") && fullPage.contains("""value="finished""""))
+        assertTrue(fullPage.contains("""name="toggle"""") && fullPage.contains("""value="finished""""))
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/games/367520/status", parameters { append("status", "finished") }).status,
+        )
+        val finishedToggle = web.get("/?toggle=finished&view=list") { header("HX-Request", "true") }
+        assertEquals(HttpStatusCode.OK, finishedToggle.status)
+        assertEquals("/?play=finished", finishedToggle.headers["HX-Push-Url"])
+        val finishedBody = finishedToggle.bodyAsText()
+        assertTrue(finishedBody.contains("""id="filters-body" hx-swap-oob="true""""))
+        assertTrue(finishedBody.contains("Hollow Knight"))
+        assertFalse(finishedBody.contains("Portal 2"))
+        assertFalse(finishedBody.contains("Hades"))
     }
 }

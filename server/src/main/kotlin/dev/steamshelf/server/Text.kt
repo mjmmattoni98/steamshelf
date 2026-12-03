@@ -70,6 +70,7 @@ val PlayStateFilter.label: String
         PlayStateFilter.TRIED -> "Played < 2 h"
         PlayStateFilter.IN_PROGRESS -> "Started, not beaten"
         PlayStateFilter.BEATEN -> "Past main story"
+        PlayStateFilter.FINISHED -> "Finished"
         PlayStateFilter.RECENT -> "Played last 2 weeks"
         PlayStateFilter.DROPPED -> "Dropped"
     }
