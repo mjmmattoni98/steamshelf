@@ -14,6 +14,7 @@ import dev.steamshelf.data.server.ListEntryOverride
 import dev.steamshelf.data.server.ListOverride
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.RatingUpdate
 import dev.steamshelf.data.server.ReorderListRequest
 import dev.steamshelf.data.server.SteamMatchAction
 import dev.steamshelf.data.server.SteamMatchUpdate
@@ -29,6 +30,9 @@ import dev.steamshelf.server.fake.FakeBackend
 import dev.steamshelf.server.fake.FakeGame
 import dev.steamshelf.server.fake.FakeOpenId
 import dev.steamshelf.server.fake.SampleLibrary
+import dev.steamshelf.server.views.gameContent
+import dev.steamshelf.server.views.renderFragment
+import kotlinx.html.div
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.delete
@@ -906,5 +910,124 @@ class ServerTest {
             api.get("/api/v1/library") { header(HttpHeaders.Authorization, "Bearer $token") }.bodyAsText(),
         )
         assertEquals("Avatar: Frontiers of Pandora", snap.customTitles[afop.appId])
+    }
+
+    @Test
+    fun `Steam games show a platform pill like other platforms, ratings work across web and API, and recommendations adapt`() = app {
+        val web = browser()
+        web.setUpOwner()
+
+        // Steam games render the same neutral source pill as other platforms.
+        val libraryHtml = web.get("/").bodyAsText()
+        assertTrue(libraryHtml.contains("""<span class="pill neutral source-pill"><span>Steam</span></span>"""))
+
+        // Game page displays rating control, syncs saves against metadata polls, and preserves unsaved edits across polls.
+        val gamePageHtml = web.get("/games/367520").bodyAsText()
+        assertTrue(gamePageHtml.contains("Your rating"))
+        assertTrue(gamePageHtml.contains("""step="0.5""""))
+        assertTrue(gamePageHtml.contains("""hx-post="/games/367520/rating""""))
+        assertTrue(gamePageHtml.contains("""hx-sync="#game:drop""""))
+        assertTrue(gamePageHtml.contains("""hx-disabled-elt="#game button[type='submit'], #game button[hx-post], dialog button[hx-post]""""))
+        assertFalse(gamePageHtml.contains("""hx-preserve="true""""))
+        val pollHtml = web.get("/games/367520?poll=1").bodyAsText()
+        assertTrue(pollHtml.contains("""id="rating-card-367520" hx-preserve="true""""))
+        val hollowKnight = runBlocking { container.repository.item(367520)!! }
+        val loadingHtml = renderFragment {
+            div { gameContent(hollowKnight, emptyMap(), emptyList(), setOf(367520), loading = true, now = 0L) }
+        }
+        assertTrue(loadingHtml.contains("""hx-get="/games/367520?poll=1""""))
+        assertTrue(loadingHtml.contains("""hx-trigger="load delay:1500ms, game-poll-retry""""))
+        assertTrue(loadingHtml.contains("""hx-sync="this:abort""""))
+
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            web.submitForm("/games/367520/rating", parameters { append("rating", "7.3") }).status,
+        )
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            web.submitForm("/games/367520/rating", parameters { append("rating", "10.5") }).status,
+        )
+
+        val ratedRes = web.submitForm("/games/367520/rating", parameters { append("rating", "9.5") })
+        assertEquals(HttpStatusCode.OK, ratedRes.status)
+        assertEquals(9.5, runBlocking { container.repository.item(367520)?.rating })
+        assertTrue(ratedRes.bodyAsText().contains("Your rating: 9.5 / 10"))
+        assertFalse(ratedRes.bodyAsText().contains("""hx-preserve="true""""))
+
+        // Library filters and sorts by personal rating and shows the rating badge.
+        val ratedOnly = web.get("/?rating=at_least_9").bodyAsText()
+        assertTrue(ratedOnly.contains("Hollow Knight"))
+        assertFalse(ratedOnly.contains("Portal 2"))
+        assertTrue(ratedOnly.contains("rating-pill"))
+
+        val unratedOnly = web.get("/?rating=unrated").bodyAsText()
+        assertFalse(unratedOnly.contains("Hollow Knight"))
+        assertTrue(unratedOnly.contains("Hades"))
+
+        // Recommendations page shows taste profile, eligible recommendations, and quick-rate preserves active filters.
+        val recHtml = web.get("/recommendations").bodyAsText()
+        assertTrue(recHtml.contains("Recommendations"))
+        assertTrue(recHtml.contains("1 game rated · avg 9.5 / 10"))
+        assertTrue(recHtml.contains("Hades"))
+        assertTrue(recHtml.contains("% match"))
+        assertTrue(recHtml.contains("""hx-include="#rec-filters""""))
+        assertTrue(recHtml.contains("""<span class="pill neutral source-pill"><span>Steam</span></span>"""))
+
+        // Quick-rate Portal 2 while active filters are included via #rec-filters.
+        val quickRateRes = web.submitForm(
+            "/recommendations/rate",
+            parameters {
+                append("appId", "620")
+                append("rating", "8.5")
+                append("mode", "unplayed")
+                append("compat", "1")
+            },
+        ) { header("HX-Request", "true") }
+        assertEquals(HttpStatusCode.OK, quickRateRes.status)
+        assertEquals("/recommendations?mode=unplayed&compat=1", quickRateRes.headers["HX-Push-Url"])
+        assertEquals(8.5, runBlocking { container.repository.item(620)?.rating })
+        assertTrue(quickRateRes.bodyAsText().contains("2 games rated · avg 9 / 10"))
+
+        // Clear rating from game page.
+        val clearedRes = web.submitForm("/games/620/rating", parameters { append("clear", "1") })
+        assertEquals(HttpStatusCode.OK, clearedRes.status)
+        assertEquals(null, runBlocking { container.repository.item(620)?.rating })
+
+        // Mobile API sets/clears/validates ratings and exposes them in library snapshot & overrides merge.
+        val token = runBlocking { container.serverSettings.generateApiToken() }
+        val api = createClient { followRedirects = false }
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            api.put("/api/v1/games/620/rating") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(container.json.encodeToString(RatingUpdate.serializer(), RatingUpdate(8.2)))
+            }.status,
+        )
+        assertEquals(
+            HttpStatusCode.NoContent,
+            api.put("/api/v1/games/620/rating") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(container.json.encodeToString(RatingUpdate.serializer(), RatingUpdate(8.0)))
+            }.status,
+        )
+        assertEquals(8.0, runBlocking { container.repository.item(620)?.rating })
+
+        val mergeRes = api.post("/api/v1/overrides/merge") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(
+                container.json.encodeToString(
+                    UserOverridesImport.serializer(),
+                    UserOverridesImport(ratings = mapOf(367520 to 5.0, 1145360 to 9.0)),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.OK, mergeRes.status)
+        val mergedSnap = container.json.decodeFromString(LibrarySnapshot.serializer(), mergeRes.bodyAsText())
+        assertEquals(9.5, mergedSnap.ratings[367520]) // server wins
+        assertEquals(8.0, mergedSnap.ratings[620])
+        assertEquals(9.0, mergedSnap.ratings[1145360]) // merged from mobile
     }
 }

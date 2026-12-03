@@ -2,6 +2,7 @@ package dev.steamshelf.server.views
 
 import dev.steamshelf.model.DeckFilter
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.LengthFilter
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.LibraryStats
@@ -10,6 +11,7 @@ import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
 import dev.steamshelf.model.SortField
 import dev.steamshelf.model.SyncStatus
+import dev.steamshelf.model.UserRatingFilter
 import dev.steamshelf.model.ViewMode
 import dev.steamshelf.server.Format
 import dev.steamshelf.server.label
@@ -212,6 +214,26 @@ private fun FlowContent.filtersPanel(page: LibraryPage, swap: LibrarySwap) {
                 chips(LibraryParams.PLAYERS, PlayerModeFilter.entries, filter.playerModes) { it.label }
                 switchRow("Full controller support", LibraryParams.CONTROLLER, filter.fullControllerSupport)
             }
+            filterGroup("Your rating") {
+                div("chip-list") {
+                    label("chip") {
+                        input(type = InputType.radio, name = LibraryParams.USER_RATING) {
+                            value = ""
+                            checked = filter.userRating == null
+                        }
+                        span { +"Any" }
+                    }
+                    UserRatingFilter.entries.forEach { option ->
+                        label("chip") {
+                            input(type = InputType.radio, name = LibraryParams.USER_RATING) {
+                                value = option.key
+                                checked = filter.userRating == option
+                            }
+                            span { +option.label }
+                        }
+                    }
+                }
+            }
             filterGroup("Steam reviews") {
                 div("chip-list") {
                     (listOf(0) + LibraryParams.REVIEW_THRESHOLDS).forEach { threshold ->
@@ -391,6 +413,11 @@ private fun FlowContent.results(page: LibraryPage, sync: SyncStatus, now: Long) 
                             attributes["aria-label"] = "Sort direction: ${if (descending) "descending" else "ascending"}"
                             icon(if (descending) "arrow-down" else "arrow-up")
                         }
+                        a(href = "/recommendations", classes = "btn") {
+                            attributes["title"] = "Recommended games from your library"
+                            icon("sparkles")
+                            span { +"For you" }
+                        }
                         a(href = LibraryParams.url(view, "/random"), classes = "btn") {
                             attributes["title"] = "Pick a random game from this list"
                             icon("dice")
@@ -471,6 +498,7 @@ private fun FlowContent.gameRow(item: GameItem, sortField: SortField, now: Long)
                 div("pills") {
                     sourcePills(item)
                     statusPill(item.status)
+                    ratingPill(item.rating)
                     protonPill(item.protonTier, item.linuxNative)
                     deckPill(item.deck, withPrefix = false)
                     hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
@@ -493,6 +521,7 @@ private fun FlowContent.gameCell(item: GameItem) {
                 div("pills") {
                     sourcePills(item)
                     statusPill(item.status)
+                    ratingPill(item.rating)
                     protonPill(item.protonTier, item.linuxNative)
                     hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
                     deckPill(item.deck, withPrefix = false)
@@ -525,6 +554,7 @@ private fun subtitle(item: GameItem, sortField: SortField, now: Long): String {
             if (item.game.lastPlayed > 0) "Last played ${Format.shortRelativeDate(item.game.lastPlayed, now).lowercase()}" else played
         SortField.TIME_LEFT -> item.remainingHours?.let { "$played · ${Format.hours(it)} left" } ?: played
         SortField.REVIEWS -> item.store?.reviewPercent?.let { "$played · $it% positive" } ?: played
+        SortField.USER_RATING -> item.rating?.let { "$played · Rated ${GameRating.format(it)}/10" } ?: played
         SortField.RELEASE -> item.releaseYear?.let { "$played · $it" } ?: played
         else ->
             if (item.game.playtime2Weeks > 0) "$played · ${Format.hours(item.game.playtime2Weeks / 60.0)} last 2 weeks"

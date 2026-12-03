@@ -102,6 +102,7 @@
     <string name="sort_time_left">Time left to beat</string>
     <string name="sort_protondb">ProtonDB rating</string>
     <string name="sort_reviews">Steam reviews</string>
+    <string name="sort_user_rating">Your rating</string>
     <string name="sort_release">Release date</string>
 
     <!-- Library -->
@@ -145,6 +146,7 @@
     <string name="subtitle_last_played">Last played %1$s</string>
     <string name="subtitle_left">%1$s · %2$s left</string>
     <string name="subtitle_reviews">%1$s · %2$d%% positive</string>
+    <string name="subtitle_user_rating">%1$s · Rated %2$s/10</string>
     <string name="subtitle_recent">%1$s · %2$s last 2 weeks</string>
     <string name="library_hide_game">Hide %1$s</string>
     <string name="library_unhide_game">Unhide %1$s</string>
@@ -460,4 +462,86 @@
     <string name="error_family_token">Steam didn\'t accept the sign-in. Sign in again and retry.</string>
     <string name="error_family_wrong_account">You signed in to a different Steam account (%1$s). Sign in with the account this library belongs to.</string>
     <string name="error_family_not_member">This Steam account isn\'t in a Steam Family.</string>
+
+    <!-- Ratings -->
+    <string name="rating_title">Your rating</string>
+    <string name="rating_value_out_of">%1$s / 10</string>
+    <string name="rating_not_saved">Not saved yet</string>
+    <string name="rating_save">Save rating</string>
+    <string name="rating_update">Update rating</string>
+    <string name="rating_clear">Clear rating</string>
+    <string name="rating_decrease">Decrease rating by 0.5</string>
+    <string name="rating_increase">Increase rating by 0.5</string>
+    <string name="rating_hint">Personal ratings (1–10 in 0.5 steps) improve your game recommendations and let you filter or sort your library.</string>
+    <string name="filter_section_user_rating">Your rating</string>
+    <string name="filter_rating_any">Any</string>
+    <string name="filter_rating_rated">Rated</string>
+    <string name="filter_rating_unrated">Unrated</string>
+    <string name="filter_rating_6">6+</string>
+    <string name="filter_rating_7">7+</string>
+    <string name="filter_rating_8">8+</string>
+    <string name="filter_rating_9">9+</string>
+
+    <!-- Recommendations -->
+    <string name="recommendations_title">Recommendations</string>
+    <string name="rec_mode_backlog">For you</string>
+    <string name="rec_mode_unplayed">Never played</string>
+    <string name="rec_mode_in_progress">Continue playing</string>
+    <string name="rec_profile_title">Your taste profile</string>
+    <plurals name="rec_profile_rated">
+        <item quantity="one">%1$d game rated</item>
+        <item quantity="other">%1$d games rated</item>
+    </plurals>
+    <plurals name="rec_profile_rated_avg">
+        <item quantity="one">%1$d game rated · avg %2$s / 10</item>
+        <item quantity="other">%1$d games rated · avg %2$s / 10</item>
+    </plurals>
+    <string name="rec_profile_playtime">Learning from your playtime &amp; lists</string>
+    <string name="rec_profile_fallback">Using community reviews &amp; lists</string>
+    <string name="rec_profile_hint_none">Rate games you\'ve played (1–10) to personalize picks further. Right now recommendations also draw on your finished games, playtime, dropped titles, lists and reviews.</string>
+    <string name="rec_profile_hint_more">Rate a few more games you\'ve played to sharpen your recommendations further.</string>
+    <string name="rec_favorite_tags">Favorite tags</string>
+    <string name="rec_favorite_studios">Favorite studios</string>
+    <string name="rec_preferences">Preferences detected</string>
+    <string name="rec_usually_length">Usually ~%1$s</string>
+    <string name="rec_deck_player">Steam Deck player</string>
+    <string name="rec_linux_player">Linux player</string>
+    <string name="rec_quick_rate_title">Quick-rate games you\'ve played</string>
+    <string name="rec_quick_rate_hint">Rate games you\'ve played or dropped to update your recommendations right away.</string>
+    <string name="rec_quick_rate_action">Rate</string>
+    <string name="rec_quick_rate_dialog_title">Rate %1$s</string>
+    <string name="rec_filter_focus">Focus</string>
+    <string name="rec_filter_length">Time to beat</string>
+    <string name="rec_filter_length_any">Any</string>
+    <string name="rec_filter_platform">Platform</string>
+    <string name="rec_filter_platform_all">All platforms</string>
+    <string name="rec_filter_compat">Deck / Linux ready</string>
+    <string name="rec_filter_exclude_family">Exclude Steam Family</string>
+    <string name="rec_match_percent">%1$d%% match</string>
+    <plurals name="rec_showing_of">
+        <item quantity="one">Top %1$s pick from %2$s eligible game</item>
+        <item quantity="other">Top %1$s picks from %2$s eligible games</item>
+    </plurals>
+    <plurals name="rec_showing_count">
+        <item quantity="one">%1$s recommended game</item>
+        <item quantity="other">%1$s recommended games</item>
+    </plurals>
+    <string name="rec_empty_title">No recommendations match</string>
+    <string name="rec_empty_message">Try widening the length, platform or compatibility filter, or switch to another focus.</string>
+    <string name="rec_empty_reset">Reset filters</string>
+    <string name="rec_reason_similar">Similar to %1$s</string>
+    <string name="rec_reason_tags">Matches your favorite tags: %1$s</string>
+    <string name="rec_reason_developer">By %1$s</string>
+    <string name="rec_reason_developer_avg">By %1$s (avg %2$s/10)</string>
+    <string name="rec_reason_publisher">Published by %1$s</string>
+    <string name="rec_reason_publisher_avg">Published by %1$s (avg %2$s/10)</string>
+    <string name="rec_reason_series">Same series as %1$s</string>
+    <string name="rec_reason_series_rated">Same series as %1$s (%2$s/10)</string>
+    <string name="rec_reason_reviews_steam">%1$d%% positive on Steam</string>
+    <string name="rec_reason_reviews_hltb">%1$d%% score on HLTB</string>
+    <string name="rec_reason_list">In your “%1$s” list (#%2$d)</string>
+    <string name="rec_reason_length">Fits your usual length (~%1$s)</string>
+    <string name="rec_reason_compat_fallback">Runs great on Linux / Deck</string>
+    <string name="rec_reason_progress">%1$d%% complete</string>
+    <string name="rec_reason_progress_left">%1$d%% complete · ~%2$s left</string>
 </resources>

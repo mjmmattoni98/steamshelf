@@ -10,6 +10,7 @@ import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
 import dev.steamshelf.model.SortField
 import dev.steamshelf.model.SortOption
+import dev.steamshelf.model.UserRatingFilter
 import dev.steamshelf.model.ViewMode
 import io.ktor.http.Parameters
 import io.ktor.http.formUrlEncode
@@ -37,6 +38,7 @@ object LibraryParams {
     const val HIDDEN = "hidden"
     const val SOURCE = "source"
     const val LIST = "list"
+    const val USER_RATING = "rating"
     const val SORT = "sort"
     const val DESCENDING = "desc"
     const val VIEW = "view"
@@ -53,7 +55,7 @@ object LibraryParams {
     val REVIEW_THRESHOLDS = listOf(70, 80, 90)
 
     private val stateKeys = setOf(
-        QUERY, PLAY, PROTON, DECK, LENGTH, PLAYERS, REVIEW, TAG, CONTROLLER, HLTB_REVIEW, HIDDEN, SOURCE, LIST, SORT, DESCENDING, VIEW,
+        QUERY, PLAY, PROTON, DECK, LENGTH, PLAYERS, REVIEW, TAG, CONTROLLER, HLTB_REVIEW, HIDDEN, SOURCE, LIST, USER_RATING, SORT, DESCENDING, VIEW,
     )
 
     /** Whether the URL describes a view at all; a bare "/" shows the saved one. */
@@ -73,6 +75,7 @@ object LibraryParams {
             showHidden = params.flag(HIDDEN),
             sources = params.enums(SOURCE, LibrarySource.entries),
             listId = params[LIST]?.trim()?.takeIf { it.isNotEmpty() },
+            userRating = params[USER_RATING]?.let { enumOf(it, UserRatingFilter.entries) },
         )
         val field = params[SORT]?.let { enumOf(it, SortField.entries) } ?: SortField.NAME
         val previous = params[PREVIOUS_SORT]?.let { enumOf(it, SortField.entries) }
@@ -104,6 +107,7 @@ object LibraryParams {
             if (f.showHidden) add(HIDDEN to "1")
             f.sources.sorted().forEach { add(SOURCE to it.key) }
             f.listId?.takeIf { it.isNotBlank() }?.let { add(LIST to it) }
+            f.userRating?.let { add(USER_RATING to it.key) }
             val sort = view.prefs.sort
             if (sort != SortOption()) {
                 add(SORT to sort.field.key)

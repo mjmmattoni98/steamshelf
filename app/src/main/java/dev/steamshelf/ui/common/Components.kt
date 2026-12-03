@@ -1,6 +1,7 @@
 package dev.steamshelf.ui.common
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.steamshelf.R
 import dev.steamshelf.model.DeckCompat
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonTier
@@ -113,6 +116,10 @@ object Palette {
     val warning = Color(0xFFFFC82C) to Color(0xFF2B2100)
     val finished = Color(0xFF59BF40) to Color(0xFF0F2A06)
 
+    fun rating(dark: Boolean): Pair<Color, Color> =
+        if (dark) Color(0xFF332810) to Color(0xFFFFD24C)
+        else Color(0xFFFEF3C7) to Color(0xFF78350F)
+
     fun proton(tier: ProtonTier): Pair<Color, Color> = when (tier) {
         ProtonTier.PLATINUM -> Color(0xFFB4C7DC) to Color(0xFF1B2330)
         ProtonTier.GOLD -> Color(0xFFCFB53B) to Color(0xFF2A2200)
@@ -137,18 +144,32 @@ object Palette {
     }
 }
 
-/** Where a game comes from when it isn't your own Steam copy: another platform, or your Steam Family. */
+/** Where a game comes from: its platform (Steam, GOG, Epic Games, …) plus a Steam Family badge when shared. */
 @Composable
 fun LibrarySourcePill(source: LibrarySource, familyShared: Boolean = false) {
-    when {
-        familyShared -> Pill(
+    Pill(source.label, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
+    if (familyShared) {
+        Pill(
             stringResource(R.string.family_badge),
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer,
             icon = Icons.Default.Groups,
         )
-        !source.isSteam -> Pill(source.label, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
     }
+}
+
+/** User's personal 1–10 rating; nothing when unrated. */
+@Composable
+fun RatingPill(rating: Double?, modifier: Modifier = Modifier) {
+    if (rating == null) return
+    val (bg, fg) = Palette.rating(isSystemInDarkTheme())
+    Pill(
+        GameRating.format(rating),
+        bg,
+        fg,
+        modifier,
+        icon = Icons.Default.Star,
+    )
 }
 
 /** ProtonDB tier or native Linux; [labelFormat] wraps the label, e.g. "ProtonDB %1$s". */

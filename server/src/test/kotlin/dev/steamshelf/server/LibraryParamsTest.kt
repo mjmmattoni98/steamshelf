@@ -8,6 +8,7 @@ import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.ProtonFilter
 import dev.steamshelf.model.SortField
 import dev.steamshelf.model.SortOption
+import dev.steamshelf.model.UserRatingFilter
 import dev.steamshelf.model.ViewMode
 import dev.steamshelf.server.library.LibraryParams
 import dev.steamshelf.server.library.LibraryToggle
@@ -45,6 +46,7 @@ class LibraryParamsTest {
                     fullControllerSupport = true,
                     hltbNeedsReview = true,
                     showHidden = true,
+                    userRating = UserRatingFilter.AT_LEAST_8,
                 ),
                 sort = SortOption(SortField.TIME_LEFT, descending = true),
                 viewMode = ViewMode.GRID,
@@ -54,7 +56,7 @@ class LibraryParamsTest {
         val encoded = LibraryParams.encode(view)
         assertEquals(
             "q=dark+souls&play=unplayed&play=in_progress&proton=gold&deck=verified&length=short&review=80&tag=19&tag=492" +
-                "&controller=1&hltb_review=1&hidden=1&sort=time_left&desc=1&view=grid",
+                "&controller=1&hltb_review=1&hidden=1&rating=at_least_8&sort=time_left&desc=1&view=grid",
             encoded,
         )
         assertEquals(view, parse(encoded))

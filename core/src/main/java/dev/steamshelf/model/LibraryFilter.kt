@@ -86,6 +86,25 @@ enum class PlayerModeFilter(val categoryIds: Set<Int>) {
 const val FULL_CONTROLLER_CATEGORY = 28
 const val PARTIAL_CONTROLLER_CATEGORY = 18
 
+@Serializable
+enum class UserRatingFilter {
+    RATED,
+    UNRATED,
+    AT_LEAST_6,
+    AT_LEAST_7,
+    AT_LEAST_8,
+    AT_LEAST_9;
+
+    fun matches(item: GameItem): Boolean = when (this) {
+        RATED -> item.rating != null
+        UNRATED -> item.rating == null
+        AT_LEAST_6 -> (item.rating ?: 0.0) >= 6.0
+        AT_LEAST_7 -> (item.rating ?: 0.0) >= 7.0
+        AT_LEAST_8 -> (item.rating ?: 0.0) >= 8.0
+        AT_LEAST_9 -> (item.rating ?: 0.0) >= 9.0
+    }
+}
+
 /** Within a group, options are OR-ed; groups are AND-ed. Tags must all match. */
 @Serializable
 data class LibraryFilter(
@@ -104,10 +123,12 @@ data class LibraryFilter(
     val sources: Set<LibrarySource> = emptySet(),
     /** Restrict to games in the given custom list; null shows the whole library. */
     val listId: String? = null,
+    /** Filter by the user's own 1–10 rating. */
+    val userRating: UserRatingFilter? = null,
 ) {
     val activeCount: Int
         get() = listOf(playStates, proton, deck, length, playerModes, tags, sources).count { it.isNotEmpty() } +
-            listOf(minReviewPercent > 0, fullControllerSupport, hltbNeedsReview, showHidden, listId != null).count { it }
+            listOf(minReviewPercent > 0, fullControllerSupport, hltbNeedsReview, showHidden, listId != null, userRating != null).count { it }
 
     fun matches(item: GameItem): Boolean {
         if (item.hidden && !showHidden) return false
@@ -123,6 +144,7 @@ data class LibraryFilter(
         if (fullControllerSupport && item.store?.controllerCategoryIds?.contains(FULL_CONTROLLER_CATEGORY) != true) {
             return false
         }
+        if (userRating != null && !userRating.matches(item)) return false
         return true
     }
 }
@@ -136,6 +158,7 @@ enum class SortField(val defaultDescending: Boolean) {
     TIME_LEFT(false),
     PROTONDB(true),
     REVIEWS(true),
+    USER_RATING(true),
     RELEASE(true),
 }
 
@@ -203,6 +226,7 @@ object LibraryQuery {
             SortField.TIME_LEFT -> keyed(sort.descending) { it.remainingHours }
             SortField.PROTONDB -> keyed(sort.descending) { protonScore(it) }
             SortField.REVIEWS -> keyed(sort.descending) { it.store?.reviewPercent }
+            SortField.USER_RATING -> keyed(sort.descending) { it.rating }
             SortField.RELEASE -> keyed(sort.descending) { it.store?.releaseDate?.takeIf { d -> d > 0 } }
         }
         return primary.then(byName)

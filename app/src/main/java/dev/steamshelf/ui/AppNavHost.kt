@@ -27,12 +27,15 @@ import dev.steamshelf.ui.lists.ListsScreen
 import dev.steamshelf.ui.lists.ListsViewModel
 import dev.steamshelf.ui.login.LoginScreen
 import dev.steamshelf.ui.login.LoginViewModel
+import dev.steamshelf.ui.recommendations.RecommendationsScreen
+import dev.steamshelf.ui.recommendations.RecommendationsViewModel
 import dev.steamshelf.ui.settings.SettingsScreen
 import dev.steamshelf.ui.settings.SettingsViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable object LoginRoute
 @Serializable object LibraryRoute
+@Serializable object RecommendationsRoute
 @Serializable object ListsRoute
 @Serializable data class GameRoute(val appId: Int)
 @Serializable object SettingsRoute
@@ -88,8 +91,16 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
             LibraryScreen(
                 viewModel = vm,
                 onOpenGame = { nav.navigate(GameRoute(it)) },
+                onOpenRecommendations = { nav.navigate(RecommendationsRoute) },
                 onOpenLists = { nav.navigate(ListsRoute) },
                 onOpenSettings = { nav.navigate(SettingsRoute) },
+            )
+        }
+        composable<RecommendationsRoute> {
+            RecommendationsScreen(
+                viewModel = viewModel { RecommendationsViewModel(container.repository) },
+                onBack = { nav.popBackStack() },
+                onOpenGame = { nav.navigate(GameRoute(it)) },
             )
         }
         composable<ListsRoute> {

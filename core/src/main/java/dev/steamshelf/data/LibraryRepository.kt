@@ -27,6 +27,7 @@ import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.CustomTitle
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.OwnedGame
@@ -108,6 +109,7 @@ class LibraryRepository(
     private val hltbTimes = MutableStateFlow<Map<Int, HltbInfo>>(emptyMap())
     private val statuses = MutableStateFlow<Map<Int, PlayStatus>>(emptyMap())
     private val customTitles = MutableStateFlow<Map<Int, String>>(emptyMap())
+    private val ratings = MutableStateFlow<Map<Int, Double>>(emptyMap())
     private val _lists = MutableStateFlow<List<GameList>>(emptyList())
     private val _tagNames = MutableStateFlow<Map<Int, String>>(emptyMap())
     private val tagLanguage = MutableStateFlow<String?>(null)
@@ -130,10 +132,10 @@ class LibraryRepository(
         Triple(steamGames, imported, server != null)
     }
 
-    private val userOverrides = combine(statuses, customTitles) { st, ct -> st to ct }
+    private val userOverrides = combine(statuses, customTitles, ratings) { st, ct, rt -> Triple(st, ct, rt) }
 
-    val items: Flow<List<GameItem>> = combine(gameSources, store, proton, hltbTimes, userOverrides) { (steamGames, imported, hasServer), s, p, h, (st, ct) ->
-        assembleItems(steamGames, imported, hasServer, s, p, h, st, ct).items
+    val items: Flow<List<GameItem>> = combine(gameSources, store, proton, hltbTimes, userOverrides) { (steamGames, imported, hasServer), s, p, h, (st, ct, rt) ->
+        assembleItems(steamGames, imported, hasServer, s, p, h, st, ct, rt).items
     }
 
     /** Current library items; O(1) when nothing changed since the last read. */
@@ -154,7 +156,7 @@ class LibraryRepository(
     private suspend fun currentSnapshot(): ItemsSnapshot {
         val hasServer = settings.serverConnection.first() != null
         val imported = if (hasServer) emptyList() else settings.importedGames.first()
-        return assembleItems(games.value, imported, hasServer, store.value, proton.value, hltbTimes.value, statuses.value, customTitles.value)
+        return assembleItems(games.value, imported, hasServer, store.value, proton.value, hltbTimes.value, statuses.value, customTitles.value, ratings.value)
     }
 
     private fun assembleItems(
@@ -166,12 +168,13 @@ class LibraryRepository(
         h: Map<Int, HltbInfo>,
         st: Map<Int, PlayStatus>,
         ct: Map<Int, String>,
+        rt: Map<Int, Double>,
     ): ItemsSnapshot {
         val cached = itemsCache
-        if (cached.matches(steamGames, imported, hasServer, s, p, h, st, ct)) return cached
+        if (cached.matches(steamGames, imported, hasServer, s, p, h, st, ct, rt)) return cached
         return synchronized(itemsCacheLock) {
             val current = itemsCache
-            if (current.matches(steamGames, imported, hasServer, s, p, h, st, ct)) return current
+            if (current.matches(steamGames, imported, hasServer, s, p, h, st, ct, rt)) return current
             val prevById = current.byId
             val capacity = steamGames.size + if (hasServer) 0 else imported.size
             val built = ArrayList<GameItem>(capacity)
@@ -183,6 +186,7 @@ class LibraryRepository(
                 val hi = h[id]
                 val ps = st[id]
                 val title = ct[id]
+                val rating = rt[id]
                 val existing = prevById[id]
                 val item = if (existing != null &&
                     existing.game == game &&
@@ -190,18 +194,19 @@ class LibraryRepository(
                     existing.proton === pi &&
                     existing.hltb === hi &&
                     existing.status == ps &&
-                    existing.customTitle == title
+                    existing.customTitle == title &&
+                    existing.rating == rating
                 ) {
                     existing
                 } else {
-                    GameItem(game, si, pi, hi, ps, title)
+                    GameItem(game, si, pi, hi, ps, title, rating)
                 }
                 built += item
                 byId[id] = item
             }
             steamGames.forEach(::addGame)
             if (!hasServer) imported.forEach(::addGame)
-            ItemsSnapshot(steamGames, imported, hasServer, s, p, h, st, ct, built, byId).also { itemsCache = it }
+            ItemsSnapshot(steamGames, imported, hasServer, s, p, h, st, ct, rt, built, byId).also { itemsCache = it }
         }
     }
 
@@ -214,6 +219,7 @@ class LibraryRepository(
         val hltb: Map<Int, HltbInfo>,
         val statuses: Map<Int, PlayStatus>,
         val customTitles: Map<Int, String>,
+        val ratings: Map<Int, Double>,
         val items: List<GameItem>,
         val byId: Map<Int, GameItem>,
     ) {
@@ -226,6 +232,7 @@ class LibraryRepository(
             hltb: Map<Int, HltbInfo>,
             statuses: Map<Int, PlayStatus>,
             customTitles: Map<Int, String>,
+            ratings: Map<Int, Double>,
         ): Boolean = this.steamGames === steamGames &&
             this.hasServer == hasServer &&
             (hasServer || this.importedGames === importedGames) &&
@@ -233,12 +240,13 @@ class LibraryRepository(
             this.proton === proton &&
             this.hltb === hltb &&
             this.statuses === statuses &&
-            this.customTitles === customTitles
+            this.customTitles === customTitles &&
+            this.ratings === ratings
 
         companion object {
             val EMPTY = ItemsSnapshot(
                 emptyList(), emptyList(), false,
-                emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(),
+                emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(),
                 emptyList(), emptyMap(),
             )
         }
@@ -290,6 +298,7 @@ class LibraryRepository(
         Persisted(hltbTimes, HLTB_FILE, ListSerializer(HltbInfo.serializer())) { it.values.toList() },
         Persisted(statuses, STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer())) { it },
         Persisted(customTitles, TITLES_FILE, MapSerializer(Int.serializer(), String.serializer())) { it },
+        Persisted(ratings, RATINGS_FILE, MapSerializer(Int.serializer(), Double.serializer())) { it },
         Persisted(_lists, LISTS_FILE, ListSerializer(GameList.serializer())) { it },
         Persisted(_tagNames, TAGS_FILE, MapSerializer(Int.serializer(), String.serializer())) { it },
         Persisted(tagLanguage, TAG_LANGUAGE_FILE, String.serializer()) { it ?: SteamLanguage.ENGLISH },
@@ -507,6 +516,7 @@ class LibraryRepository(
             tagNames = _tagNames.value,
             lists = _lists.value,
             customTitles = customTitles.value,
+            ratings = ratings.value,
             lastLibrarySync = lastSync,
         )
     }
@@ -529,6 +539,12 @@ class LibraryRepository(
         for ((appId, status) in overrides.statuses) {
             if (appId > 0 && appId in steamIds) incomingStatuses[appId] = status
         }
+        val incomingRatings = HashMap<Int, Double>()
+        for ((appId, rating) in overrides.ratings) {
+            if (appId > 0 && appId in steamIds) {
+                runCatching { GameRating.validate(rating) }.getOrNull()?.let { incomingRatings[appId] = it }
+            }
+        }
         val incomingHltb = HashMap<Int, HltbInfo>()
         for (info in overrides.manualHltb) {
             if (info.appId > 0 && info.appId in steamIds && info.manual) {
@@ -540,6 +556,9 @@ class LibraryRepository(
         for (entry in overrides.imported) {
             val target = importedByKey[entry.source to entry.name.lowercase(Locale.ROOT)] ?: continue
             entry.status?.let { incomingStatuses[target.appId] = it }
+            entry.rating?.let { r ->
+                runCatching { GameRating.validate(r) }.getOrNull()?.let { incomingRatings[target.appId] = it }
+            }
             entry.hltb?.takeIf { it.manual }?.let { incomingHltb[target.appId] = it.copy(appId = target.appId) }
             runCatching { CustomTitle.normalize(entry.customTitle) }.getOrNull()
                 ?.takeIf { it != target.name }
@@ -558,6 +577,13 @@ class LibraryRepository(
             statuses.update { current ->
                 val merged = HashMap(current)
                 for ((id, st) in incomingStatuses) merged.putIfAbsent(id, st)
+                merged
+            }
+        }
+        if (incomingRatings.isNotEmpty()) {
+            ratings.update { current ->
+                val merged = HashMap(current)
+                for ((id, rt) in incomingRatings) merged.putIfAbsent(id, rt)
                 merged
             }
         }
@@ -630,14 +656,16 @@ class LibraryRepository(
         return true
     }
 
-    /** Captures local statuses, manual HLTB/Steam matches, alternative titles and custom lists to migrate when first connecting to a server. */
+    /** Captures local statuses, ratings, manual HLTB/Steam matches, alternative titles and custom lists to migrate when first connecting to a server. */
     suspend fun exportUserOverrides(): UserOverridesImport {
         awaitLoaded()
         val currentStatuses = statuses.value
+        val currentRatings = ratings.value
         val currentHltb = hltbTimes.value
         val currentTitles = customTitles.value
         val currentStore = store.value
         val steamStatuses = currentStatuses.filterKeys { it > 0 }
+        val steamRatings = currentRatings.filterKeys { it > 0 }
         val steamHltb = currentHltb.values.filter { it.appId > 0 && it.manual }
         val importedById = settings.importedGames.first().associateBy { it.appId }
         val importedOverrides = importedById.values.mapNotNull { game ->
@@ -645,8 +673,9 @@ class LibraryRepository(
             val h = currentHltb[game.appId]?.takeIf { it.manual }
             val ct = currentTitles[game.appId]
             val s = currentStore[game.appId]?.takeIf { it.manual }
-            if (st == null && h == null && ct == null && s == null) null
-            else ImportedGameOverride(game.source, game.name, st, h, ct, s)
+            val r = currentRatings[game.appId]
+            if (st == null && h == null && ct == null && s == null && r == null) null
+            else ImportedGameOverride(game.source, game.name, st, h, ct, s, r)
         }
         val listOverrides = _lists.value.map { list ->
             val entries = list.appIds.mapNotNull { id ->
@@ -655,7 +684,7 @@ class LibraryRepository(
             }
             ListOverride(list.name, entries)
         }
-        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides)
+        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides, steamRatings)
     }
 
     /**
@@ -682,7 +711,7 @@ class LibraryRepository(
             val shouldMerge = existingServer == null && localAccount != null
             val snapshot = if (shouldMerge) {
                 val overrides = exportUserOverrides()
-                if (overrides.statuses.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() || overrides.lists.isNotEmpty()) {
+                if (overrides.statuses.isNotEmpty() || overrides.ratings.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() || overrides.lists.isNotEmpty()) {
                     api.mergeOverrides(connection, overrides)
                 } else {
                     initial
@@ -726,6 +755,7 @@ class LibraryRepository(
                     }
                     statuses.update { map -> map.filterKeys { it > 0 } }
                     customTitles.update { map -> map.filterKeys { it > 0 } }
+                    ratings.update { map -> map.filterKeys { it > 0 } }
                     hltbTimes.update { map -> map.filterKeys { it > 0 } }
                     _lists.update { all -> all.map { it.copy(appIds = it.appIds.filter { id -> id > 0 }) } }
                 }
@@ -747,6 +777,9 @@ class LibraryRepository(
         hltbTimes.value = snapshot.hltb.associateBy(HltbInfo::appId)
         statuses.value = snapshot.statuses
         customTitles.value = snapshot.customTitles
+        ratings.value = snapshot.ratings.mapNotNull { (id, v) ->
+            runCatching { id to GameRating.validate(v) }.getOrNull()
+        }.toMap()
         listLock.withLock { _lists.value = snapshot.lists }
         _tagNames.value = snapshot.tagNames
         if (updateProfile) settings.updateRemoteProfile(snapshot.account, snapshot.lastLibrarySync)
@@ -1164,6 +1197,18 @@ class LibraryRepository(
         }
     }
 
+    /** Sets the user's rating (1.0–10.0 in 0.5 steps) for a game; null clears the rating. */
+    suspend fun setRating(appId: Int, rating: Double?) {
+        val validated = rating?.let(GameRating::validate)
+        remoteSyncLock.withLock {
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                requireNotNull(serverApi).setRating(server, appId, validated)
+            }
+            ratings.update { if (validated == null) it - appId else it + (appId to validated) }
+        }
+    }
+
     /** Creates a new empty custom list. Throws [IllegalArgumentException] on invalid or duplicate names. */
     suspend fun createList(name: String): GameList {
         val clean = GameList.normalizeName(name)
@@ -1408,6 +1453,7 @@ class LibraryRepository(
                     hltbTimes.value = emptyMap()
                     statuses.value = emptyMap()
                     customTitles.value = emptyMap()
+                    ratings.value = emptyMap()
                     _lists.value = emptyList()
                     _tagNames.value = emptyMap()
                     tagLanguage.value = null
@@ -1898,6 +1944,7 @@ class LibraryRepository(
         val loadedHltb = async { cache.read(HLTB_FILE, ListSerializer(HltbInfo.serializer())) }
         val loadedStatuses = async { cache.read(STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer())) }
         val loadedTitles = async { cache.read(TITLES_FILE, MapSerializer(Int.serializer(), String.serializer())) }
+        val loadedRatings = async { cache.read(RATINGS_FILE, MapSerializer(Int.serializer(), Double.serializer())) }
         val loadedLists = async { cache.read(LISTS_FILE, ListSerializer(GameList.serializer())) }
         val loadedTags = async { cache.read(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer())) }
         val loadedTagLang = async { cache.read(TAG_LANGUAGE_FILE, String.serializer()) }
@@ -1913,6 +1960,11 @@ class LibraryRepository(
         loadedHltb.await()?.let { list -> hltbTimes.value = list.associateBy { it.appId } }
         loadedStatuses.await()?.let { statuses.value = it }
         loadedTitles.await()?.let { customTitles.value = it }
+        loadedRatings.await()?.let { map ->
+            ratings.value = map.mapNotNull { (id, v) ->
+                runCatching { id to GameRating.validate(v) }.getOrNull()
+            }.toMap()
+        }
         loadedLists.await()?.let { _lists.value = it }
         loadedTags.await()?.let { _tagNames.value = it }
         loadedTagLang.await()?.let { tagLanguage.value = it }
@@ -2006,6 +2058,7 @@ class LibraryRepository(
         private const val HLTB_FILE = "hltb.json"
         private const val STATUS_FILE = "statuses.json"
         private const val TITLES_FILE = "titles.json"
+        private const val RATINGS_FILE = "ratings.json"
         private const val LISTS_FILE = "lists.json"
         private const val TAGS_FILE = "tags.json"
         private const val TAG_LANGUAGE_FILE = "tags-language.json"

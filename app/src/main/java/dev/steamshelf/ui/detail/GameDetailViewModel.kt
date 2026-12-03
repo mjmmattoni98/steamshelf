@@ -292,6 +292,8 @@ class GameDetailViewModel(
 
     fun setStatus(status: PlayStatus?) = mutate { repository.setPlayStatus(appId, status) }
 
+    fun setRating(rating: Double?) = mutate { repository.setRating(appId, rating) }
+
     fun toggleList(listId: String, currentlyInList: Boolean) = mutate {
         if (currentlyInList) repository.removeGameFromList(listId, appId)
         else repository.addGameToList(listId, appId)

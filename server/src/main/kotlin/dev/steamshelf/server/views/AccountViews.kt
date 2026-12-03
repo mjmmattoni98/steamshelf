@@ -258,7 +258,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                 button(type = ButtonType.button, classes = "btn danger") {
                     attributes["hx-post"] = "/settings/sign-out"
                     attributes["hx-confirm"] =
-                        "Sign out? This removes your API key and all cached library data from this server, including your game statuses and hand-picked HowLongToBeat matches."
+                        "Sign out? This removes your API key and all cached library data from this server, including your game statuses, ratings and hand-picked HowLongToBeat matches."
                     +"Sign out"
                 }
             }
@@ -474,7 +474,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                 }
             }
             p("hint") {
-                +"Refresh re-downloads ratings and times even if they're cached. Your hand-picked HowLongToBeat matches and game statuses are kept."
+                +"Refresh re-downloads ratings and times even if they're cached. Your hand-picked HowLongToBeat matches, personal ratings and game statuses are kept."
             }
         }
 

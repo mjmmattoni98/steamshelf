@@ -5,7 +5,7 @@
 
   const $ = (selector, root = document) => root.querySelector(selector);
 
-  const ART_CLASSES = ['art', 'header-art', 'list-art', 'match-art'];
+  const ART_CLASSES = ['art', 'header-art', 'list-art', 'match-art', 'rec-art', 'quick-rate-art'];
 
   function showMissingArt(img) {
     const placeholder = document.createElement('div');
@@ -75,9 +75,96 @@
   });
   document.body.addEventListener('htmx:responseError', (e) => {
     if (e.detail.xhr.status === 401) return; // htmx follows HX-Redirect to the sign-in page
+    if (e.detail.elt?.id === 'game' && e.detail.elt.dataset.pollErrorShown === '1') return;
     toast(`Something went wrong (HTTP ${e.detail.xhr.status}).`, 'error');
   });
-  document.body.addEventListener('htmx:sendError', () => toast("Couldn't reach SteamShelf. Check your connection.", 'error'));
+  document.body.addEventListener('htmx:sendError', (e) => {
+    if (e.detail.elt?.id === 'game' && e.detail.elt.dataset.pollErrorShown === '1') return;
+    toast("Couldn't reach SteamShelf. Check your connection.", 'error');
+  });
+
+  // Game detail page: keep dialog match buttons disabled while a #game write is in flight,
+  // stop metadata polling on terminal errors, and back off transiently with deduplicated toasts.
+  const activeGameWrites = new Set();
+  let gamePollRetryTimer = null;
+
+  function scheduleGamePollRetry(gameEl, delayMs) {
+    if (gamePollRetryTimer !== null) clearTimeout(gamePollRetryTimer);
+    gamePollRetryTimer = setTimeout(() => {
+      gamePollRetryTimer = null;
+      if (gameEl.isConnected && gameEl.hasAttribute('hx-get') && gameEl.dataset.pollStopped !== '1') {
+        gameEl.dispatchEvent(new CustomEvent('game-poll-retry'));
+      }
+    }, delayMs);
+  }
+
+  function disableGameDialogMatches(root) {
+    root.querySelectorAll('button[hx-post]').forEach((btn) => {
+      if (!btn.hasAttribute('disabled')) {
+        btn.setAttribute('disabled', '');
+        btn.setAttribute('data-disabled-by-game-write', '');
+      }
+    });
+  }
+
+  document.body.addEventListener('htmx:beforeRequest', (e) => {
+    if (e.detail.elt?.id === 'game' && e.detail.elt.dataset.pollStopped === '1') {
+      e.preventDefault();
+    }
+  });
+  document.body.addEventListener('htmx:beforeSend', (e) => {
+    const xhr = e.detail.xhr;
+    if (e.detail.target?.id === 'game' && e.detail.elt?.id !== 'game' && xhr) {
+      activeGameWrites.add(xhr);
+      xhr.addEventListener('loadend', () => {
+        if (activeGameWrites.delete(xhr) && activeGameWrites.size === 0) {
+          document.querySelectorAll('[data-disabled-by-game-write]').forEach((el) => {
+            el.removeAttribute('disabled');
+            el.removeAttribute('data-disabled-by-game-write');
+          });
+        }
+      }, { once: true });
+    }
+  });
+  document.body.addEventListener('htmx:afterSwap', (e) => {
+    const target = e.detail.target;
+    if (activeGameWrites.size > 0 && (target?.id === 'hltb-results' || target?.id === 'steam-results')) {
+      disableGameDialogMatches(target);
+    }
+  });
+  const onGameRequestError = (e) => {
+    const elt = e.detail.elt;
+    const target = e.detail.target;
+    const status = e.detail.xhr?.status || 0;
+    const terminal = status === 401 || status === 403 || status === 404;
+    if (elt?.id === 'game') {
+      elt.dataset.pollErrorShown = '1';
+      if (terminal) {
+        elt.dataset.pollStopped = '1';
+        if (gamePollRetryTimer !== null) {
+          clearTimeout(gamePollRetryTimer);
+          gamePollRetryTimer = null;
+        }
+      } else {
+        const failures = Number(elt.dataset.pollFailures || 0) + 1;
+        elt.dataset.pollFailures = String(failures);
+        scheduleGamePollRetry(elt, Math.min(30000, 1500 * (2 ** failures)));
+      }
+    } else if (target?.id === 'game' && target.hasAttribute('hx-get') && target.dataset.pollStopped !== '1') {
+      if (terminal) {
+        target.dataset.pollStopped = '1';
+        if (gamePollRetryTimer !== null) {
+          clearTimeout(gamePollRetryTimer);
+          gamePollRetryTimer = null;
+        }
+      } else {
+        scheduleGamePollRetry(target, 1500);
+      }
+    }
+  };
+  document.body.addEventListener('htmx:responseError', onGameRequestError);
+  document.body.addEventListener('htmx:sendError', onGameRequestError);
+  document.body.addEventListener('htmx:timeout', onGameRequestError);
 
   // ---- Filters sheet (small screens) ----
 
@@ -282,8 +369,9 @@
       const pill = document.createElement('span');
       pill.className = 'pill muted status-pill';
       pill.innerHTML = '<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye-off"/></svg><span>Hidden</span>';
-      const sourcePill = pills.querySelector('.source-pill');
-      pills.insertBefore(pill, sourcePill ? sourcePill.nextSibling : pills.firstChild);
+      const sourcePills = pills.querySelectorAll('.source-pill');
+      const lastSourcePill = sourcePills[sourcePills.length - 1];
+      pills.insertBefore(pill, lastSourcePill ? lastSourcePill.nextSibling : pills.firstChild);
     }
   }
 
@@ -714,6 +802,57 @@
       if (document.title !== nextTitle) document.title = nextTitle;
     }
   });
+
+  // ---- Rating slider (1..10 in 0.5 steps) ----
+
+  function formatRating(raw) {
+    const rounded = Math.round(Number(raw) * 2) / 2;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  }
+
+  function syncRatingSlider(slider) {
+    if (!(slider instanceof HTMLInputElement)) return;
+    const min = slider.min || '1';
+    const max = slider.max || '10';
+    const formatted = formatRating(slider.value);
+    slider.style.setProperty('--attr-min', min);
+    slider.style.setProperty('--attr-max', max);
+    slider.style.setProperty('--control-value', slider.value);
+    slider.setAttribute('aria-valuetext', `${formatted} out of 10`);
+    const form = slider.closest('[data-rating-form]');
+    const readout = form?.querySelector('[data-rating-value]');
+    if (readout) readout.textContent = formatted;
+  }
+
+  function syncAllRatingSliders(root = document) {
+    root.querySelectorAll('[data-rating-slider]').forEach(syncRatingSlider);
+  }
+
+  document.addEventListener('input', (e) => {
+    const target = e.target;
+    if (target instanceof HTMLInputElement && target.matches('[data-rating-slider]')) {
+      syncRatingSlider(target);
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const stepBtn = e.target instanceof Element ? e.target.closest('[data-rating-step]') : null;
+    if (!stepBtn) return;
+    const form = stepBtn.closest('[data-rating-form]');
+    const slider = form?.querySelector('[data-rating-slider]');
+    if (!(slider instanceof HTMLInputElement)) return;
+    const delta = Number(stepBtn.dataset.ratingStep);
+    const min = Number(slider.min || 1);
+    const max = Number(slider.max || 10);
+    const next = Math.min(max, Math.max(min, Math.round((Number(slider.value) + delta) * 2) / 2));
+    slider.value = formatRating(next);
+    syncRatingSlider(slider);
+  });
+
+  document.body.addEventListener('htmx:afterSwap', (e) => {
+    syncAllRatingSliders(e.detail.target || document);
+  });
+  syncAllRatingSliders();
 
   // ---- Live sync status (server-sent events) ----
 

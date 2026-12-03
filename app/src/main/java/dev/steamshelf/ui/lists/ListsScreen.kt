@@ -123,6 +123,7 @@ import dev.steamshelf.model.GameList
 import dev.steamshelf.model.TextNormalizer
 import dev.steamshelf.ui.common.HltbPill
 import dev.steamshelf.ui.common.LibrarySourcePill
+import dev.steamshelf.ui.common.RatingPill
 import dev.steamshelf.ui.common.StatusPill
 import dev.steamshelf.ui.common.SteamImage
 import dev.steamshelf.ui.common.formatHours
@@ -950,6 +951,7 @@ private fun ListGameRow(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LibrarySourcePill(item.source, item.familyShared)
                     StatusPill(item.status)
+                    RatingPill(item.rating)
                     HltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
                 }
                 item.progress?.takeIf { item.game.playtimeForever > 0 || item.status != null }?.let { progress ->

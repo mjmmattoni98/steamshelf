@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Casino
@@ -101,6 +102,7 @@ import java.text.NumberFormat
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenGame: (Int) -> Unit,
+    onOpenRecommendations: () -> Unit,
     onOpenLists: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -182,6 +184,9 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenRecommendations) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = stringResource(R.string.recommendations_title))
+                    }
                     IconButton(onClick = onOpenLists) {
                         Icon(Icons.Default.Bookmarks, contentDescription = stringResource(R.string.lists_title))
                     }

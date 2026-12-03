@@ -49,6 +49,7 @@ import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
 import dev.steamshelf.model.TagOption
+import dev.steamshelf.model.UserRatingFilter
 import dev.steamshelf.ui.common.labelRes
 import dev.steamshelf.ui.common.toggle
 
@@ -152,6 +153,17 @@ fun FilterSheet(
                 }
                 Chip(stringResource(R.string.filter_full_controller), filter.fullControllerSupport) {
                     onUpdate { it.copy(fullControllerSupport = !it.fullControllerSupport) }
+                }
+            }
+
+            ChipSection(stringResource(R.string.filter_section_user_rating)) {
+                Chip(stringResource(R.string.filter_rating_any), filter.userRating == null) {
+                    onUpdate { it.copy(userRating = null) }
+                }
+                UserRatingFilter.entries.forEach { option ->
+                    Chip(stringResource(option.labelRes()), filter.userRating == option) {
+                        onUpdate { it.copy(userRating = if (it.userRating == option) null else option) }
+                    }
                 }
             }
 

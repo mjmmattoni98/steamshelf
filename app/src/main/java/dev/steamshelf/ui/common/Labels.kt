@@ -5,15 +5,20 @@ import androidx.annotation.StringRes
 import dev.steamshelf.R
 import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.DeckFilter
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.LengthFilter
 import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
 import dev.steamshelf.model.ProtonTier
+import dev.steamshelf.model.RecommendationMode
+import dev.steamshelf.model.RecommendationReason
 import dev.steamshelf.model.SortField
 import dev.steamshelf.model.SyncPhase
 import dev.steamshelf.model.SyncProblem
+import dev.steamshelf.model.UserRatingFilter
+import java.util.Locale
 
 // The model package stays free of Android; its enums get their user-facing text here.
 
@@ -100,7 +105,69 @@ fun SortField.labelRes(): Int = when (this) {
     SortField.TIME_LEFT -> R.string.sort_time_left
     SortField.PROTONDB -> R.string.sort_protondb
     SortField.REVIEWS -> R.string.sort_reviews
+    SortField.USER_RATING -> R.string.sort_user_rating
     SortField.RELEASE -> R.string.sort_release
+}
+
+@StringRes
+fun UserRatingFilter.labelRes(): Int = when (this) {
+    UserRatingFilter.RATED -> R.string.filter_rating_rated
+    UserRatingFilter.UNRATED -> R.string.filter_rating_unrated
+    UserRatingFilter.AT_LEAST_6 -> R.string.filter_rating_6
+    UserRatingFilter.AT_LEAST_7 -> R.string.filter_rating_7
+    UserRatingFilter.AT_LEAST_8 -> R.string.filter_rating_8
+    UserRatingFilter.AT_LEAST_9 -> R.string.filter_rating_9
+}
+
+@StringRes
+fun RecommendationMode.labelRes(): Int = when (this) {
+    RecommendationMode.BACKLOG -> R.string.rec_mode_backlog
+    RecommendationMode.UNPLAYED -> R.string.rec_mode_unplayed
+    RecommendationMode.IN_PROGRESS -> R.string.rec_mode_in_progress
+}
+
+fun RecommendationReason.format(res: Resources): String = when (this) {
+    is RecommendationReason.SimilarGames -> {
+        val names = games.joinToString(" & ") { g ->
+            g.rating?.let { "${g.name} (${GameRating.format(it)}/10)" } ?: g.name
+        }
+        res.getString(R.string.rec_reason_similar, names)
+    }
+    is RecommendationReason.FavoriteTags ->
+        res.getString(R.string.rec_reason_tags, tagNames.joinToString(", "))
+    is RecommendationReason.FavoriteDeveloper ->
+        averageRating?.let {
+            res.getString(R.string.rec_reason_developer_avg, developer, String.format(Locale.US, "%.1f", it).removeSuffix(".0"))
+        } ?: res.getString(R.string.rec_reason_developer, developer)
+    is RecommendationReason.FavoritePublisher ->
+        averageRating?.let {
+            res.getString(R.string.rec_reason_publisher_avg, publisher, String.format(Locale.US, "%.1f", it).removeSuffix(".0"))
+        } ?: res.getString(R.string.rec_reason_publisher, publisher)
+    is RecommendationReason.SameSeries ->
+        referenceRating?.let {
+            res.getString(R.string.rec_reason_series_rated, referenceName, GameRating.format(it))
+        } ?: res.getString(R.string.rec_reason_series, referenceName)
+    is RecommendationReason.AcclaimedReviews ->
+        res.getString(if (fromSteam) R.string.rec_reason_reviews_steam else R.string.rec_reason_reviews_hltb, percent)
+    is RecommendationReason.InCustomList ->
+        res.getString(R.string.rec_reason_list, listName, rank)
+    is RecommendationReason.PreferredLength ->
+        res.getString(R.string.rec_reason_length, formatHours(res, hours))
+    is RecommendationReason.GreatCompatibility -> {
+        val tier = protonTier
+        val parts = buildList {
+            if (deckVerified) add(res.getString(R.string.deck_pill, res.getString(R.string.deck_verified)))
+            if (linuxNative) add(res.getString(R.string.proton_filter_native))
+            else if (tier == ProtonTier.PLATINUM || tier == ProtonTier.GOLD) {
+                add(res.getString(R.string.proton_pill_protondb, res.getString(tier.labelRes())))
+            }
+        }
+        parts.joinToString(" & ").ifEmpty { res.getString(R.string.rec_reason_compat_fallback) }
+    }
+    is RecommendationReason.CloseToFinishing ->
+        remainingHours?.takeIf { it > 0.0 }?.let {
+            res.getString(R.string.rec_reason_progress_left, progressPercent, formatHours(res, it))
+        } ?: res.getString(R.string.rec_reason_progress, progressPercent)
 }
 
 fun SyncProblem.message(res: Resources): String = when (this) {

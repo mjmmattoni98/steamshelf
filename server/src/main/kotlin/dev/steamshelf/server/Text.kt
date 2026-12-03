@@ -7,16 +7,20 @@ import dev.steamshelf.data.steam.SteamApiException.Reason
 import dev.steamshelf.data.steam.SteamLanguage
 import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.DeckFilter
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.LengthFilter
 import dev.steamshelf.model.PlayStateFilter
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.PlayerModeFilter
 import dev.steamshelf.model.ProtonFilter
 import dev.steamshelf.model.ProtonTier
+import dev.steamshelf.model.RecommendationMode
+import dev.steamshelf.model.RecommendationReason
 import dev.steamshelf.model.SortField
 import dev.steamshelf.model.SyncPhase
 import dev.steamshelf.model.SyncProblem
 import dev.steamshelf.model.SyncStatus
+import dev.steamshelf.model.UserRatingFilter
 import java.io.IOException
 import java.text.NumberFormat
 import java.time.Instant
@@ -109,8 +113,61 @@ val SortField.label: String
         SortField.TIME_LEFT -> "Time left to beat"
         SortField.PROTONDB -> "ProtonDB rating"
         SortField.REVIEWS -> "Steam reviews"
+        SortField.USER_RATING -> "Your rating"
         SortField.RELEASE -> "Release date"
     }
+
+val UserRatingFilter.label: String
+    get() = when (this) {
+        UserRatingFilter.RATED -> "Rated"
+        UserRatingFilter.UNRATED -> "Unrated"
+        UserRatingFilter.AT_LEAST_6 -> "6+"
+        UserRatingFilter.AT_LEAST_7 -> "7+"
+        UserRatingFilter.AT_LEAST_8 -> "8+"
+        UserRatingFilter.AT_LEAST_9 -> "9+"
+    }
+
+val RecommendationMode.label: String
+    get() = when (this) {
+        RecommendationMode.BACKLOG -> "For you"
+        RecommendationMode.UNPLAYED -> "Never played"
+        RecommendationMode.IN_PROGRESS -> "Continue playing"
+    }
+
+fun RecommendationReason.format(): String = when (this) {
+    is RecommendationReason.SimilarGames -> {
+        val names = games.joinToString(" & ") { g ->
+            g.rating?.let { "${g.name} (${GameRating.format(it)}/10)" } ?: g.name
+        }
+        "Similar to $names"
+    }
+    is RecommendationReason.FavoriteTags -> "Matches your favorite tags: ${tagNames.joinToString(", ")}"
+    is RecommendationReason.FavoriteDeveloper ->
+        averageRating?.let { "By $developer (avg ${String.format(Locale.US, "%.1f", it).removeSuffix(".0")}/10)" }
+            ?: "By $developer"
+    is RecommendationReason.FavoritePublisher ->
+        averageRating?.let { "Published by $publisher (avg ${String.format(Locale.US, "%.1f", it).removeSuffix(".0")}/10)" }
+            ?: "Published by $publisher"
+    is RecommendationReason.SameSeries ->
+        referenceRating?.let { "Same series as $referenceName (${GameRating.format(it)}/10)" }
+            ?: "Same series as $referenceName"
+    is RecommendationReason.AcclaimedReviews ->
+        if (fromSteam) "$percent% positive on Steam" else "$percent% score on HLTB"
+    is RecommendationReason.InCustomList -> "In your \"$listName\" list (#$rank)"
+    is RecommendationReason.PreferredLength -> "Fits your usual length (~${Format.hours(hours)})"
+    is RecommendationReason.GreatCompatibility -> {
+        val tier = protonTier
+        val parts = buildList {
+            if (deckVerified) add("Deck Verified")
+            if (linuxNative) add("Native Linux")
+            else if (tier == ProtonTier.PLATINUM || tier == ProtonTier.GOLD) add("ProtonDB ${tier.label}")
+        }
+        parts.joinToString(" & ").ifEmpty { "Runs great on Linux / Deck" }
+    }
+    is RecommendationReason.CloseToFinishing ->
+        remainingHours?.takeIf { it > 0.0 }?.let { "$progressPercent% complete · ~${Format.hours(it)} left" }
+            ?: "$progressPercent% complete"
+}
 
 /** Steam's player-mode category ids, as named on the game page. */
 val PLAYER_CATEGORY_NAMES = mapOf(

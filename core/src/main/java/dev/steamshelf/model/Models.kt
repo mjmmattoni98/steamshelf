@@ -1,6 +1,8 @@
 package dev.steamshelf.model
 
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
+import kotlin.math.round
 
 /** A library entry. Steam uses its AppID, and imported libraries use negative local IDs. Times are minutes. */
 @Serializable
@@ -201,6 +203,42 @@ object CustomTitle {
             "Alternative title must be at most $MAX_LENGTH characters."
         }
         return cleaned
+    }
+}
+
+/** Validation and formatting for personal game ratings on a 1.0–10.0 scale in 0.5 increments. */
+object GameRating {
+    const val MIN = 1.0
+    const val MAX = 10.0
+    const val STEP = 0.5
+    val VALUES: List<Double> = (2..20).map { it / 2.0 }
+
+    /** Validates a rating in [MIN]..[MAX] with [STEP] increments; throws [IllegalArgumentException] otherwise. */
+    fun validate(raw: Double): Double {
+        require(raw.isFinite() && raw in MIN..MAX) {
+            "Rating must be between 1 and 10 in 0.5 steps."
+        }
+        val doubled = raw * 2.0
+        val rounded = round(doubled)
+        require(abs(doubled - rounded) < 1e-9) {
+            "Rating must be between 1 and 10 in 0.5 steps."
+        }
+        return rounded / 2.0
+    }
+
+    /** Parses a decimal rating string (blank returns null); throws [IllegalArgumentException] if invalid. */
+    fun parse(raw: String?): Double? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val parsed = trimmed.replace(',', '.').toDoubleOrNull()
+            ?: throw IllegalArgumentException("Rating must be between 1 and 10 in 0.5 steps.")
+        return validate(parsed)
+    }
+
+    /** Formats 8.0 as "8" and 8.5 as "8.5". */
+    fun format(rating: Double): String {
+        val doubled = round(rating * 2.0).toInt()
+        return if (doubled % 2 == 0) (doubled / 2).toString() else "${doubled / 2}.5"
     }
 }
 

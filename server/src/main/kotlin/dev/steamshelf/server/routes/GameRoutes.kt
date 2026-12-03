@@ -7,6 +7,7 @@ import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamMatcher
 import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.ServerContainer
 import dev.steamshelf.server.userMessage
@@ -34,7 +35,12 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
     val details = container.details
 
     /** Renders the game page; htmx requests select #game from it. */
-    suspend fun RoutingContext.respondGame(item: GameItem, closeDialog: Boolean = false, toast: String? = null) {
+    suspend fun RoutingContext.respondGame(
+        item: GameItem,
+        closeDialog: Boolean = false,
+        toast: String? = null,
+        preserveRating: Boolean = false,
+    ) {
         val byId = repository.itemsById()
         val fresh = byId[item.appId] ?: item
         if (closeDialog || toast != null) call.response.header("HX-Trigger", hxTrigger(closeDialog, toast))
@@ -48,6 +54,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 details.loading(fresh),
                 chromeValue,
                 container.clock(),
+                preserveRating = preserveRating,
             )
         }
     }
@@ -67,7 +74,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
 
         get {
             val item = game() ?: return@get
-            respondGame(item)
+            respondGame(item, preserveRating = call.request.queryParameters["poll"] == "1")
         }
 
         post("/status") {
@@ -80,6 +87,23 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
             }
             repository.setPlayStatus(item.appId, status)
             respondGame(item)
+        }
+
+        post("/rating") {
+            val item = game() ?: return@post
+            val params = call.receiveParameters()
+            val rating = if (params["clear"] == "1") {
+                null
+            } else {
+                try {
+                    GameRating.parse(params["rating"])
+                } catch (_: IllegalArgumentException) {
+                    return@post call.respond(HttpStatusCode.BadRequest)
+                }
+            }
+            repository.setRating(item.appId, rating)
+            val toast = if (rating == null) "Rating cleared." else "Rated ${GameRating.format(rating)} / 10."
+            respondGame(item, toast = toast)
         }
 
         post("/lists/new") {

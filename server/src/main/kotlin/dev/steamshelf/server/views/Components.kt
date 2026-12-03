@@ -2,6 +2,7 @@ package dev.steamshelf.server.views
 
 import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonTier
 import dev.steamshelf.server.Format
@@ -32,12 +33,17 @@ fun FlowContent.steamImage(urls: List<String>, classes: String, alt: String = ""
     }
 }
 
-/** Where a game comes from when it isn't the user's own Steam copy: another platform, or Steam Family. */
+/** Where a game comes from: its platform (Steam, GOG, Epic Games, …) plus a Steam Family badge when shared. */
 fun FlowContent.sourcePills(item: GameItem) {
-    when {
-        item.familyShared -> pill("Family", "family source-pill", "users")
-        !item.source.isSteam -> pill(item.source.label, "neutral source-pill")
-    }
+    pill(item.source.label, "neutral source-pill")
+    if (item.familyShared) pill("Family", "family source-pill", "users")
+}
+
+/** The user's personal 1–10 rating; nothing when unrated. */
+fun FlowContent.ratingPill(rating: Double?) {
+    if (rating == null) return
+    val text = GameRating.format(rating)
+    pill(text, "rating rating-pill", "star", title = "Your rating: $text / 10")
 }
 
 fun FlowContent.pill(text: String, variant: String, iconName: String? = null, title: String? = null) {

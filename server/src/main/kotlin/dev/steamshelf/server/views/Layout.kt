@@ -37,7 +37,7 @@ import kotlinx.html.stream.appendHTML
 import kotlinx.html.title
 import kotlinx.html.unsafe
 
-enum class NavSection { LIBRARY, LISTS, SETTINGS, OTHER }
+enum class NavSection { LIBRARY, RECOMMENDATIONS, LISTS, SETTINGS, OTHER }
 
 /** Shared by every page: who is signed in, the sync status for the top bar, and the asset version for cache busting. */
 data class PageChrome(
@@ -99,6 +99,12 @@ private fun BODY.topBar(chrome: PageChrome, activeNav: NavSection) {
             syncBar(sync)
             nav("top-actions") {
                 attributes["aria-label"] = "Account"
+                a(href = "/recommendations", classes = if (activeNav == NavSection.RECOMMENDATIONS) "icon-btn active" else "icon-btn") {
+                    if (activeNav == NavSection.RECOMMENDATIONS) attributes["aria-current"] = "page"
+                    attributes["title"] = "Recommendations"
+                    attributes["aria-label"] = "Recommendations"
+                    icon("sparkles")
+                }
                 a(href = "/lists", classes = if (activeNav == NavSection.LISTS) "icon-btn active" else "icon-btn") {
                     if (activeNav == NavSection.LISTS) attributes["aria-current"] = "page"
                     attributes["title"] = "Lists"
@@ -222,6 +228,9 @@ private val ICON_SPRITE = """
 <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
 <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/></symbol>
+<symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/><path d="M5 2l.7 1.7L7.4 4.4 5.7 5.1 5 6.8 4.3 5.1 2.6 4.4 4.3 3.7 5 2z"/></symbol>
 <symbol id="i-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
 <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
 <symbol id="i-gamepad" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15.5" cy="11" r="0.8" fill="currentColor"/><circle cx="17.5" cy="13" r="0.8" fill="currentColor"/></symbol>

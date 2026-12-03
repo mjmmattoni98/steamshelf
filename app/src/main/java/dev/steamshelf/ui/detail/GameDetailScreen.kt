@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -50,10 +53,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +78,7 @@ import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.ui.lists.ListNameDialog
@@ -81,6 +87,7 @@ import dev.steamshelf.ui.common.LibrarySourcePill
 import dev.steamshelf.ui.common.Palette
 import dev.steamshelf.ui.common.Pill
 import dev.steamshelf.ui.common.ProtonPill
+import dev.steamshelf.ui.common.RatingPill
 import dev.steamshelf.ui.common.SectionCard
 import dev.steamshelf.ui.common.StatTile
 import dev.steamshelf.ui.common.SteamImage
@@ -172,6 +179,7 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
         ) {
             Header(game)
             PlaytimeCard(game, onSetStatus = viewModel::setStatus)
+            RatingCard(game, onSetRating = viewModel::setRating)
             ListsCard(
                 lists = lists,
                 onToggleList = viewModel::toggleList,
@@ -282,6 +290,7 @@ private fun Header(game: GameItem) {
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             LibrarySourcePill(game.source, game.familyShared)
+            RatingPill(game.rating)
             ProtonPill(game.protonTier, linuxNative = false, labelFormat = R.string.proton_pill_protondb)
             if (game.linuxNative) ProtonPill(null, linuxNative = true, labelFormat = R.string.proton_pill_linux)
             DeckPill(game.deck)
@@ -363,6 +372,81 @@ private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
         }
         Text(
             stringResource(R.string.status_explanation),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RatingCard(game: GameItem, onSetRating: (Double?) -> Unit) {
+    val saved = game.rating
+    var draft by rememberSaveable(game.appId, saved) { mutableDoubleStateOf(saved ?: 7.5) }
+    val (_, starColor) = Palette.rating(isSystemInDarkTheme())
+
+    SectionCard(stringResource(R.string.rating_title)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Default.Star, contentDescription = null, tint = starColor, modifier = Modifier.size(22.dp))
+            Text(
+                stringResource(R.string.rating_value_out_of, GameRating.format(draft)),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            if (saved == null) {
+                Pill(
+                    stringResource(R.string.rating_not_saved),
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            IconButton(
+                onClick = { draft = (draft - 0.5).coerceAtLeast(GameRating.MIN) },
+                enabled = draft > GameRating.MIN,
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = stringResource(R.string.rating_decrease))
+            }
+            Slider(
+                value = draft.toFloat(),
+                onValueChange = { raw ->
+                    draft = ((raw * 2f).roundToInt() / 2.0).coerceIn(GameRating.MIN, GameRating.MAX)
+                },
+                valueRange = GameRating.MIN.toFloat()..GameRating.MAX.toFloat(),
+                steps = 17,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = { draft = (draft + 0.5).coerceAtMost(GameRating.MAX) },
+                enabled = draft < GameRating.MAX,
+            ) {
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.rating_increase))
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { onSetRating(draft) },
+                enabled = saved == null || draft != saved,
+            ) {
+                Text(stringResource(if (saved == null) R.string.rating_save else R.string.rating_update))
+            }
+            if (saved != null) {
+                TextButton(onClick = { onSetRating(null) }) {
+                    Text(stringResource(R.string.rating_clear))
+                }
+            }
+        }
+        Text(
+            stringResource(R.string.rating_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

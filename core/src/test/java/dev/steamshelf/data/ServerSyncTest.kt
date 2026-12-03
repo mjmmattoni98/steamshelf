@@ -13,6 +13,7 @@ import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.ImportedGameOverride
 import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.RatingUpdate
 import dev.steamshelf.data.server.RemoteAccount
 import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.server.ServerApiException
@@ -599,6 +600,58 @@ class ServerSyncTest {
         assertEquals(2840770, migrated.steamAppId)
         assertEquals(ProtonTier.GOLD, migrated.protonTier)
         assertEquals("Avatar: Frontiers of Pandora", migrated.hltb?.name)
+    }
+
+    @Test
+    fun `ratings sync with server and merge without overwriting existing server ratings`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "LocalUser", null, null))
+        val repo = newRepository()
+        repo.awaitLoaded()
+        repo.setRating(10, 9.5)
+        repo.importLibrary(LibrarySource.GOG, "The Witcher")
+        val localGogId = repo.items.first().single { it.source == LibrarySource.GOG }.appId
+        repo.setRating(localGogId, 8.0)
+
+        var receivedOverrides: UserOverridesImport? = null
+        var lastPutRating: Double? = null
+        val initialSnapshot = LibrarySnapshot(
+            account = RemoteAccount(steamId = "76561198000000001", personaName = "PiUser"),
+            games = listOf(
+                OwnedGame(appId = 10, name = "Hollow Knight"),
+                OwnedGame(appId = -5, name = "The Witcher", source = LibrarySource.GOG, playtimeKnown = false),
+            ),
+            ratings = mapOf(10 to 9.0),
+        )
+        val mergedSnapshot = initialSnapshot.copy(ratings = mapOf(10 to 9.0, -5 to 8.0))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.target == "/api/v1/library" ->
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), initialSnapshot))
+                request.method == "POST" && request.target == "/api/v1/overrides/merge" -> {
+                    receivedOverrides = testJson.decodeFromString(UserOverridesImport.serializer(), request.body!!.utf8())
+                    MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), mergedSnapshot))
+                }
+                request.method == "PUT" && request.target == "/api/v1/games/10/rating" -> {
+                    lastPutRating = testJson.decodeFromString(RatingUpdate.serializer(), request.body!!.utf8()).rating
+                    MockResponse(code = 204)
+                }
+                else -> MockResponse(code = 404)
+            }
+        }
+
+        repo.connectToServer(server.url("").toString().trimEnd('/'), "tok")
+        assertEquals(mapOf(10 to 9.5), receivedOverrides?.ratings)
+        assertEquals(8.0, receivedOverrides?.imported?.single()?.rating)
+        assertEquals(9.0, repo.items.first().single { it.appId == 10 }.rating)
+        assertEquals(8.0, repo.items.first().single { it.appId == -5 }.rating)
+
+        repo.setRating(10, 9.5)
+        assertEquals(9.5, lastPutRating)
+        assertEquals(9.5, repo.items.first().single { it.appId == 10 }.rating)
+
+        repo.setRating(10, null)
+        assertNull(lastPutRating)
+        assertNull(repo.items.first().single { it.appId == 10 }.rating)
     }
 
     private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(

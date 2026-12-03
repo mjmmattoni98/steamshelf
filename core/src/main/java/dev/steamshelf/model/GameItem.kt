@@ -17,6 +17,8 @@ data class GameItem(
     val status: PlayStatus? = null,
     /** User-supplied alternative title for an imported game; null uses [OwnedGame.name]. */
     val customTitle: String? = null,
+    /** User's personal rating between 1.0 and 10.0 in 0.5 increments; null when unrated. */
+    val rating: Double? = null,
 ) {
     val appId: Int get() = game.appId
     val originalName: String get() = game.name

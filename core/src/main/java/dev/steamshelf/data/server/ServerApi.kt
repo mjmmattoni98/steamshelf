@@ -59,6 +59,7 @@ data class LibrarySnapshot(
     val tagNames: Map<Int, String> = emptyMap(),
     val lists: List<GameList> = emptyList(),
     val customTitles: Map<Int, String> = emptyMap(),
+    val ratings: Map<Int, Double> = emptyMap(),
     val lastLibrarySync: Long = 0,
 )
 
@@ -96,6 +97,9 @@ data class ListOverride(
 
 @Serializable
 data class PlayStatusUpdate(val status: PlayStatus? = null)
+
+@Serializable
+data class RatingUpdate(val rating: Double? = null)
 
 @Serializable
 enum class HltbAction { CONFIRM, NONE, AUTO, PICK }
@@ -144,6 +148,7 @@ data class ImportedGameOverride(
     val hltb: HltbInfo? = null,
     val customTitle: String? = null,
     val store: StoreInfo? = null,
+    val rating: Double? = null,
 )
 
 @Serializable
@@ -152,6 +157,7 @@ data class UserOverridesImport(
     val manualHltb: List<HltbInfo> = emptyList(),
     val imported: List<ImportedGameOverride> = emptyList(),
     val lists: List<ListOverride> = emptyList(),
+    val ratings: Map<Int, Double> = emptyMap(),
 )
 
 object ServerUrl {
@@ -195,6 +201,13 @@ class ServerApi(
         val body = json.encodeToString(PlayStatusUpdate.serializer(), PlayStatusUpdate(status))
             .toRequestBody(JSON_MEDIA_TYPE)
         val request = request(connection, "api/v1/games/$appId/status").put(body).build()
+        executeEmpty(request)
+    }
+
+    suspend fun setRating(connection: ServerConnection, appId: Int, rating: Double?) {
+        val body = json.encodeToString(RatingUpdate.serializer(), RatingUpdate(rating))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/games/$appId/rating").put(body).build()
         executeEmpty(request)
     }
 

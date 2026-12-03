@@ -158,6 +158,7 @@ private fun FlowContent.listCard(model: ListCardModel) {
                                 div("pills") {
                                     sourcePills(item)
                                     statusPill(item.status)
+                                    ratingPill(item.rating)
                                     hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
                                 }
                                 item.progress?.takeIf { item.game.playtimeForever > 0 || item.status != null }?.let {

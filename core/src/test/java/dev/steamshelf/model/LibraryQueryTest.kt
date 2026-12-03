@@ -197,6 +197,44 @@ class LibraryQueryTest {
         assertEquals(listOf("Far Cry 5"), names(LibraryQuery.apply(items, LibraryFilter(minReviewPercent = 80), "", SortOption())))
     }
 
+    @Test
+    fun `GameRating validates 1 to 10 in 0_5 steps and formats cleanly`() {
+        assertEquals(1.0, GameRating.validate(1.0), 0.0)
+        assertEquals(8.5, GameRating.validate(8.5), 0.0)
+        assertEquals(10.0, GameRating.validate(10.0), 0.0)
+        assertEquals(null, GameRating.parse("  "))
+        assertEquals(7.5, GameRating.parse("7.5"))
+        assertEquals(7.5, GameRating.parse("7,5"))
+        assertEquals("8", GameRating.format(8.0))
+        assertEquals("8.5", GameRating.format(8.5))
+        assertEquals("10", GameRating.format(10.0))
+
+        for (bad in listOf(0.5, 0.0, 10.5, 7.3, 8.25, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertTrue("Expected $bad to fail", runCatching { GameRating.validate(bad) }.isFailure)
+        }
+        assertTrue(runCatching { GameRating.parse("abc") }.isFailure)
+        assertTrue(runCatching { GameRating.parse("7.2") }.isFailure)
+    }
+
+    @Test
+    fun `user rating filter and sort handle rated and unrated games`() {
+        val high = item(1, "High", minutes = 100, deck = 0, tier = null, mainHours = null, rating = 9.5)
+        val mid = item(2, "Mid", minutes = 100, deck = 0, tier = null, mainHours = null, rating = 7.0)
+        val low = item(3, "Low", minutes = 100, deck = 0, tier = null, mainHours = null, rating = 4.5)
+        val unrated = item(4, "Unrated", minutes = 0, deck = 0, tier = null, mainHours = null)
+        val list = listOf(high, mid, low, unrated)
+
+        assertEquals(listOf("High", "Low", "Mid"), names(LibraryQuery.apply(list, LibraryFilter(userRating = UserRatingFilter.RATED), "", SortOption())))
+        assertEquals(listOf("Unrated"), names(LibraryQuery.apply(list, LibraryFilter(userRating = UserRatingFilter.UNRATED), "", SortOption())))
+        assertEquals(listOf("High"), names(LibraryQuery.apply(list, LibraryFilter(userRating = UserRatingFilter.AT_LEAST_8), "", SortOption())))
+        assertEquals(listOf("High", "Mid"), names(LibraryQuery.apply(list, LibraryFilter(userRating = UserRatingFilter.AT_LEAST_7), "", SortOption())))
+        assertEquals(1, LibraryFilter(userRating = UserRatingFilter.AT_LEAST_8).activeCount)
+
+        // Unrated games always go last regardless of sort direction.
+        assertEquals(listOf("High", "Mid", "Low", "Unrated"), names(LibraryQuery.apply(list, LibraryFilter(), "", SortOption(SortField.USER_RATING, descending = true))))
+        assertEquals(listOf("Low", "Mid", "High", "Unrated"), names(LibraryQuery.apply(list, LibraryFilter(), "", SortOption(SortField.USER_RATING, descending = false))))
+    }
+
     // endregion
 
     private fun names(items: List<GameItem>) = items.map { it.name }
@@ -213,6 +251,7 @@ class LibraryQueryTest {
         similarity: Double = 1.0,
         manual: Boolean = false,
         status: PlayStatus? = null,
+        rating: Double? = null,
     ) = GameItem(
         game = OwnedGame(appId, name, playtimeForever = minutes),
         store = StoreInfo(appId, now, deckCompat = deck, tagIds = tags, linux = linux),
@@ -221,5 +260,6 @@ class LibraryQueryTest {
             HltbInfo(appId, now, hltbId = appId, mainSeconds = (it * 3600).toLong(), similarity = similarity, manual = manual)
         },
         status = status,
+        rating = rating,
     )
 }

@@ -13,6 +13,7 @@ import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.RatingUpdate
 import dev.steamshelf.data.server.ReorderListRequest
 import dev.steamshelf.data.server.SteamMatchAction
 import dev.steamshelf.data.server.SteamMatchUpdate
@@ -62,6 +63,18 @@ fun Route.apiRoutes(container: ServerContainer) {
             details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
             val body = call.receiveJson(json, PlayStatusUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
             repository.setPlayStatus(appId, body.status)
+            call.respond(HttpStatusCode.NoContent)
+        }
+
+        put("/games/{appId}/rating") {
+            val appId = call.parameters["appId"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
+            details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
+            val body = call.receiveJson(json, RatingUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
+            try {
+                repository.setRating(appId, body.rating)
+            } catch (e: IllegalArgumentException) {
+                return@put call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
+            }
             call.respond(HttpStatusCode.NoContent)
         }
 

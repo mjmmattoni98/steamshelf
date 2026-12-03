@@ -11,6 +11,7 @@ import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.Format
@@ -60,9 +61,10 @@ fun HTML.gamePage(
     loading: Boolean,
     chrome: PageChrome,
     now: Long,
+    preserveRating: Boolean = false,
 ) {
     page(item.name, chrome, "page-game") {
-        gameContent(item, tagNames, lists, knownAppIds, loading, now)
+        gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating)
         hltbDialog(item)
         if (!item.source.isSteam) steamDialog(item)
     }
@@ -75,6 +77,7 @@ fun FlowContent.gameContent(
     knownAppIds: Set<Int>,
     loading: Boolean,
     now: Long,
+    preserveRating: Boolean = false,
 ) {
     div("game") {
         id = "game"
@@ -84,10 +87,11 @@ fun FlowContent.gameContent(
             attributes["data-steam-query"] = SteamMatcher.searchQueries(item.name).firstOrNull() ?: item.name
         }
         if (loading) {
-            attributes["hx-get"] = "/games/${item.appId}"
-            attributes["hx-trigger"] = "load delay:1500ms"
+            attributes["hx-get"] = "/games/${item.appId}?poll=1"
+            attributes["hx-trigger"] = "load delay:1500ms, game-poll-retry"
             attributes["hx-select"] = "#game"
             attributes["hx-swap"] = "outerHTML"
+            attributes["hx-sync"] = "this:abort"
         }
         a(href = "/", classes = "back-link") {
             attributes["data-back"] = ""
@@ -98,6 +102,7 @@ fun FlowContent.gameContent(
         div("game-grid") {
             div("game-column") {
                 playtimeCard(item, now)
+                ratingCard(item, preserve = preserveRating)
                 listsCard(item, lists, knownAppIds)
                 hltbCard(item, loading)
             }
@@ -139,6 +144,7 @@ private fun FlowContent.gameHeader(item: GameItem) {
             if (byline.isNotEmpty()) p("byline") { +byline }
             div("pills") {
                 sourcePills(item)
+                ratingPill(item.rating)
                 protonPill(item.protonTier, linuxNative = false) { "ProtonDB $it" }
                 if (item.linuxNative) protonPill(null, linuxNative = true) { "Linux $it" }
                 deckPill(item.deck)
@@ -216,11 +222,92 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long) {
     }
 }
 
-/** htmx: replace the whole #game block with the one in the response. */
+/** htmx: replace the whole #game block, aborting any in-flight poll and dropping concurrent writes. */
 private fun HTMLTag.gameTarget() {
     attributes["hx-target"] = "#game"
     attributes["hx-select"] = "#game"
     attributes["hx-swap"] = "outerHTML"
+    attributes["hx-sync"] = "#game:drop"
+    attributes["hx-disabled-elt"] = "#game button[type='submit'], #game button[hx-post], dialog button[hx-post]"
+}
+
+private fun FlowContent.ratingCard(item: GameItem, preserve: Boolean = false) {
+    val current = item.rating
+    val initial = current ?: 7.5
+    val initialText = GameRating.format(initial)
+    section("card") {
+        id = "rating-card-${item.appId}"
+        if (preserve) attributes["hx-preserve"] = "true"
+        h2 { +"Your rating" }
+        form(action = "/games/${item.appId}/rating", method = FormMethod.post, classes = "rating-form") {
+            attributes["hx-post"] = "/games/${item.appId}/rating"
+            gameTarget()
+            attributes["data-rating-form"] = ""
+            div("rating-head") {
+                label("rating-label") {
+                    attributes["for"] = "rating-slider-${item.appId}"
+                    +"Score (1 to 10 in 0.5 steps)"
+                }
+                div("rating-readout") {
+                    icon("star")
+                    strong {
+                        attributes["data-rating-value"] = ""
+                        +initialText
+                    }
+                    span("rating-out-of") { +"/ 10" }
+                    if (current == null) {
+                        span("rating-state") {
+                            attributes["data-rating-state"] = ""
+                            +"Not saved yet"
+                        }
+                    }
+                }
+            }
+            div("rating-slider-row") {
+                button(type = ButtonType.button, classes = "icon-btn small rating-step-btn") {
+                    attributes["data-rating-step"] = "-0.5"
+                    attributes["aria-label"] = "Decrease rating by 0.5"
+                    attributes["title"] = "-0.5"
+                    icon("minus")
+                }
+                input(type = InputType.range, name = "rating", classes = "rating-slider") {
+                    id = "rating-slider-${item.appId}"
+                    min = "1"
+                    max = "10"
+                    step = "0.5"
+                    value = initialText
+                    attributes["data-rating-slider"] = ""
+                    attributes["aria-valuetext"] = "$initialText out of 10"
+                    attributes["aria-describedby"] = "rating-help-${item.appId}"
+                }
+                button(type = ButtonType.button, classes = "icon-btn small rating-step-btn") {
+                    attributes["data-rating-step"] = "0.5"
+                    attributes["aria-label"] = "Increase rating by 0.5"
+                    attributes["title"] = "+0.5"
+                    icon("plus")
+                }
+            }
+            div("rating-ticks") {
+                attributes["aria-hidden"] = "true"
+                (1..10).forEach { n -> span { +n.toString() } }
+            }
+            div("actions") {
+                button(type = ButtonType.submit, classes = "btn primary") {
+                    +(if (current == null) "Save rating" else "Update rating")
+                }
+                if (current != null) {
+                    button(type = ButtonType.submit, name = "clear", classes = "btn ghost") {
+                        value = "1"
+                        +"Clear rating"
+                    }
+                }
+            }
+            p("hint") {
+                id = "rating-help-${item.appId}"
+                +"Personal ratings improve your game recommendations and let you filter or sort your library."
+            }
+        }
+    }
 }
 
 private fun FlowContent.listsCard(item: GameItem, lists: List<GameList>, knownAppIds: Set<Int>) {
@@ -586,9 +673,7 @@ fun hltbResultsFragment(appId: Int, results: List<HltbGame>, error: String?, sho
                         button(type = ButtonType.button, name = "id", classes = "match") {
                             value = result.id.toString()
                             attributes["hx-post"] = "/games/$appId/hltb/pick"
-                            attributes["hx-target"] = "#game"
-                            attributes["hx-select"] = "#game"
-                            attributes["hx-swap"] = "outerHTML"
+                            gameTarget()
                             steamImage(listOfNotNull(result.imageUrl), "match-art")
                             span("match-info") {
                                 strong { +result.name }
@@ -705,9 +790,7 @@ fun steamResultsFragment(appId: Int, results: List<SteamStoreMatch>, error: Stri
                         button(type = ButtonType.button, name = "id", classes = "match") {
                             value = result.appId.toString()
                             attributes["hx-post"] = "/games/$appId/steam/pick"
-                            attributes["hx-target"] = "#game"
-                            attributes["hx-select"] = "#game"
-                            attributes["hx-swap"] = "outerHTML"
+                            gameTarget()
                             steamImage(artUrls, "match-art steam-match-art")
                             span("match-info") {
                                 strong { +result.name }

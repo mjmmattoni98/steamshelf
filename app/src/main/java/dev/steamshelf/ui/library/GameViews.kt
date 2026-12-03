@@ -41,11 +41,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.steamshelf.R
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.SortField
 import dev.steamshelf.ui.common.DeckPill
 import dev.steamshelf.ui.common.HltbPill
 import dev.steamshelf.ui.common.LibrarySourcePill
 import dev.steamshelf.ui.common.ProtonPill
+import dev.steamshelf.ui.common.RatingPill
 import dev.steamshelf.ui.common.StatusPill
 import dev.steamshelf.ui.common.SteamImage
 import dev.steamshelf.ui.common.formatHours
@@ -101,6 +103,7 @@ fun GameRow(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LibrarySourcePill(item.source, item.familyShared)
                     StatusPill(item.status)
+                    RatingPill(item.rating)
                     ProtonPill(item.protonTier, item.linuxNative)
                     DeckPill(item.deck, showLabelPrefix = false)
                     HltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
@@ -146,6 +149,7 @@ private fun subtitle(res: Resources, item: GameItem, sortField: SortField): Stri
             else played
         SortField.TIME_LEFT -> item.remainingHours?.let { res.getString(R.string.subtitle_left, played, formatHours(res, it)) } ?: played
         SortField.REVIEWS -> item.store?.reviewPercent?.let { res.getString(R.string.subtitle_reviews, played, it) } ?: played
+        SortField.USER_RATING -> item.rating?.let { res.getString(R.string.subtitle_user_rating, played, GameRating.format(it)) } ?: played
         SortField.RELEASE -> item.releaseYear?.let { res.getString(R.string.joined_with_dot, played, it.toString()) } ?: played
         else ->
             if (item.game.playtime2Weeks > 0) {
@@ -219,6 +223,7 @@ fun GameGridCell(
                 ) {
                     LibrarySourcePill(item.source, item.familyShared)
                     StatusPill(item.status)
+                    RatingPill(item.rating)
                     ProtonPill(item.protonTier, item.linuxNative)
                     HltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
                     DeckPill(item.deck, showLabelPrefix = false)
