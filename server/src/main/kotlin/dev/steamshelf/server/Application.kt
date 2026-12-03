@@ -54,6 +54,10 @@ object BuildInfo {
         }
         java.lang.Long.toHexString(crc.value)
     }
+
+    val manifest: String by lazy {
+        BuildInfo::class.java.classLoader.getResource("manifest.webmanifest")!!.readText()
+    }
 }
 
 /** The web app. [sessionKey] signs the session cookies. */
@@ -105,8 +109,7 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
             cacheControl { listOf(CacheControl.MaxAge(maxAgeSeconds = 365 * 24 * 3600), Immutable) }
         }
         get("/manifest.webmanifest") {
-            val manifest = BuildInfo::class.java.classLoader.getResource("manifest.webmanifest")!!.readText()
-            call.respondText(manifest, ContentType("application", "manifest+json"))
+            call.respondText(BuildInfo.manifest, ContentType("application", "manifest+json"))
         }
         get("/favicon.ico") { call.respondRedirect("/static/icon.svg", permanent = true) }
         get("/health") { call.respondText("ok") }

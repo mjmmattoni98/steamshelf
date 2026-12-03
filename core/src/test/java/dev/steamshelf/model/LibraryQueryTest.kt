@@ -235,6 +235,16 @@ class LibraryQueryTest {
         assertEquals(listOf("Low", "Mid", "High", "Unrated"), names(LibraryQuery.apply(list, LibraryFilter(), "", SortOption(SortField.USER_RATING, descending = false))))
     }
 
+    @Test
+    fun `ThemeMode parses known values case-insensitively and defaults to SYSTEM`() {
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.parse(null))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.parse(""))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.parse("unknown"))
+        assertEquals(ThemeMode.LIGHT, ThemeMode.parse("light"))
+        assertEquals(ThemeMode.DARK, ThemeMode.parse("DARK"))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.parse("System"))
+    }
+
     // endregion
 
     private fun names(items: List<GameItem>) = items.map { it.name }

@@ -12,6 +12,7 @@ import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.ServerConnection
 import dev.steamshelf.model.SyncStatus
+import dev.steamshelf.model.ThemeMode
 import dev.steamshelf.ui.common.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,8 @@ class SettingsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val syncPrefs: StateFlow<SyncPrefs> = settings.syncPrefs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncPrefs())
+    val themeMode: StateFlow<ThemeMode> = settings.themeMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.SYSTEM)
     val sync: StateFlow<SyncStatus> = repository.sync
     val importedGames = settings.importedGames.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -125,6 +128,7 @@ class SettingsViewModel(
     fun setAutoProtonDb(enabled: Boolean) = viewModelScope.launch { settings.setAutoProtonDb(enabled) }
     fun setAutoHltb(enabled: Boolean) = viewModelScope.launch { settings.setAutoHltb(enabled) }
     fun setIncludeFreeGames(enabled: Boolean) = viewModelScope.launch { settings.setIncludeFreeGames(enabled) }
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settings.setThemeMode(mode) }
 
     fun refreshEverything() {
         repository.sync(force = true)

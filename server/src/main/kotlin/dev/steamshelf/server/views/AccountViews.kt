@@ -479,6 +479,43 @@ fun FlowContent.settingsContent(model: SettingsModel) {
         }
 
         section("card") {
+            h2 { +"Appearance" }
+            p("hint") {
+                +"Choose how SteamShelf looks on this browser. System follows your device theme automatically."
+            }
+            div("segmented theme-control") {
+                attributes["role"] = "radiogroup"
+                attributes["aria-label"] = "Color scheme"
+                attributes["data-theme-control"] = ""
+                label {
+                    input(type = InputType.radio, name = "theme_scheme") {
+                        value = "system"
+                        checked = true
+                    }
+                    icon("monitor")
+                    span {
+                        attributes["data-theme-system-label"] = ""
+                        +"System"
+                    }
+                }
+                label {
+                    input(type = InputType.radio, name = "theme_scheme") {
+                        value = "light"
+                    }
+                    icon("sun")
+                    span { +"Light" }
+                }
+                label {
+                    input(type = InputType.radio, name = "theme_scheme") {
+                        value = "dark"
+                    }
+                    icon("moon")
+                    span { +"Dark" }
+                }
+            }
+        }
+
+        section("card") {
             h2 { +"About" }
             p("hint") {
                 +"SteamShelf ${model.version}. Library data from the Steam Web API, compatibility ratings from ProtonDB and completion times from HowLongToBeat. Not affiliated with Valve, ProtonDB or HowLongToBeat."

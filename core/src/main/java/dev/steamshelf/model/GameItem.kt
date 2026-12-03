@@ -71,6 +71,7 @@ data class GameItem(
     val deck: DeckCompat = DeckCompat.of(store?.deckCompat)
     val linuxNative: Boolean = store?.linux == true
     val protonTier: ProtonTier? = proton?.tier
+    val tagIdSet: Set<Int> = store?.tagIds?.takeIf { it.isNotEmpty() }?.toHashSet() ?: emptySet()
 
     /** Steam AppID for store/ProtonDB/SteamDB links and Steam artwork, or null for unmatched imported games. */
     val steamAppId: Int? = when {

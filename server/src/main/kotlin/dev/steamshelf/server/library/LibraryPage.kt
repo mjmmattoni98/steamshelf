@@ -36,22 +36,26 @@ data class LibraryPage(
     companion object {
         const val PAGE_SIZE = 60
 
-        suspend fun build(repository: LibraryRepository, view: LibraryView): LibraryPage {
+        suspend fun build(
+            repository: LibraryRepository,
+            view: LibraryView,
+            includeTags: Boolean = true,
+        ): LibraryPage {
             val all = repository.currentItems()
-            val tagNames = repository.tagNames.value
+            val tagNames = if (includeTags) repository.tagNames.value else emptyMap()
             val lists = repository.lists.value
             val effectiveView = normalizeView(view, lists)
             return withContext(Dispatchers.Default) {
                 val visible = LibraryQuery.apply(all, effectiveView.filter, effectiveView.query, effectiveView.prefs.sort, lists)
-                val shown = if (effectiveView.filter.showHidden) all else all.filterNot { it.hidden }
+                val (shownTotal, reviewCount) = countShownAndReview(all, effectiveView.filter.showHidden)
                 LibraryPage(
                     view = effectiveView,
                     totalCount = all.size,
-                    shownTotal = shown.size,
-                    reviewCount = shown.count { it.hltbNeedsReview },
+                    shownTotal = shownTotal,
+                    reviewCount = reviewCount,
                     items = visible,
                     stats = LibraryStats.of(visible),
-                    tags = LibraryQuery.tagOptions(all, effectiveView.filter.tags, tagNames),
+                    tags = if (includeTags) LibraryQuery.tagOptions(all, effectiveView.filter.tags, tagNames) else emptyList(),
                     lists = lists,
                 )
             }
@@ -85,16 +89,28 @@ data class LibraryPage(
             val effectiveView = normalizeView(view, lists)
             return withContext(Dispatchers.Default) {
                 val visible = LibraryQuery.filter(all, effectiveView.filter, effectiveView.query, lists)
-                val shown = if (effectiveView.filter.showHidden) all else all.filterNot { it.hidden }
+                val (shownTotal, reviewCount) = countShownAndReview(all, effectiveView.filter.showHidden)
                 LibrarySummary(
                     view = effectiveView,
-                    shownTotal = shown.size,
+                    shownTotal = shownTotal,
                     itemCount = visible.size,
                     stats = LibraryStats.of(visible),
-                    reviewCount = shown.count { it.hltbNeedsReview },
+                    reviewCount = reviewCount,
                     targetVisible = visible.any { it.appId == targetAppId },
                 )
             }
+        }
+
+        private fun countShownAndReview(all: List<GameItem>, showHidden: Boolean): Pair<Int, Int> {
+            var shownTotal = 0
+            var reviewCount = 0
+            for (item in all) {
+                if (showHidden || !item.hidden) {
+                    shownTotal++
+                    if (item.hltbNeedsReview) reviewCount++
+                }
+            }
+            return shownTotal to reviewCount
         }
 
         private fun normalizeView(view: LibraryView, lists: List<GameList>): LibraryView {

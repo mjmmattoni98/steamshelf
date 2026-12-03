@@ -1,8 +1,8 @@
 package dev.steamshelf.ui.recommendations
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
@@ -94,6 +96,7 @@ import dev.steamshelf.ui.common.SteamImage
 import dev.steamshelf.ui.common.format
 import dev.steamshelf.ui.common.formatHours
 import dev.steamshelf.ui.common.labelRes
+import dev.steamshelf.ui.theme.LocalDarkTheme
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -104,6 +107,7 @@ fun RecommendationsScreen(
     viewModel: RecommendationsViewModel,
     onBack: () -> Unit,
     onOpenGame: (Int) -> Unit,
+    onOpenTag: (Int) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -149,13 +153,14 @@ fun RecommendationsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "profile") {
-                TasteProfileCard(result.profile)
+                TasteProfileCard(result.profile, onOpenTag = onOpenTag)
             }
 
-            if (result.quickRateCandidates.isNotEmpty() && result.profile.ratedCount < 5) {
+            if (result.quickRateCandidates.isNotEmpty()) {
                 item(key = "quick-rate") {
                     QuickRateCard(
                         candidates = result.quickRateCandidates,
+                        initiallyExpanded = result.profile.ratedCount < 5,
                         onOpenGame = onOpenGame,
                         onRateClick = { ratingTarget = it },
                     )
@@ -244,7 +249,7 @@ fun RecommendationsScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TasteProfileCard(profile: TasteProfile) {
+private fun TasteProfileCard(profile: TasteProfile, onOpenTag: (Int) -> Unit) {
     val res = LocalResources.current
     SectionCard(stringResource(R.string.rec_profile_title)) {
         val badgeText = when {
@@ -274,7 +279,12 @@ private fun TasteProfileCard(profile: TasteProfile) {
             Text(stringResource(R.string.rec_favorite_tags), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 profile.topTags.take(6).forEach { tag ->
-                    Pill(tag.name, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
+                    Pill(
+                        text = tag.name,
+                        container = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        content = MaterialTheme.colorScheme.onSurface,
+                        onClick = { onOpenTag(tag.tagId) },
+                    )
                 }
             }
         }
@@ -324,64 +334,96 @@ private fun TasteProfileCard(profile: TasteProfile) {
 @Composable
 private fun QuickRateCard(
     candidates: List<GameItem>,
+    initiallyExpanded: Boolean,
     onOpenGame: (Int) -> Unit,
     onRateClick: (GameItem) -> Unit,
 ) {
     val res = LocalResources.current
-    SectionCard(stringResource(R.string.rec_quick_rate_title)) {
-        Text(
-            stringResource(R.string.rec_quick_rate_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        candidates.take(5).forEach { item ->
+    var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val shown = candidates.take(5)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { expanded = !expanded },
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenGame(item.appId) },
-                ) {
-                    SteamImage(
-                        urls = item.headerUrls,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .width(76.dp)
-                            .aspectRatio(460f / 215f)
-                            .clip(RoundedCornerShape(6.dp)),
+                Text(
+                    if (initiallyExpanded) stringResource(R.string.rec_quick_rate_title)
+                    else stringResource(R.string.rec_quick_rate_more, shown.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = stringResource(if (expanded) R.string.collapse else R.string.expand),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(R.string.rec_quick_rate_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            item.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val subtitle = buildList {
-                            if (item.status == PlayStatus.FINISHED) add(res.getString(R.string.status_finished))
-                            else if (item.status == PlayStatus.DROPPED) add(res.getString(R.string.status_dropped))
-                            else if (item.beaten) add(res.getString(R.string.play_state_beaten))
-                            if (item.game.playtimeKnown && item.game.playtimeForever > 0) {
-                                add(formatHours(res, item.playtimeHours))
+                    shown.forEach { item ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOpenGame(item.appId) },
+                            ) {
+                                SteamImage(
+                                    urls = item.headerUrls,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .width(76.dp)
+                                        .aspectRatio(460f / 215f)
+                                        .clip(RoundedCornerShape(6.dp)),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        item.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val subtitle = buildList {
+                                        if (item.status == PlayStatus.FINISHED) add(res.getString(R.string.status_finished))
+                                        else if (item.status == PlayStatus.DROPPED) add(res.getString(R.string.status_dropped))
+                                        else if (item.beaten) add(res.getString(R.string.play_state_beaten))
+                                        if (item.game.playtimeKnown && item.game.playtimeForever > 0) {
+                                            add(formatHours(res, item.playtimeHours))
+                                        }
+                                    }.joinToString(" · ").ifEmpty { item.source.label }
+                                    Text(
+                                        subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
-                        }.joinToString(" · ").ifEmpty { item.source.label }
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+                            OutlinedButton(onClick = { onRateClick(item) }) {
+                                Text(stringResource(R.string.rec_quick_rate_action))
+                            }
+                        }
                     }
-                }
-                OutlinedButton(onClick = { onRateClick(item) }) {
-                    Text(stringResource(R.string.rec_quick_rate_action))
                 }
             }
         }
@@ -589,7 +631,7 @@ private fun QuickRateDialog(
     onDismiss: () -> Unit,
 ) {
     var draft by rememberSaveable(game.appId) { mutableDoubleStateOf(game.rating ?: 8.0) }
-    val (_, starColor) = Palette.rating(isSystemInDarkTheme())
+    val (_, starColor) = Palette.rating(LocalDarkTheme.current)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.rec_quick_rate_dialog_title, game.name), maxLines = 2, overflow = TextOverflow.Ellipsis) },

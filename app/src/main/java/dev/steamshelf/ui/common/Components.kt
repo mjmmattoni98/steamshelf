@@ -1,7 +1,7 @@
 package dev.steamshelf.ui.common
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +51,7 @@ import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonTier
+import dev.steamshelf.ui.theme.LocalDarkTheme
 
 /** Loads the first image that exists from [urls] (Steam's newer games use hashed asset paths). */
 @Composable
@@ -89,11 +90,13 @@ fun Pill(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     iconDescription: String? = null,
+    onClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier
             .clip(RoundedCornerShape(50))
             .background(container)
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -162,7 +165,7 @@ fun LibrarySourcePill(source: LibrarySource, familyShared: Boolean = false) {
 @Composable
 fun RatingPill(rating: Double?, modifier: Modifier = Modifier) {
     if (rating == null) return
-    val (bg, fg) = Palette.rating(isSystemInDarkTheme())
+    val (bg, fg) = Palette.rating(LocalDarkTheme.current)
     Pill(
         GameRating.format(rating),
         bg,

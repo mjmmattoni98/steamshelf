@@ -323,6 +323,15 @@
     <string name="settings_refreshing">Refreshing your library and all ratings in the background.</string>
     <string name="settings_cleared">Cleared. Ratings and times are being fetched again.</string>
     <string name="settings_about">About</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_appearance_hint">Choose how SteamShelf looks on this device.</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="scroll_to_top">Back to top</string>
+    <string name="rec_quick_rate_more">Quick-rate more games you\'ve played (%1$d)</string>
+    <string name="expand">Expand</string>
+    <string name="collapse">Collapse</string>
     <string name="settings_about_text">SteamShelf %1$s. Library data from the Steam Web API, compatibility ratings from ProtonDB and completion times from HowLongToBeat. Not affiliated with Valve, ProtonDB or HowLongToBeat.</string>
     <string name="settings_link_protondb">ProtonDB</string>
     <string name="settings_link_hltb">HowLongToBeat</string>

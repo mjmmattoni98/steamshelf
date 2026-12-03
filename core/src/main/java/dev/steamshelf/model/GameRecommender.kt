@@ -139,6 +139,7 @@ object GameRecommender {
         RegexOption.IGNORE_CASE,
     )
     private val PAREN_NOTE = Regex("""\s*\([^)]*\)\s*""")
+    private val MULTI_SPACE = Regex("""\s+""")
     private val GENERIC_SERIES_WORDS = setOf(
         "the", "game", "super", "dark", "star", "dead", "final", "world", "war", "last",
         "hero", "dragon", "shadow", "lost", "project", "total", "little", "big", "age", "rise",
@@ -308,11 +309,21 @@ object GameRecommender {
             )
         }
 
+        val signaledGames = canonicalGroups.filter { abs(signals.getValue(it).weight) >= 0.05 }
+        val signaledBySeries = HashMap<String, MutableList<CanonicalGame>>()
+        for (group in signaledGames) {
+            val key = group.seriesKey ?: continue
+            if (abs(signals.getValue(group).weight) >= 0.10) {
+                signaledBySeries.getOrPut(key) { mutableListOf() } += group
+            }
+        }
+
         val scored = candidates.map { (group, chosen) ->
             scoreCandidate(
                 group = group,
                 chosen = chosen,
-                allSignaled = canonicalGroups,
+                signaledGames = signaledGames,
+                signaledBySeries = signaledBySeries,
                 signals = signals,
                 tagVectors = tagVectors,
                 normalizedTagProfile = normalizedTagProfile,
@@ -379,6 +390,11 @@ object GameRecommender {
         val listHits: List<ListHit>,
         val seriesKey: String?,
     ) {
+        val tagIdSet: Set<Int> = if (tagIds.isEmpty()) emptySet() else tagIds.toHashSet()
+        val developerKeys: Set<String> = if (developers.isEmpty()) emptySet() else developers.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+        val primaryDeveloperKey: String? = developers.firstOrNull()?.lowercase(Locale.ROOT)
+        val publisherKeys: Set<String> = if (publishers.isEmpty()) emptySet() else publishers.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+
         fun isQuickRateWorthy(): Boolean =
             anyFinished || anyBeaten || anyDropped || maxPlaytimeMinutes >= 120 || maxPlaytime2Weeks > 0
 
@@ -788,7 +804,8 @@ object GameRecommender {
     private fun scoreCandidate(
         group: CanonicalGame,
         chosen: GameItem,
-        allSignaled: List<CanonicalGame>,
+        signaledGames: List<CanonicalGame>,
+        signaledBySeries: Map<String, List<CanonicalGame>>,
         signals: Map<CanonicalGame, PreferenceSignal>,
         tagVectors: Map<CanonicalGame, Map<Int, Double>>,
         normalizedTagProfile: Map<Int, Double>,
@@ -811,10 +828,9 @@ object GameRecommender {
         // 1. Item-to-Item k-NN similarity against signaled games (captures multi-genre tastes!).
         val posNeighbors = mutableListOf<Triple<Double, Double, CanonicalGame>>() // weightedImpact, sim, neighbor
         val negNeighbors = mutableListOf<Pair<Double, Double>>() // weightedImpact, sim
-        for (other in allSignaled) {
+        for (other in signaledGames) {
             if (other === group) continue
             val sig = signals.getValue(other)
-            if (abs(sig.weight) < 0.05) continue
             val sim = itemSimilarity(group, other, candidateVec, tagVectors.getValue(other))
             if (sim < 0.16) continue
             val impact = sim * sig.weight * sig.confidence
@@ -879,8 +895,8 @@ object GameRecommender {
         }
 
         // 3. Developer & publisher affinity.
-        val matchedDev = group.developers.mapNotNull { devStats[it.lowercase(Locale.ROOT)] }.maxByOrNull { it.shrunkScore }
-        val matchedPub = group.publishers.mapNotNull { pubStats[it.lowercase(Locale.ROOT)] }.maxByOrNull { it.shrunkScore }
+        val matchedDev = group.developerKeys.mapNotNull { devStats[it] }.maxByOrNull { it.shrunkScore }
+        val matchedPub = group.publisherKeys.mapNotNull { pubStats[it] }.maxByOrNull { it.shrunkScore }
         val devScore = matchedDev?.shrunkScore ?: 0.0
         val pubScore = matchedPub?.shrunkScore ?: 0.0
         val studioScore = when {
@@ -902,7 +918,7 @@ object GameRecommender {
         }
 
         // 4. Series / franchise affinity.
-        val seriesMatch = findSeriesAffinity(group, allSignaled, signals)
+        val seriesMatch = findSeriesAffinity(group, signaledBySeries, signals)
         val seriesScore = seriesMatch?.first ?: 0.0
         if (seriesMatch != null && seriesMatch.first > 0.20) {
             val ref = seriesMatch.second
@@ -1045,15 +1061,16 @@ object GameRecommender {
         vecB: Map<Int, Double>,
     ): Double {
         val tagSim = dot(vecA, vecB)
-        val devMatch = if (a.developers.isNotEmpty() && b.developers.isNotEmpty() &&
-            a.developers.any { da -> b.developers.any { db -> da.equals(db, ignoreCase = true) } }
+        val devMatch = if (a.developerKeys.isNotEmpty() && b.developerKeys.isNotEmpty() &&
+            a.developerKeys.any { it in b.developerKeys }
         ) 1.0 else 0.0
-        val pubMatch = if (a.publishers.isNotEmpty() && b.publishers.isNotEmpty() &&
-            a.publishers.any { pa -> b.publishers.any { pb -> pa.equals(pb, ignoreCase = true) } }
+        val pubMatch = if (a.publisherKeys.isNotEmpty() && b.publisherKeys.isNotEmpty() &&
+            a.publisherKeys.any { it in b.publisherKeys }
         ) 1.0 else 0.0
         val modeSim = if (a.playerModes.isNotEmpty() && b.playerModes.isNotEmpty()) {
-            val inter = a.playerModes.intersect(b.playerModes).size
-            val union = a.playerModes.union(b.playerModes).size
+            var inter = 0
+            for (m in a.playerModes) if (m in b.playerModes) inter++
+            val union = a.playerModes.size + b.playerModes.size - inter
             if (union > 0) inter.toDouble() / union else 0.0
         } else {
             0.0
@@ -1067,24 +1084,29 @@ object GameRecommender {
 
     private fun findSeriesAffinity(
         candidate: CanonicalGame,
-        allSignaled: List<CanonicalGame>,
+        signaledBySeries: Map<String, List<CanonicalGame>>,
         signals: Map<CanonicalGame, PreferenceSignal>,
     ): Pair<Double, CanonicalGame>? {
         val key = candidate.seriesKey ?: return null
+        val matches = signaledBySeries[key] ?: return null
+        val multiWord = ' ' in key
         var best: Pair<Double, CanonicalGame>? = null
-        for (other in allSignaled) {
+        for (other in matches) {
             if (other === candidate) continue
-            val otherKey = other.seriesKey ?: continue
-            if (key != otherKey) continue
             val sig = signals.getValue(other)
-            if (abs(sig.weight) < 0.10) continue
 
             // Guard single-word series stems with corroborating developer/publisher or shared tags.
-            val multiWord = ' ' in key
-            val sharedStudio = candidate.developers.any { d -> other.developers.any { it.equals(d, ignoreCase = true) } } ||
-                candidate.publishers.any { p -> other.publishers.any { it.equals(p, ignoreCase = true) } }
-            val sharedTags = candidate.tagIds.intersect(other.tagIds.toSet()).size
-            if (!multiWord && !sharedStudio && sharedTags < 2) continue
+            if (!multiWord) {
+                val sharedStudio = candidate.developerKeys.any { it in other.developerKeys } ||
+                    candidate.publisherKeys.any { it in other.publisherKeys }
+                if (!sharedStudio) {
+                    var sharedTags = 0
+                    for (tag in candidate.tagIdSet) {
+                        if (tag in other.tagIdSet && ++sharedTags >= 2) break
+                    }
+                    if (sharedTags < 2) continue
+                }
+            }
 
             val score = (sig.weight * sig.confidence).coerceIn(-0.85, 1.0)
             if (best == null || abs(score) > abs(best.first)) {
@@ -1169,15 +1191,22 @@ object GameRecommender {
         tagVectors: Map<CanonicalGame, Map<Int, Double>>,
         limit: Int,
     ): List<GameRecommendation> {
-        val remaining = candidates.sortedByDescending { it.recommendation.score }.toMutableList()
-        val selected = ArrayList<ScoredCandidate>(min(limit, remaining.size))
+        val window = 60
+        val effectiveLimit = min(limit, candidates.size)
+        // At most `effectiveLimit` removals happen within the top `window` items, so no candidate past `effectiveLimit + window` can enter the window.
+        val cap = if (effectiveLimit >= candidates.size - window) candidates.size else effectiveLimit + window
+        val remaining = candidates.sortedByDescending { it.recommendation.score }
+            .take(cap)
+            .toMutableList()
+        val maxOverlaps = ArrayList<Double>(remaining.size).apply { repeat(remaining.size) { add(0.0) } }
+        val selected = ArrayList<GameRecommendation>(effectiveLimit)
         val seriesCounts = HashMap<String, Int>()
         val devCounts = HashMap<String, Int>()
 
         while (selected.size < limit && remaining.isNotEmpty()) {
             var bestIdx = 0
             var bestAdjusted = Double.NEGATIVE_INFINITY
-            val inspectCount = min(remaining.size, 60)
+            val inspectCount = min(remaining.size, window)
             for (i in 0 until inspectCount) {
                 val cand = remaining[i]
                 var penalty = 0.0
@@ -1185,16 +1214,12 @@ object GameRecommender {
                     val seen = seriesCounts[sk] ?: 0
                     if (seen > 0) penalty += 0.14 * seen
                 }
-                val primaryDev = cand.group.developers.firstOrNull()?.lowercase(Locale.ROOT)
-                if (primaryDev != null) {
+                cand.group.primaryDeveloperKey?.let { primaryDev ->
                     val seen = devCounts[primaryDev] ?: 0
                     if (seen > 0) penalty += 0.06 * seen
                 }
-                val candVec = tagVectors[cand.group].orEmpty()
-                if (candVec.isNotEmpty() && selected.isNotEmpty()) {
-                    val maxOverlap = selected.maxOf { prev -> dot(candVec, tagVectors[prev.group].orEmpty()) }
-                    if (maxOverlap > 0.82) penalty += (maxOverlap - 0.82) * 0.35
-                }
+                val overlap = maxOverlaps[i]
+                if (overlap > 0.82) penalty += (overlap - 0.82) * 0.35
                 val adjusted = cand.recommendation.score - penalty
                 if (adjusted > bestAdjusted) {
                     bestAdjusted = adjusted
@@ -1202,14 +1227,24 @@ object GameRecommender {
                 }
             }
             val picked = remaining.removeAt(bestIdx)
-            selected += picked
+            maxOverlaps.removeAt(bestIdx)
+            selected += picked.recommendation
             picked.group.seriesKey?.let { sk -> seriesCounts[sk] = (seriesCounts[sk] ?: 0) + 1 }
-            picked.group.developers.firstOrNull()?.lowercase(Locale.ROOT)?.let { d ->
-                devCounts[d] = (devCounts[d] ?: 0) + 1
+            picked.group.primaryDeveloperKey?.let { d -> devCounts[d] = (devCounts[d] ?: 0) + 1 }
+
+            val pickedVec = tagVectors[picked.group].orEmpty()
+            if (pickedVec.isNotEmpty()) {
+                for (i in remaining.indices) {
+                    val candVec = tagVectors[remaining[i].group].orEmpty()
+                    if (candVec.isNotEmpty()) {
+                        val sim = dot(candVec, pickedVec)
+                        if (sim > maxOverlaps[i]) maxOverlaps[i] = sim
+                    }
+                }
             }
         }
 
-        return selected.map { it.recommendation }
+        return selected
     }
 
     // endregion
@@ -1229,7 +1264,7 @@ object GameRecommender {
         }
         val base = TextNormalizer.normalize(beforeSubtitle)
             .replace(EDITION_SUFFIX, " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(MULTI_SPACE, " ")
             .trim()
             .replace(TRAILING_SEQUEL, "")
             .trim()

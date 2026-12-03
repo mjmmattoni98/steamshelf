@@ -12,11 +12,15 @@ import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.GameRating
+import dev.steamshelf.model.LibraryFilter
+import dev.steamshelf.model.LibraryPrefs
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.Format
 import dev.steamshelf.server.PLAYER_CATEGORY_NAMES
 import dev.steamshelf.server.label
+import dev.steamshelf.server.library.LibraryParams
+import dev.steamshelf.server.library.LibraryView
 import kotlinx.html.ButtonType
 import kotlinx.html.FlowContent
 import kotlinx.html.FormMethod
@@ -62,9 +66,10 @@ fun HTML.gamePage(
     chrome: PageChrome,
     now: Long,
     preserveRating: Boolean = false,
+    libraryPrefs: LibraryPrefs = LibraryPrefs(),
 ) {
     page(item.name, chrome, "page-game") {
-        gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating)
+        gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs)
         hltbDialog(item)
         if (!item.source.isSteam) steamDialog(item)
     }
@@ -78,6 +83,7 @@ fun FlowContent.gameContent(
     loading: Boolean,
     now: Long,
     preserveRating: Boolean = false,
+    libraryPrefs: LibraryPrefs = LibraryPrefs(),
 ) {
     div("game") {
         id = "game"
@@ -110,7 +116,7 @@ fun FlowContent.gameContent(
             if (steamAppId != null) {
                 div("game-column") {
                     protonCard(item, steamAppId, loading)
-                    storeCard(item, tagNames)
+                    storeCard(item, tagNames, libraryPrefs)
                     div("link-row") {
                         externalLink("https://store.steampowered.com/app/$steamAppId", "Steam store", "btn")
                         externalLink("https://steamdb.info/app/$steamAppId/", "SteamDB", "btn")
@@ -130,8 +136,15 @@ fun FlowContent.gameContent(
 }
 
 private fun FlowContent.gameHeader(item: GameItem) {
-    header("game-header") {
-        steamImage(item.headerUrls, "header-art", alt = item.name, lazy = false)
+    val hasHero = item.heroUrls.isNotEmpty()
+    header(if (hasHero) "game-header has-hero" else "game-header") {
+        if (hasHero) {
+            div("game-hero-backdrop") {
+                attributes["aria-hidden"] = "true"
+                steamImage(item.heroUrls, "hero-art", alt = "", lazy = false, fetchPriority = "low")
+            }
+        }
+        steamImage(item.headerUrls, "header-art", alt = item.name, lazy = false, fetchPriority = "high")
         div("game-title") {
             h1 { +item.name }
             if (item.customTitle != null) {
@@ -243,6 +256,7 @@ private fun FlowContent.ratingCard(item: GameItem, preserve: Boolean = false) {
             attributes["hx-post"] = "/games/${item.appId}/rating"
             gameTarget()
             attributes["data-rating-form"] = ""
+            if (current != null) attributes["data-saved-rating"] = GameRating.format(current)
             div("rating-head") {
                 label("rating-label") {
                     attributes["for"] = "rating-slider-${item.appId}"
@@ -255,11 +269,10 @@ private fun FlowContent.ratingCard(item: GameItem, preserve: Boolean = false) {
                         +initialText
                     }
                     span("rating-out-of") { +"/ 10" }
-                    if (current == null) {
-                        span("rating-state") {
-                            attributes["data-rating-state"] = ""
-                            +"Not saved yet"
-                        }
+                    span("rating-state") {
+                        attributes["data-rating-state"] = ""
+                        if (current != null) attributes["hidden"] = "hidden"
+                        +"Not saved yet"
                     }
                 }
             }
@@ -293,6 +306,7 @@ private fun FlowContent.ratingCard(item: GameItem, preserve: Boolean = false) {
             }
             div("actions") {
                 button(type = ButtonType.submit, classes = "btn primary") {
+                    attributes["data-rating-submit"] = ""
                     +(if (current == null) "Save rating" else "Update rating")
                 }
                 if (current != null) {
@@ -469,7 +483,7 @@ private fun FlowContent.protonCard(item: GameItem, steamAppId: Int, loading: Boo
     }
 }
 
-private fun FlowContent.storeCard(item: GameItem, tagNames: Map<Int, String>) {
+private fun FlowContent.storeCard(item: GameItem, tagNames: Map<Int, String>, libraryPrefs: LibraryPrefs) {
     val store = item.store ?: return
     if (!store.found) return
     card("Steam") {
@@ -495,9 +509,17 @@ private fun FlowContent.storeCard(item: GameItem, tagNames: Map<Int, String>) {
             }
             if (store.publishers.isNotEmpty()) infoLine("Publisher", store.publishers.joinToString(", "))
         }
-        val tags = store.tagIds.mapNotNull { tagNames[it] }
+        val tags = store.tagIds.mapNotNull { id -> tagNames[id]?.let { id to it } }
         if (tags.isNotEmpty()) {
-            div("pills tags") { tags.forEach { pill(it, "muted") } }
+            div("pills tags") {
+                tags.forEach { (id, name) ->
+                    val tagHref = LibraryParams.url(LibraryView(libraryPrefs.copy(filter = LibraryFilter(tags = setOf(id)))))
+                    a(href = tagHref, classes = "pill muted tag-link") {
+                        attributes["title"] = "Show all $name games in library"
+                        span { +name }
+                    }
+                }
+            }
         }
         store.shortDescription?.takeIf { it.isNotBlank() }?.let { p("description") { +it } }
         if (!item.source.isSteam) {
@@ -600,6 +622,7 @@ private fun FlowContent.externalLink(href: String, text: String, classes: String
 private fun FlowContent.hltbDialog(item: GameItem) {
     dialogElement("dialog") {
         id = "hltb-dialog"
+        attributes["closedby"] = "any"
         attributes["aria-labelledby"] = "hltb-title"
         attributes["data-query-attr"] = "hltbQuery"
         div("dialog-head") {
@@ -702,6 +725,7 @@ fun hltbResultsFragment(appId: Int, results: List<HltbGame>, error: String?, sho
 private fun FlowContent.steamDialog(item: GameItem) {
     dialogElement("dialog") {
         id = "steam-dialog"
+        attributes["closedby"] = "any"
         attributes["aria-labelledby"] = "steam-title"
         attributes["data-query-attr"] = "steamQuery"
         div("dialog-head") {

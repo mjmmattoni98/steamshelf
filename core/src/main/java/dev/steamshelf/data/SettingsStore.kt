@@ -11,6 +11,7 @@ import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibraryPrefs
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.ServerConnection
+import dev.steamshelf.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -41,6 +42,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
         val IMPORTED_LIBRARIES = stringPreferencesKey("imported_libraries")
         val SERVER_URL = stringPreferencesKey("server_url")
         val SERVER_TOKEN = stringPreferencesKey("server_token")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val serverConnection: Flow<ServerConnection?> = store.data.map { p ->
@@ -69,6 +71,10 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
     val libraryPrefs: Flow<LibraryPrefs> = store.data.map { p ->
         p[Keys.LIBRARY_PREFS]?.let { runCatching { json.decodeFromString<LibraryPrefs>(it) }.getOrNull() }
             ?: LibraryPrefs()
+    }.distinctUntilChanged()
+
+    val themeMode: Flow<ThemeMode> = store.data.map { p ->
+        ThemeMode.parse(p[Keys.THEME_MODE])
     }.distinctUntilChanged()
 
     @Volatile
@@ -151,6 +157,10 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
 
     suspend fun saveLibraryPrefs(prefs: LibraryPrefs) = store.edit {
         it[Keys.LIBRARY_PREFS] = json.encodeToString(LibraryPrefs.serializer(), prefs)
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) = store.edit {
+        if (mode == ThemeMode.SYSTEM) it.remove(Keys.THEME_MODE) else it[Keys.THEME_MODE] = mode.name
     }
 
     private fun androidx.datastore.preferences.core.MutablePreferences.setOrRemove(

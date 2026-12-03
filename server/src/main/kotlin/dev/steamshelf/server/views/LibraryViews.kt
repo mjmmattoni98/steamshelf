@@ -62,6 +62,7 @@ data class LibrarySwap(
  */
 fun HTML.libraryPage(page: LibraryPage, chrome: PageChrome, sync: SyncStatus, swap: LibrarySwap, now: Long) {
     page("Library", chrome, "page-library", activeNav = NavSection.LIBRARY) {
+        div("scroll-sentinel") { attributes["aria-hidden"] = "true" }
         form(action = "/", method = FormMethod.get, classes = "library") {
             id = "library"
             attributes["hx-get"] = "/"
@@ -74,6 +75,7 @@ fun HTML.libraryPage(page: LibraryPage, chrome: PageChrome, sync: SyncStatus, sw
             attributes["hx-disinherit"] = "*"
             // app.js puts this in the address bar when the page was opened as a bare "/".
             attributes["data-url"] = LibraryParams.url(page.view)
+            div("request-bar") { attributes["aria-hidden"] = "true" }
             toolbar(page, swap)
             div("library-layout") {
                 filtersPanel(page, swap)
@@ -81,6 +83,24 @@ fun HTML.libraryPage(page: LibraryPage, chrome: PageChrome, sync: SyncStatus, sw
             }
         }
         div("sheet-backdrop") { attributes["data-filters-close"] = "" }
+        button(type = ButtonType.button, classes = "back-to-top") {
+            id = "back-to-top"
+            attributes["data-back-to-top"] = ""
+            attributes["aria-label"] = "Back to top"
+            attributes["title"] = "Back to top"
+            icon("arrow-up")
+            span { +"Top" }
+        }
+    }
+}
+
+/** Lightweight fragment for HTMX updates on "/": only sends #results plus out-of-band updates. */
+fun libraryHtmxFragment(page: LibraryPage, sync: SyncStatus, swap: LibrarySwap, now: Long): String = renderFragment {
+    div {
+        results(page, sync, now)
+        filterBadge(page, swap)
+        sheetCount(page, swap)
+        if (swap.filtersChanged) filtersBody(page, swap)
     }
 }
 
@@ -114,13 +134,7 @@ private fun FlowContent.toolbar(page: LibraryPage, swap: LibrarySwap) {
             attributes["aria-expanded"] = "false"
             icon("filter")
             span { +"Filters" }
-            span("badge") {
-                id = "filter-badge"
-                oobAttribute(swap)
-                val count = view.filter.activeCount
-                if (count == 0) attributes["hidden"] = "hidden"
-                +count.toString()
-            }
+            filterBadge(page, swap)
         }
         label("select") {
             span("sr-only") { +"Sort by" }
@@ -154,8 +168,25 @@ private fun FlowContent.toolbar(page: LibraryPage, swap: LibrarySwap) {
     }
 }
 
+private fun FlowContent.filterBadge(page: LibraryPage, swap: LibrarySwap) {
+    span("badge") {
+        id = "filter-badge"
+        oobAttribute(swap)
+        val count = page.view.filter.activeCount
+        if (count == 0) attributes["hidden"] = "hidden"
+        +count.toString()
+    }
+}
+
+private fun FlowContent.sheetCount(page: LibraryPage, swap: LibrarySwap) {
+    span {
+        id = "sheet-count"
+        oobAttribute(swap)
+        +sheetCountLabel(page.items.size)
+    }
+}
+
 private fun FlowContent.filtersPanel(page: LibraryPage, swap: LibrarySwap) {
-    val filter = page.view.filter
     aside("filters") {
         id = "filters"
         attributes["aria-label"] = "Filters"
@@ -167,94 +198,7 @@ private fun FlowContent.filtersPanel(page: LibraryPage, swap: LibrarySwap) {
                 icon("x")
             }
         }
-        div("filters-body") {
-            id = "filters-body"
-            oobAttribute(swap, swap.filtersChanged)
-            if (page.lists.isNotEmpty()) {
-                filterGroup("Custom lists") {
-                    div("chip-list") {
-                        label("chip") {
-                            input(type = InputType.radio, name = LibraryParams.LIST) {
-                                value = ""
-                                checked = filter.listId == null
-                            }
-                            span { +"All games" }
-                        }
-                        page.lists.forEach { list ->
-                            label("chip") {
-                                input(type = InputType.radio, name = LibraryParams.LIST) {
-                                    value = list.id
-                                    checked = filter.listId == list.id
-                                }
-                                span { +"${list.name} · ${list.appIds.size}" }
-                            }
-                        }
-                    }
-                    a(href = "/lists", classes = "link-btn") { +"Manage lists" }
-                }
-            }
-            filterGroup("Library source") {
-                chips(LibraryParams.SOURCE, LibrarySource.entries, filter.sources) { it.label }
-            }
-            filterGroup("Play status") {
-                chips(LibraryParams.PLAY, PlayStateFilter.entries, filter.playStates) { it.label }
-                switchRow("Show hidden games", LibraryParams.HIDDEN, filter.showHidden)
-            }
-            filterGroup("ProtonDB & Linux", "How well it runs on Linux / Steam Deck via Proton") {
-                chips(LibraryParams.PROTON, ProtonFilter.entries, filter.proton) { it.label }
-            }
-            filterGroup("Steam Deck") {
-                chips(LibraryParams.DECK, DeckFilter.entries, filter.deck) { it.label }
-            }
-            filterGroup("Time to beat", "HowLongToBeat main story") {
-                chips(LibraryParams.LENGTH, LengthFilter.entries, filter.length) { it.label }
-                switchRow("Match needs review", LibraryParams.HLTB_REVIEW, filter.hltbNeedsReview)
-            }
-            filterGroup("Players") {
-                chips(LibraryParams.PLAYERS, PlayerModeFilter.entries, filter.playerModes) { it.label }
-                switchRow("Full controller support", LibraryParams.CONTROLLER, filter.fullControllerSupport)
-            }
-            filterGroup("Your rating") {
-                div("chip-list") {
-                    label("chip") {
-                        input(type = InputType.radio, name = LibraryParams.USER_RATING) {
-                            value = ""
-                            checked = filter.userRating == null
-                        }
-                        span { +"Any" }
-                    }
-                    UserRatingFilter.entries.forEach { option ->
-                        label("chip") {
-                            input(type = InputType.radio, name = LibraryParams.USER_RATING) {
-                                value = option.key
-                                checked = filter.userRating == option
-                            }
-                            span { +option.label }
-                        }
-                    }
-                }
-            }
-            filterGroup("Steam reviews") {
-                div("chip-list") {
-                    (listOf(0) + LibraryParams.REVIEW_THRESHOLDS).forEach { threshold ->
-                        label("chip") {
-                            input(type = InputType.radio, name = LibraryParams.REVIEW) {
-                                value = threshold.toString()
-                                checked = filter.minReviewPercent == threshold
-                            }
-                            span {
-                                +when (threshold) {
-                                    0 -> "Any"
-                                    70 -> "70%+ positive"
-                                    else -> "$threshold%+"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            tagsGroup(page)
-        }
+        filtersBody(page, swap)
         div("filters-foot") {
             button(type = ButtonType.submit, name = LibraryParams.TOGGLE, classes = "btn ghost") {
                 value = LibraryToggle.CLEAR.key
@@ -262,13 +206,101 @@ private fun FlowContent.filtersPanel(page: LibraryPage, swap: LibrarySwap) {
             }
             button(type = ButtonType.button, classes = "btn primary") {
                 attributes["data-filters-close"] = ""
-                span {
-                    id = "sheet-count"
-                    oobAttribute(swap)
-                    +sheetCountLabel(page.items.size)
+                sheetCount(page, swap)
+            }
+        }
+    }
+}
+
+private fun FlowContent.filtersBody(page: LibraryPage, swap: LibrarySwap) {
+    val filter = page.view.filter
+    div("filters-body") {
+        id = "filters-body"
+        oobAttribute(swap, swap.filtersChanged)
+        if (page.lists.isNotEmpty()) {
+            filterGroup("Custom lists") {
+                div("chip-list") {
+                    label("chip") {
+                        input(type = InputType.radio, name = LibraryParams.LIST) {
+                            value = ""
+                            checked = filter.listId == null
+                        }
+                        span { +"All games" }
+                    }
+                    page.lists.forEach { list ->
+                        label("chip") {
+                            input(type = InputType.radio, name = LibraryParams.LIST) {
+                                value = list.id
+                                checked = filter.listId == list.id
+                            }
+                            span { +"${list.name} · ${list.appIds.size}" }
+                        }
+                    }
+                }
+                a(href = "/lists", classes = "link-btn") { +"Manage lists" }
+            }
+        }
+        filterGroup("Library source") {
+            chips(LibraryParams.SOURCE, LibrarySource.entries, filter.sources) { it.label }
+        }
+        filterGroup("Play status") {
+            chips(LibraryParams.PLAY, PlayStateFilter.entries, filter.playStates) { it.label }
+            switchRow("Show hidden games", LibraryParams.HIDDEN, filter.showHidden)
+        }
+        filterGroup("ProtonDB & Linux", "How well it runs on Linux / Steam Deck via Proton") {
+            chips(LibraryParams.PROTON, ProtonFilter.entries, filter.proton) { it.label }
+        }
+        filterGroup("Steam Deck") {
+            chips(LibraryParams.DECK, DeckFilter.entries, filter.deck) { it.label }
+        }
+        filterGroup("Time to beat", "HowLongToBeat main story") {
+            chips(LibraryParams.LENGTH, LengthFilter.entries, filter.length) { it.label }
+            switchRow("Match needs review", LibraryParams.HLTB_REVIEW, filter.hltbNeedsReview)
+        }
+        filterGroup("Players") {
+            chips(LibraryParams.PLAYERS, PlayerModeFilter.entries, filter.playerModes) { it.label }
+            switchRow("Full controller support", LibraryParams.CONTROLLER, filter.fullControllerSupport)
+        }
+        filterGroup("Your rating") {
+            div("chip-list") {
+                label("chip") {
+                    input(type = InputType.radio, name = LibraryParams.USER_RATING) {
+                        value = ""
+                        checked = filter.userRating == null
+                    }
+                    span { +"Any" }
+                }
+                UserRatingFilter.entries.forEach { option ->
+                    label("chip") {
+                        input(type = InputType.radio, name = LibraryParams.USER_RATING) {
+                            value = option.key
+                            checked = filter.userRating == option
+                        }
+                        span { +option.label }
+                    }
                 }
             }
         }
+        filterGroup("Steam reviews") {
+            div("chip-list") {
+                (listOf(0) + LibraryParams.REVIEW_THRESHOLDS).forEach { threshold ->
+                    label("chip") {
+                        input(type = InputType.radio, name = LibraryParams.REVIEW) {
+                            value = threshold.toString()
+                            checked = filter.minReviewPercent == threshold
+                        }
+                        span {
+                            +when (threshold) {
+                                0 -> "Any"
+                                70 -> "70%+ positive"
+                                else -> "$threshold%+"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        tagsGroup(page)
     }
 }
 
@@ -468,9 +500,19 @@ internal fun sheetCountLabel(itemCount: Int): String =
  */
 fun UL.gameItems(view: LibraryView, items: List<GameItem>, offset: Int, now: Long) {
     val chunk = items.drop(offset).take(LibraryPage.PAGE_SIZE)
-    chunk.forEach { item ->
-        li {
-            if (view.prefs.viewMode == ViewMode.GRID) gameCell(item) else gameRow(item, view.prefs.sort.field, now)
+    val isGrid = view.prefs.viewMode == ViewMode.GRID
+    val eagerCount = if (isGrid) 8 else 6
+    val deferredStart = if (isGrid) 18 else 12
+    chunk.forEachIndexed { index, item ->
+        val lazy = offset > 0 || index >= eagerCount
+        val fetchPriority = if (offset == 0 && index == 0) "high" else null
+        val deferred = offset > 0 || index >= deferredStart
+        li(if (deferred) "deferred-card" else null) {
+            if (isGrid) {
+                gameCell(item, lazy = lazy, fetchPriority = fetchPriority)
+            } else {
+                gameRow(item, view.prefs.sort.field, now, lazy = lazy, fetchPriority = fetchPriority)
+            }
         }
     }
     val next = offset + chunk.size
@@ -487,11 +529,17 @@ fun UL.gameItems(view: LibraryView, items: List<GameItem>, offset: Int, now: Lon
     }
 }
 
-private fun FlowContent.gameRow(item: GameItem, sortField: SortField, now: Long) {
+private fun FlowContent.gameRow(
+    item: GameItem,
+    sortField: SortField,
+    now: Long,
+    lazy: Boolean = true,
+    fetchPriority: String? = null,
+) {
     div("game-row") {
         attributes["data-app-id"] = item.appId.toString()
         a(href = "/games/${item.appId}", classes = "game-row-link") {
-            steamImage(item.headerUrls, "art")
+            steamImage(item.headerUrls, "art", lazy = lazy, fetchPriority = fetchPriority)
             div("info") {
                 h3("name") { +item.name }
                 p("sub") { +subtitle(item, sortField, now) }
@@ -512,12 +560,16 @@ private fun FlowContent.gameRow(item: GameItem, sortField: SortField, now: Long)
     }
 }
 
-private fun FlowContent.gameCell(item: GameItem) {
+private fun FlowContent.gameCell(
+    item: GameItem,
+    lazy: Boolean = true,
+    fetchPriority: String? = null,
+) {
     div("game-cell") {
         attributes["data-app-id"] = item.appId.toString()
         a(href = "/games/${item.appId}", classes = "game-cell-link") {
             div("cover") {
-                steamImage(item.capsuleUrls, "art", alt = item.name)
+                steamImage(item.capsuleUrls, "art", alt = item.name, lazy = lazy, fetchPriority = fetchPriority)
                 div("pills") {
                     sourcePills(item)
                     statusPill(item.status)
@@ -526,6 +578,9 @@ private fun FlowContent.gameCell(item: GameItem) {
                     hltbPill(item.beatHours, uncertain = item.hltbNeedsReview)
                     deckPill(item.deck, withPrefix = false)
                 }
+            }
+            item.progress?.takeIf { item.game.playtimeForever > 0 }?.let {
+                progressBar(it, classes = "progress cell-progress", label = "Share of a typical main-story run played")
             }
             span("name") { +item.name }
         }

@@ -16,7 +16,13 @@ import kotlinx.html.span
  * Steam artwork: newer games use hashed asset paths, so [urls] lists candidates and app.js moves on to the
  * next one when an image is missing (like the app's SteamImage).
  */
-fun FlowContent.steamImage(urls: List<String>, classes: String, alt: String = "", lazy: Boolean = true) {
+fun FlowContent.steamImage(
+    urls: List<String>,
+    classes: String,
+    alt: String = "",
+    lazy: Boolean = true,
+    fetchPriority: String? = null,
+) {
     val first = urls.firstOrNull()
     if (first == null) {
         div("$classes art-missing") {
@@ -26,7 +32,8 @@ fun FlowContent.steamImage(urls: List<String>, classes: String, alt: String = ""
         return
     }
     img(src = first, alt = alt, classes = classes) {
-        if (lazy) attributes["loading"] = "lazy"
+        if (lazy && fetchPriority != "high") attributes["loading"] = "lazy"
+        if (fetchPriority != null) attributes["fetchpriority"] = fetchPriority
         attributes["decoding"] = "async"
         attributes["referrerpolicy"] = "no-referrer"
         if (urls.size > 1) attributes["data-fallback"] = urls.drop(1).joinToString(" ")

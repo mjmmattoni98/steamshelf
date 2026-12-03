@@ -1030,4 +1030,54 @@ class ServerTest {
         assertEquals(8.0, mergedSnap.ratings[620])
         assertEquals(9.0, mergedSnap.ratings[1145360]) // merged from mobile
     }
+
+    @Test
+    fun `HTMX library requests return compact fragments, and web UX enhancements render cleanly`() = app {
+        val web = browser()
+        web.setUpOwner()
+
+        // Full page includes color-scheme meta, high-priority LCP image without lazy loading, and back-to-top button.
+        val fullPage = web.get("/").bodyAsText()
+        assertTrue(fullPage.contains("""<meta name="color-scheme" content="light dark">"""))
+        assertTrue(fullPage.contains("""fetchpriority="high""""))
+        assertTrue(fullPage.contains("""id="back-to-top""""))
+
+        // Regular HTMX search/filter omits full document chrome and #filters-body, keeping #results + OOB counts.
+        val htmxSearch = web.get("/?q=portal") { header("HX-Request", "true") }
+        assertEquals(HttpStatusCode.OK, htmxSearch.status)
+        assertEquals("HX-Request", htmxSearch.headers[HttpHeaders.Vary])
+        val searchBody = htmxSearch.bodyAsText()
+        assertFalse(searchBody.contains("<!DOCTYPE html>"))
+        assertTrue(searchBody.contains("""id="results""""))
+        assertTrue(searchBody.contains("""id="filter-badge" hx-swap-oob="true""""))
+        assertTrue(searchBody.contains("""id="sheet-count" hx-swap-oob="true""""))
+        assertFalse(searchBody.contains("""id="filters-body""""))
+        assertTrue(searchBody.contains("Portal 2"))
+
+        // History restore still receives the full HTML page.
+        val restore = web.get("/?q=portal") {
+            header("HX-Request", "true")
+            header("HX-History-Restore-Request", "true")
+        }.bodyAsText()
+        assertTrue(restore.contains("<!DOCTYPE html>"))
+
+        // Game page includes hero backdrop, high-priority header art, closedby="any" dialog, and clickable tag links.
+        val gameHtml = web.get("/games/367520").bodyAsText()
+        assertTrue(gameHtml.contains("""class="game-hero-backdrop""""))
+        assertTrue(gameHtml.contains("""fetchpriority="high""""))
+        assertTrue(gameHtml.contains("""closedby="any""""))
+        assertTrue(gameHtml.contains("""href="/?tag="""))
+
+        // Tag links from game details and recommendations preserve saved sort and view mode.
+        assertEquals(HttpStatusCode.OK, web.get("/?sort=playtime&desc=1&view=grid").status)
+        val gameWithPrefsHtml = web.get("/games/367520").bodyAsText()
+        assertTrue(gameWithPrefsHtml.contains("&amp;sort=playtime&amp;desc=1&amp;view=grid"))
+        val recWithPrefsHtml = web.get("/recommendations").bodyAsText()
+        assertTrue(recWithPrefsHtml.contains("&amp;sort=playtime&amp;desc=1&amp;view=grid"))
+
+        // Settings page exposes the 3-state Appearance selector.
+        val settingsHtml = web.get("/settings").bodyAsText()
+        assertTrue(settingsHtml.contains("""data-theme-control"""))
+        assertTrue(settingsHtml.contains("Appearance"))
+    }
 }

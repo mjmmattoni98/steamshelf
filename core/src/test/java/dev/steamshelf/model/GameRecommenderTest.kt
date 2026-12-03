@@ -279,6 +279,42 @@ class GameRecommenderTest {
         assertEquals(22.0, lengthReason!!.hours, 0.01)
     }
 
+    @Test
+    fun `diversity reranking penalizes near-duplicate tag vectors and handles Int MAX_VALUE limit`() {
+        val lovedA = game(
+            appId = 1, name = "Anchor Alpha", minutes = 1200, status = PlayStatus.FINISHED, rating = 9.5,
+            tags = listOf(1, 2), developers = listOf("Studio Anchor A"), reviews = 95, reviewCount = 20_000, mainHours = 15.0,
+        )
+        val lovedB = game(
+            appId = 2, name = "Anchor Beta", minutes = 1200, status = PlayStatus.FINISHED, rating = 9.5,
+            tags = listOf(4, 7), developers = listOf("Studio Anchor B"), reviews = 95, reviewCount = 20_000, mainHours = 15.0,
+        )
+        val topA = game(
+            appId = 10, name = "Top Alpha", minutes = 0,
+            tags = listOf(1, 2), developers = listOf("Studio 1"), reviews = 96, reviewCount = 20_000, mainHours = 15.0,
+        )
+        val nearDupA = game(
+            appId = 11, name = "Near Duplicate Alpha", minutes = 0,
+            tags = listOf(1, 2), developers = listOf("Studio 2"), reviews = 95, reviewCount = 20_000, mainHours = 15.0,
+        )
+        val distinctB = game(
+            appId = 12, name = "Distinct Beta", minutes = 0,
+            tags = listOf(4, 7), developers = listOf("Studio 3"), reviews = 94, reviewCount = 20_000, mainHours = 15.0,
+        )
+
+        val result = GameRecommender.recommend(
+            items = listOf(lovedA, lovedB, topA, nearDupA, distinctB),
+            tagNames = tagNames,
+            options = RecommendationOptions(limit = Int.MAX_VALUE),
+        )
+
+        assertEquals(listOf(10, 12, 11), result.recommendations.map { it.item.appId })
+        assertTrue(
+            "Near-duplicate A had a higher raw score than Distinct B, proving tag-overlap diversity reranked them",
+            result.recommendations[2].score > result.recommendations[1].score,
+        )
+    }
+
     private fun game(
         appId: Int,
         name: String,

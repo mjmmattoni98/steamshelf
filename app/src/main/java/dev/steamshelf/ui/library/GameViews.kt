@@ -230,6 +230,17 @@ fun GameGridCell(
                 }
             }
         }
+        item.progress?.takeIf { item.game.playtimeForever > 0 }?.let { progress ->
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                drawStopIndicator = {},
+                gapSize = 0.dp,
+            )
+        }
         Text(
             item.name,
             style = MaterialTheme.typography.labelMedium,

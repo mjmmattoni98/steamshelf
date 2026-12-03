@@ -8,6 +8,7 @@ import dev.steamshelf.server.library.LibraryToggle
 import dev.steamshelf.server.library.LibraryView
 import dev.steamshelf.server.views.LibrarySwap
 import dev.steamshelf.server.views.PageChrome
+import dev.steamshelf.server.views.libraryHtmxFragment
 import dev.steamshelf.server.views.libraryItemsFragment
 import dev.steamshelf.server.views.libraryPage
 import dev.steamshelf.server.views.libraryStatsLine
@@ -60,19 +61,26 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
         val htmx = call.request.header("HX-Request") == "true"
         // htmx re-requests the page when you go Back; that's not choosing a view.
         val restoring = call.request.header("HX-History-Restore-Request") == "true"
-        val page = LibraryPage.build(repository, view)
+        val partial = htmx && !restoring
+        val filtersChanged = (toggle != null && toggle != LibraryToggle.DIRECTION) || toggledList != null
+        val page = LibraryPage.build(repository, view, includeTags = !partial || filtersChanged)
         // Like the app, the last view is remembered: a bare "/" opens it again.
         if (page.view.prefs != saved && !restoring) container.settings.saveLibraryPrefs(page.view.prefs)
 
         // The form's URL carries "toggle" and hidden fields; show the canonical one instead. A background
         // refresh (app.js) and a Back restore mustn't add a history entry at all.
-        if (htmx && !restoring && call.request.header("X-SteamShelf-Refresh") == null) {
+        if (partial && call.request.header("X-SteamShelf-Refresh") == null) {
             call.response.header("HX-Push-Url", LibraryParams.url(page.view))
         }
         if (htmx && toggle == LibraryToggle.CLEAR) call.response.header("HX-Trigger", """{"clear-search":true}""")
-        val swap = LibrarySwap(htmx = htmx, filtersChanged = (toggle != null && toggle != LibraryToggle.DIRECTION) || toggledList != null)
-        val chromeValue = call.chrome()
-        call.respondHtmlPage { libraryPage(page, chromeValue, repository.sync.value, swap, container.clock()) }
+        val swap = LibrarySwap(htmx = partial, filtersChanged = filtersChanged)
+        if (partial) {
+            call.response.header(HttpHeaders.Vary, "HX-Request")
+            call.respondHtmlFragment(libraryHtmxFragment(page, repository.sync.value, swap, container.clock()))
+        } else {
+            val chromeValue = call.chrome()
+            call.respondHtmlPage { libraryPage(page, chromeValue, repository.sync.value, swap, container.clock()) }
+        }
     }
 
     get("/library/items") {

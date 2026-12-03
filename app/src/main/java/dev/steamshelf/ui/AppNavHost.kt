@@ -88,6 +88,13 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     entry.savedStateHandle["open_list_id"] = null
                 }
             }
+            val pendingTagId by entry.savedStateHandle.getStateFlow<Int?>("open_tag_id", null).collectAsStateWithLifecycle()
+            LaunchedEffect(pendingTagId) {
+                pendingTagId?.let { id ->
+                    vm.filterByTag(id)
+                    entry.savedStateHandle["open_tag_id"] = null
+                }
+            }
             LibraryScreen(
                 viewModel = vm,
                 onOpenGame = { nav.navigate(GameRoute(it)) },
@@ -101,6 +108,11 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                 viewModel = viewModel { RecommendationsViewModel(container.repository) },
                 onBack = { nav.popBackStack() },
                 onOpenGame = { nav.navigate(GameRoute(it)) },
+                onOpenTag = { tagId ->
+                    runCatching { nav.getBackStackEntry<LibraryRoute>() }.getOrNull()
+                        ?.savedStateHandle?.set("open_tag_id", tagId)
+                    nav.popBackStack(LibraryRoute, inclusive = false)
+                },
             )
         }
         composable<ListsRoute> {
@@ -119,6 +131,11 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
             GameDetailScreen(
                 viewModel = viewModel { GameDetailViewModel(appId, container.repository) },
                 onBack = { nav.popBackStack() },
+                onOpenTag = { tagId ->
+                    runCatching { nav.getBackStackEntry<LibraryRoute>() }.getOrNull()
+                        ?.savedStateHandle?.set("open_tag_id", tagId)
+                    nav.popBackStack(LibraryRoute, inclusive = false)
+                },
             )
         }
         composable<SettingsRoute> {

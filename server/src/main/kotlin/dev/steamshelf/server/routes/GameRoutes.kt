@@ -29,6 +29,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
     val repository = container.repository
@@ -45,6 +46,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
         val fresh = byId[item.appId] ?: item
         if (closeDialog || toast != null) call.response.header("HX-Trigger", hxTrigger(closeDialog, toast))
         val chromeValue = call.chrome()
+        val libraryPrefs = container.settings.libraryPrefs.first()
         call.respondHtmlPage {
             gamePage(
                 fresh,
@@ -55,6 +57,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 chromeValue,
                 container.clock(),
                 preserveRating = preserveRating,
+                libraryPrefs = libraryPrefs,
             )
         }
     }

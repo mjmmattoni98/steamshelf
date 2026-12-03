@@ -4,6 +4,7 @@
   'use strict';
 
   const $ = (selector, root = document) => root.querySelector(selector);
+  const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
   const ART_CLASSES = ['art', 'header-art', 'list-art', 'match-art', 'rec-art', 'quick-rate-art'];
 
@@ -34,14 +35,29 @@
 
   // ---- Toasts ----
 
+  function removeToast(el) {
+    if (!el.isConnected || el.classList.contains('is-leaving')) return;
+    el.classList.add('is-leaving');
+    setTimeout(() => el.remove(), reducedMotion() ? 0 : 180);
+  }
+
   function toast(message, kind = 'info', action = null) {
     const box = $('#toasts');
     if (!box || !message) return;
+    // Deduplicate identical active toasts (e.g. repeated transient network errors).
+    if (!action) {
+      const dup = Array.from(box.children).find((node) => node.dataset.msg === message && node.classList.contains(kind));
+      if (dup) dup.remove();
+    }
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
+    el.dataset.msg = message;
     const text = document.createElement('span');
+    text.className = 'toast-msg';
     text.textContent = message;
     el.append(text);
+    const controls = document.createElement('span');
+    controls.className = 'toast-actions';
     let timer = null;
     if (action) {
       const btn = document.createElement('button');
@@ -53,10 +69,61 @@
         el.remove();
         action.onClick();
       });
-      el.append(btn);
+      controls.append(btn);
     }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', 'Dismiss notification');
+    closeBtn.innerHTML = '<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>';
+    closeBtn.addEventListener('click', () => {
+      clearTimeout(timer);
+      removeToast(el);
+    });
+    controls.append(closeBtn);
+    el.append(controls);
     box.append(el);
-    timer = setTimeout(() => el.remove(), kind === 'error' ? 8000 : action ? 6000 : 4500);
+    timer = setTimeout(() => removeToast(el), kind === 'error' ? 8000 : action ? 6000 : 4500);
+  }
+
+  // ---- Top-layer dialog close animation (fallback for Firefox/Safari) ----
+
+  let supportsDisplayTransition;
+  function canTransitionDisplay() {
+    if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+    if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+      return false;
+    }
+    const probe = document.createElement('div');
+    probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = 'none';
+    supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+    probe.remove();
+    return supportsDisplayTransition;
+  }
+
+  function supportsTopLayerExit() {
+    return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
+  }
+
+  async function closeDialog(dialog) {
+    if (!(dialog instanceof HTMLDialogElement) || !dialog.open) return;
+    if (!supportsTopLayerExit() && !reducedMotion()) {
+      if (dialog.hasAttribute('data-closing')) return;
+      dialog.setAttribute('data-closing', '');
+      const animations = dialog.getAnimations({ subtree: true });
+      if (animations.length > 0) {
+        await Promise.race([
+          Promise.allSettled(animations.map((a) => a.finished)),
+          new Promise((r) => setTimeout(r, 400)),
+        ]);
+      }
+      if (!dialog.hasAttribute('data-closing')) return;
+      dialog.removeAttribute('data-closing');
+    }
+    if (dialog.open) dialog.close();
   }
 
   // Server responses can ask for a toast or to close the dialog through the HX-Trigger header.
@@ -65,7 +132,7 @@
     const q = $('#q');
     if (q) q.value = '';
   });
-  document.body.addEventListener('dialog-close', () => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
+  document.body.addEventListener('dialog-close', () => document.querySelectorAll('dialog[open]').forEach((d) => closeDialog(d)));
   // Let inline form validation responses (422) swap into the page instead of showing a generic error toast.
   document.body.addEventListener('htmx:beforeSwap', (e) => {
     if (e.detail.xhr.status === 422) {
@@ -240,6 +307,7 @@
     if (opener) {
       const dialog = document.getElementById(opener.dataset.dialogOpen);
       if (dialog) {
+        dialog.removeAttribute('data-closing');
         const game = $('#game');
         if (game) {
           const subtitle = dialog.querySelector('[data-dialog-subtitle]');
@@ -256,7 +324,17 @@
         if (results) htmx.trigger(results, 'dialog-open');
       }
     }
-    if (target.closest('[data-dialog-close]')) target.closest('dialog')?.close();
+    if (target.closest('[data-dialog-close]')) closeDialog(target.closest('dialog'));
+
+    const toTop = target.closest('[data-back-to-top]');
+    if (toTop) {
+      window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+      const main = $('#main');
+      if (main) {
+        if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+        main.focus({ preventScroll: true });
+      }
+    }
 
     // "Library" goes back in history when we came from it, so the list keeps its filters and scroll position.
     const back = target.closest('a[data-back]');
@@ -269,19 +347,45 @@
     }
   });
 
-  // Clicking the dialog backdrop closes it.
-  document.addEventListener('click', (e) => {
-    if (e.target instanceof HTMLDialogElement && e.target.open) {
-      const r = e.target.getBoundingClientRect();
-      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      if (!inside) e.target.close();
+  // Route native cancel events (Esc, closedby light dismiss) through animated close on browsers without top-layer exit.
+  document.addEventListener('cancel', (e) => {
+    if (e.target instanceof HTMLDialogElement && !supportsTopLayerExit() && !reducedMotion()) {
+      e.preventDefault();
+      closeDialog(e.target);
     }
-  });
+  }, true);
+
+  // Fallback for browsers without <dialog closedby="any"> support (e.g. Safari).
+  if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+    document.addEventListener('click', (e) => {
+      if (e.target instanceof HTMLDialogElement && e.target.open) {
+        const r = e.target.getBoundingClientRect();
+        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        if (!inside) closeDialog(e.target);
+      }
+    });
+  }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && document.body.classList.contains('filters-open')) setFiltersOpen(false);
+    if (e.key === 'Escape') {
+      if (document.body.classList.contains('filters-open')) {
+        setFiltersOpen(false);
+        return;
+      }
+      const q = $('#q');
+      if (document.activeElement === q && q instanceof HTMLInputElement) {
+        if (q.value.length > 0) {
+          q.value = '';
+          q.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
+          q.blur();
+        }
+        return;
+      }
+    }
     // "/" jumps to the search box, as on many sites.
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (document.querySelector('dialog[open]')) return;
       const active = document.activeElement;
       const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
       const search = $('#q');
@@ -441,7 +545,6 @@
 
   // ---- Custom lists drag-and-drop reordering ----
 
-  const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const listItems = (list) => Array.from(list.children).filter((el) => el.classList.contains('custom-list-item'));
   const listOrder = (list) => listItems(list).map((el) => el.dataset.appId);
 
@@ -812,20 +915,46 @@
 
   function syncRatingSlider(slider) {
     if (!(slider instanceof HTMLInputElement)) return;
-    const min = slider.min || '1';
-    const max = slider.max || '10';
-    const formatted = formatRating(slider.value);
-    slider.style.setProperty('--attr-min', min);
-    slider.style.setProperty('--attr-max', max);
+    const min = Number(slider.min || 1);
+    const max = Number(slider.max || 10);
+    const current = Number(slider.value);
+    const formatted = formatRating(current);
+    slider.style.setProperty('--attr-min', String(min));
+    slider.style.setProperty('--attr-max', String(max));
     slider.style.setProperty('--control-value', slider.value);
     slider.setAttribute('aria-valuetext', `${formatted} out of 10`);
     const form = slider.closest('[data-rating-form]');
-    const readout = form?.querySelector('[data-rating-value]');
+    if (!form) return;
+    const readout = form.querySelector('[data-rating-value]');
     if (readout) readout.textContent = formatted;
+    const dec = form.querySelector('[data-rating-step="-0.5"]');
+    if (dec) dec.disabled = current <= min;
+    const inc = form.querySelector('[data-rating-step="0.5"]');
+    if (inc) inc.disabled = current >= max;
+    const saved = form.dataset.savedRating || '';
+    const submit = form.querySelector('[data-rating-submit]');
+    const stateBadge = form.querySelector('[data-rating-state]');
+    if (saved) {
+      const dirty = formatted !== saved;
+      if (submit) submit.disabled = !dirty;
+      if (stateBadge) {
+        stateBadge.hidden = !dirty;
+        stateBadge.textContent = 'Unsaved change';
+        stateBadge.classList.toggle('unsaved', dirty);
+      }
+    } else {
+      if (submit) submit.disabled = false;
+      if (stateBadge) {
+        stateBadge.hidden = false;
+        stateBadge.textContent = 'Not saved yet';
+        stateBadge.classList.remove('unsaved');
+      }
+    }
   }
 
   function syncAllRatingSliders(root = document) {
-    root.querySelectorAll('[data-rating-slider]').forEach(syncRatingSlider);
+    if (root instanceof HTMLInputElement && root.matches('[data-rating-slider]')) syncRatingSlider(root);
+    root.querySelectorAll?.('[data-rating-slider]').forEach(syncRatingSlider);
   }
 
   document.addEventListener('input', (e) => {
@@ -849,10 +978,161 @@
     syncRatingSlider(slider);
   });
 
+  function swapRoot(e) {
+    return e.detail?.elt instanceof Element && e.detail.elt.isConnected
+      ? e.detail.elt
+      : (e.target instanceof Element && e.target.isConnected ? e.target : document);
+  }
+
   document.body.addEventListener('htmx:afterSwap', (e) => {
-    syncAllRatingSliders(e.detail.target || document);
+    const root = swapRoot(e);
+    syncThemeControls(root);
+    initChipsFadeFallback(root);
+  });
+  document.body.addEventListener('htmx:afterSettle', (e) => {
+    syncAllRatingSliders(swapRoot(e));
   });
   syncAllRatingSliders();
+
+  // ---- Theme preference (System / Light / Dark) ----
+
+  const THEME_STORAGE_KEY = 'color-scheme';
+  const darkSchemeMedia = window.matchMedia?.('(prefers-color-scheme: dark)');
+
+  function readStoredTheme() {
+    try {
+      const value = localStorage.getItem(THEME_STORAGE_KEY);
+      return value === 'light' || value === 'dark' ? value : 'system';
+    } catch {
+      return 'system';
+    }
+  }
+
+  let activeThemeMode = readStoredTheme();
+
+  function applyTheme(mode) {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute('content', mode === 'light' || mode === 'dark' ? mode : 'light dark');
+    let themeColorOverride = document.querySelector('meta[name="theme-color"][data-theme-override]');
+    if (mode === 'light' || mode === 'dark') {
+      if (!themeColorOverride) {
+        themeColorOverride = document.createElement('meta');
+        themeColorOverride.name = 'theme-color';
+        themeColorOverride.setAttribute('data-theme-override', '');
+        const firstThemeColor = document.head.querySelector('meta[name="theme-color"]');
+        if (firstThemeColor) firstThemeColor.before(themeColorOverride);
+        else document.head.append(themeColorOverride);
+      }
+      themeColorOverride.content = mode === 'light' ? '#f6f8fb' : '#10151c';
+    } else if (themeColorOverride) {
+      themeColorOverride.remove();
+    }
+  }
+
+  function syncThemeControls(root = document) {
+    const mode = activeThemeMode;
+    const systemText = darkSchemeMedia ? (darkSchemeMedia.matches ? 'System (Dark)' : 'System (Light)') : 'System';
+    const syncGroup = (group) => {
+      const sysLabel = group.querySelector('[data-theme-system-label]');
+      if (sysLabel) sysLabel.textContent = systemText;
+      group.querySelectorAll('input[name="theme_scheme"]').forEach((input) => {
+        if (input instanceof HTMLInputElement) input.checked = input.value === mode;
+      });
+    };
+    if (root instanceof Element && root.matches('[data-theme-control]')) syncGroup(root);
+    root.querySelectorAll?.('[data-theme-control]').forEach(syncGroup);
+  }
+
+  document.addEventListener('change', (e) => {
+    const target = e.target;
+    if (!(target instanceof HTMLInputElement) || target.name !== 'theme_scheme' || !target.checked) return;
+    const mode = target.value === 'light' || target.value === 'dark' ? target.value : 'system';
+    activeThemeMode = mode;
+    try {
+      if (mode === 'system') localStorage.removeItem(THEME_STORAGE_KEY);
+      else localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch {
+      // Storage blocked: still apply for this document.
+    }
+    applyTheme(mode);
+    syncThemeControls();
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === THEME_STORAGE_KEY) {
+      activeThemeMode = readStoredTheme();
+      applyTheme(activeThemeMode);
+      syncThemeControls();
+    }
+  });
+
+  darkSchemeMedia?.addEventListener?.('change', () => {
+    // Only update the "System (Dark/Light)" hint; never erase an explicit user override.
+    syncThemeControls();
+  });
+
+  applyTheme(activeThemeMode);
+  syncThemeControls();
+
+  // ---- Back-to-top scroll fallback & focus management ----
+
+  document.addEventListener('focusout', (e) => {
+    const btn = e.target;
+    if (!(btn instanceof Element) || btn.id !== 'back-to-top') return;
+    if (!e.relatedTarget && getComputedStyle(btn).visibility === 'hidden') {
+      const main = $('#main');
+      if (main) {
+        if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+        main.focus({ preventScroll: true });
+      }
+    }
+  });
+
+  let backToTopObserver = null;
+  function initBackToTop() {
+    backToTopObserver?.disconnect();
+    backToTopObserver = null;
+    if (window.CSS?.supports?.('container-type', 'scroll-state') || !('IntersectionObserver' in window)) return;
+    const sentinel = $('#back-to-top') ? $('.scroll-sentinel') : null;
+    if (!sentinel) {
+      document.body.classList.remove('is-scrolled');
+      return;
+    }
+    backToTopObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        document.body.classList.toggle('is-scrolled', !entry.isIntersecting);
+      }
+    });
+    backToTopObserver.observe(sentinel);
+  }
+  initBackToTop();
+  document.body.addEventListener('htmx:historyRestore', initBackToTop);
+
+  // ---- Horizontal chips scrollability fade fallback ----
+
+  let chipsFadeObserver = null;
+  function initChipsFadeFallback(root = document) {
+    if (window.CSS?.supports?.('animation-timeline', 'scroll()') || !('IntersectionObserver' in window)) return;
+    const chips = root.matches?.('.chips') ? root : root.querySelector?.('.chips');
+    if (!chips) return;
+    chipsFadeObserver?.disconnect();
+    chipsFadeObserver = null;
+    const first = chips.firstElementChild;
+    const last = chips.lastElementChild;
+    if (!first || !last || first === last) {
+      chips.classList.remove('more-start', 'more-end');
+      return;
+    }
+    chipsFadeObserver = new IntersectionObserver((entries) => {
+      for (const { target, intersectionRatio } of entries) {
+        if (target === first) chips.classList.toggle('more-start', intersectionRatio < 1);
+        if (target === last) chips.classList.toggle('more-end', intersectionRatio < 1);
+      }
+    }, { root: chips, threshold: 1, rootMargin: '1px' });
+    chipsFadeObserver.observe(first);
+    chipsFadeObserver.observe(last);
+  }
+  initChipsFadeFallback();
 
   // ---- Live sync status (server-sent events) ----
 

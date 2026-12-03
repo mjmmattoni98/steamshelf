@@ -1,6 +1,7 @@
 package dev.steamshelf.ui.detail
 
 import android.content.res.Resources
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -58,10 +61,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -98,11 +103,16 @@ import dev.steamshelf.ui.common.formatSeconds
 import dev.steamshelf.ui.common.labelRes
 import dev.steamshelf.ui.common.openUrl
 import dev.steamshelf.ui.common.shortRelativeDate
+import dev.steamshelf.ui.theme.LocalDarkTheme
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
+fun GameDetailScreen(
+    viewModel: GameDetailViewModel,
+    onBack: () -> Unit,
+    onOpenTag: (Int) -> Unit = {},
+) {
     val loadState by viewModel.loadState.collectAsStateWithLifecycle()
     val item = (loadState as? GameLoadState.Ready)?.item
     val loading by viewModel.loading.collectAsStateWithLifecycle()
@@ -200,6 +210,7 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
                     game,
                     tagNames,
                     onChangeMatch = if (!game.source.isSteam) viewModel::openSteamMatchDialog else null,
+                    onOpenTag = onOpenTag,
                 )
                 Links(
                     onStore = { openUrl(context, "https://store.steampowered.com/app/$steamAppId", externalApp = true) },
@@ -264,44 +275,74 @@ fun GameDetailScreen(viewModel: GameDetailViewModel, onBack: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Header(game: GameItem) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SteamImage(
-            urls = game.headerUrls,
-            contentDescription = game.name,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(460f / 215f)
-                .clip(RoundedCornerShape(12.dp)),
-        )
-        Text(game.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        if (game.customTitle != null) {
-            Text(
-                stringResource(R.string.detail_imported_as, game.originalName),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        val byline = listOfNotNull(
-            game.store?.developers?.firstOrNull(),
-            game.store?.releaseDate?.takeIf { it > 0 }?.let { formatDate(it) },
-        ).joinToString(" · ")
-        if (byline.isNotEmpty()) {
-            Text(byline, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            LibrarySourcePill(game.source, game.familyShared)
-            RatingPill(game.rating)
-            ProtonPill(game.protonTier, linuxNative = false, labelFormat = R.string.proton_pill_protondb)
-            if (game.linuxNative) ProtonPill(null, linuxNative = true, labelFormat = R.string.proton_pill_linux)
-            DeckPill(game.deck)
-            val store = game.store
-            val reviewLabel = store?.reviewLabel
-            if (store != null && reviewLabel != null && (store.reviewCount ?: 0) > 0) {
-                Pill(
-                    stringResource(R.string.store_review_pill, reviewLabel, store.reviewPercent ?: 0),
-                    MaterialTheme.colorScheme.surfaceContainerHighest,
-                    MaterialTheme.colorScheme.onSurface,
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = surfaceColor),
+    ) {
+        Box(Modifier.fillMaxWidth()) {
+            if (game.heroUrls.isNotEmpty()) {
+                SteamImage(
+                    urls = game.heroUrls,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(if (LocalDarkTheme.current) 0.2f else 0.12f),
                 )
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, surfaceColor.copy(alpha = 0.85f), surfaceColor),
+                            ),
+                        ),
+                )
+            }
+            Column(
+                Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SteamImage(
+                    urls = game.headerUrls,
+                    contentDescription = game.name,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(460f / 215f)
+                        .clip(RoundedCornerShape(12.dp)),
+                )
+                Text(game.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                if (game.customTitle != null) {
+                    Text(
+                        stringResource(R.string.detail_imported_as, game.originalName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val byline = listOfNotNull(
+                    game.store?.developers?.firstOrNull(),
+                    game.store?.releaseDate?.takeIf { it > 0 }?.let { formatDate(it) },
+                ).joinToString(" · ")
+                if (byline.isNotEmpty()) {
+                    Text(byline, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LibrarySourcePill(game.source, game.familyShared)
+                    RatingPill(game.rating)
+                    ProtonPill(game.protonTier, linuxNative = false, labelFormat = R.string.proton_pill_protondb)
+                    if (game.linuxNative) ProtonPill(null, linuxNative = true, labelFormat = R.string.proton_pill_linux)
+                    DeckPill(game.deck)
+                    val store = game.store
+                    val reviewLabel = store?.reviewLabel
+                    if (store != null && reviewLabel != null && (store.reviewCount ?: 0) > 0) {
+                        Pill(
+                            stringResource(R.string.store_review_pill, reviewLabel, store.reviewPercent ?: 0),
+                            MaterialTheme.colorScheme.surfaceContainerHighest,
+                            MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
         }
     }
@@ -383,7 +424,7 @@ private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
 private fun RatingCard(game: GameItem, onSetRating: (Double?) -> Unit) {
     val saved = game.rating
     var draft by rememberSaveable(game.appId, saved) { mutableDoubleStateOf(saved ?: 7.5) }
-    val (_, starColor) = Palette.rating(isSystemInDarkTheme())
+    val (_, starColor) = Palette.rating(LocalDarkTheme.current)
 
     SectionCard(stringResource(R.string.rating_title)) {
         Row(
@@ -670,6 +711,7 @@ private fun StoreCard(
     game: GameItem,
     tagNames: Map<Int, String>,
     onChangeMatch: (() -> Unit)? = null,
+    onOpenTag: (Int) -> Unit = {},
 ) {
     val store = game.store ?: return
     if (!store.found) return
@@ -699,11 +741,16 @@ private fun StoreCard(
         }
         if (store.publishers.isNotEmpty()) InfoLine(stringResource(R.string.store_publisher), store.publishers.joinToString(", "))
 
-        val tags = store.tagIds.mapNotNull { tagNames[it] }
+        val tags = store.tagIds.mapNotNull { id -> tagNames[id]?.let { id to it } }
         if (tags.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                tags.forEach {
-                    Pill(it, MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+                tags.forEach { (id, name) ->
+                    Pill(
+                        text = name,
+                        container = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        content = MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = { onOpenTag(id) },
+                    )
                 }
             }
         }

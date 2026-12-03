@@ -1,5 +1,10 @@
 package dev.steamshelf.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
@@ -48,6 +54,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -59,9 +66,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,6 +104,7 @@ import dev.steamshelf.ui.common.formatHours
 import dev.steamshelf.ui.common.labelRes
 import dev.steamshelf.ui.common.message
 import dev.steamshelf.ui.common.toggle
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,6 +126,13 @@ fun LibraryScreen(
     val number = remember { NumberFormat.getIntegerInstance() }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val showScrollToTop by remember(prefs.viewMode) {
+        derivedStateOf {
+            if (prefs.viewMode == ViewMode.GRID) gridState.firstVisibleItemIndex >= 6
+            else listState.firstVisibleItemIndex >= 5
+        }
+    }
 
     val scrollKey = content.appliedQuery
     var lastScrollKey by remember { mutableStateOf(scrollKey) }
@@ -160,6 +177,26 @@ fun LibraryScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            AnimatedVisibility(
+                visible = showScrollToTop && content.items.isNotEmpty(),
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        scope.launch {
+                            if (prefs.viewMode == ViewMode.GRID) gridState.animateScrollToItem(0)
+                            else listState.animateScrollToItem(0)
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ) {
+                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = stringResource(R.string.scroll_to_top))
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -383,26 +420,28 @@ private fun QuickFilters(
 ) {
     data class Quick(@StringRes val label: Int, val selected: Boolean, val toggle: (LibraryFilter) -> LibraryFilter)
 
-    val quick = listOf(
-        Quick(R.string.play_state_unplayed, PlayStateFilter.UNPLAYED in filter.playStates) {
-            it.copy(playStates = it.playStates.toggle(PlayStateFilter.UNPLAYED))
-        },
-        Quick(R.string.quick_in_progress, PlayStateFilter.IN_PROGRESS in filter.playStates) {
-            it.copy(playStates = it.playStates.toggle(PlayStateFilter.IN_PROGRESS))
-        },
-        Quick(R.string.quick_linux, filter.proton.containsAll(LINUX_READY)) {
-            it.copy(proton = if (it.proton.containsAll(LINUX_READY)) it.proton - LINUX_READY else it.proton + LINUX_READY)
-        },
-        Quick(R.string.quick_deck_verified, DeckFilter.VERIFIED in filter.deck) {
-            it.copy(deck = it.deck.toggle(DeckFilter.VERIFIED))
-        },
-        Quick(R.string.quick_under_15h, filter.length.containsAll(UNDER_15H) && filter.length.size == UNDER_15H.size) {
-            it.copy(length = if (it.length == UNDER_15H) emptySet() else UNDER_15H)
-        },
-        Quick(R.string.quick_recent, PlayStateFilter.RECENT in filter.playStates) {
-            it.copy(playStates = it.playStates.toggle(PlayStateFilter.RECENT))
-        },
-    )
+    val quick = remember(filter) {
+        listOf(
+            Quick(R.string.play_state_unplayed, PlayStateFilter.UNPLAYED in filter.playStates) {
+                it.copy(playStates = it.playStates.toggle(PlayStateFilter.UNPLAYED))
+            },
+            Quick(R.string.quick_in_progress, PlayStateFilter.IN_PROGRESS in filter.playStates) {
+                it.copy(playStates = it.playStates.toggle(PlayStateFilter.IN_PROGRESS))
+            },
+            Quick(R.string.quick_linux, filter.proton.containsAll(LINUX_READY)) {
+                it.copy(proton = if (it.proton.containsAll(LINUX_READY)) it.proton - LINUX_READY else it.proton + LINUX_READY)
+            },
+            Quick(R.string.quick_deck_verified, DeckFilter.VERIFIED in filter.deck) {
+                it.copy(deck = it.deck.toggle(DeckFilter.VERIFIED))
+            },
+            Quick(R.string.quick_under_15h, filter.length.containsAll(UNDER_15H) && filter.length.size == UNDER_15H.size) {
+                it.copy(length = if (it.length == UNDER_15H) emptySet() else UNDER_15H)
+            },
+            Quick(R.string.quick_recent, PlayStateFilter.RECENT in filter.playStates) {
+                it.copy(playStates = it.playStates.toggle(PlayStateFilter.RECENT))
+            },
+        )
+    }
 
     LazyRow(
         contentPadding = PaddingValues(horizontal = 12.dp),

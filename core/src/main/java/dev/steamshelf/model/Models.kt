@@ -242,6 +242,17 @@ object GameRating {
     }
 }
 
+@Serializable
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK;
+
+    companion object {
+        fun parse(raw: String?): ThemeMode = entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 enum class SyncPhase { LIBRARY, STORE, PROTONDB, HLTB }
 
 /** What went wrong in a sync; the UI turns it into a message. */

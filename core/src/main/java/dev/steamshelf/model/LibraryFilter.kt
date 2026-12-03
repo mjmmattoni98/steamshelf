@@ -1,7 +1,6 @@
 package dev.steamshelf.model
 
 import kotlinx.serialization.Serializable
-import java.util.Locale
 
 @Serializable
 enum class PlayStateFilter {
@@ -140,7 +139,7 @@ data class LibraryFilter(
         if (length.isNotEmpty() && length.none { it.matches(item) }) return false
         if (playerModes.isNotEmpty() && playerModes.none { it.matches(item) }) return false
         if (minReviewPercent > 0 && (item.store?.reviewPercent ?: -1) < minReviewPercent) return false
-        if (tags.isNotEmpty() && !(item.store?.tagIds.orEmpty()).containsAll(tags)) return false
+        if (tags.isNotEmpty() && !item.tagIdSet.containsAll(tags)) return false
         if (fullControllerSupport && item.store?.controllerCategoryIds?.contains(FULL_CONTROLLER_CATEGORY) != true) {
             return false
         }
@@ -207,12 +206,14 @@ object LibraryQuery {
         val counts = HashMap<Int, Int>()
         items.forEach { item -> item.store?.tagIds?.forEach { counts[it] = (counts[it] ?: 0) + 1 } }
         return counts.entries
-            .filter { (id, count) -> names.containsKey(id) && (count >= 2 || id in selected) }
+            .mapNotNull { (id, count) ->
+                val name = names[id] ?: return@mapNotNull null
+                if (count >= 2 || id in selected) TagOption(id, name, count) else null
+            }
             .sortedWith(
-                compareByDescending<Map.Entry<Int, Int>> { it.value }
-                    .thenBy { names.getValue(it.key).lowercase(Locale.ROOT) },
+                compareByDescending<TagOption> { it.count }
+                    .thenComparator { a, b -> String.CASE_INSENSITIVE_ORDER.compare(a.name, b.name) },
             )
-            .map { (id, count) -> TagOption(id, names.getValue(id), count) }
     }
 
     /** Games without a value for the sort key always go last, whatever the direction. */
@@ -260,12 +261,24 @@ data class LibraryStats(
     val unplayed: Int = 0,
 ) {
     companion object {
-        fun of(items: List<GameItem>) = LibraryStats(
-            count = items.size,
-            playedHours = items.sumOf { it.playtimeHours },
-            remainingHours = items.sumOf { it.remainingHours ?: 0.0 },
-            withHltb = items.count { it.beatHours != null },
-            unplayed = items.count { it.game.playtimeKnown && it.game.playtimeForever == 0 },
-        )
+        fun of(items: List<GameItem>): LibraryStats {
+            var playedHours = 0.0
+            var remainingHours = 0.0
+            var withHltb = 0
+            var unplayed = 0
+            for (item in items) {
+                playedHours += item.playtimeHours
+                item.remainingHours?.let { remainingHours += it }
+                if (item.beatHours != null) withHltb++
+                if (item.game.playtimeKnown && item.game.playtimeForever == 0) unplayed++
+            }
+            return LibraryStats(
+                count = items.size,
+                playedHours = playedHours,
+                remainingHours = remainingHours,
+                withHltb = withHltb,
+                unplayed = unplayed,
+            )
+        }
     }
 }

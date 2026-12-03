@@ -140,12 +140,20 @@ class LibraryViewModel(
         val validListId = prefs.filter.listId?.takeIf { id -> data.lists.any { it.id == id } }
         val effectiveFilter = if (validListId == prefs.filter.listId) prefs.filter else prefs.filter.copy(listId = null)
         val visible = LibraryQuery.apply(data.items, effectiveFilter, query, prefs.sort, data.lists)
-        val shown = if (effectiveFilter.showHidden) data.items else data.items.filterNot { it.hidden }
+        var shownTotal = 0
+        var reviewCount = 0
+        val showHidden = effectiveFilter.showHidden
+        for (item in data.items) {
+            if (showHidden || !item.hidden) {
+                shownTotal++
+                if (item.hltbNeedsReview) reviewCount++
+            }
+        }
         LibraryContent(
             loaded = data.loaded,
             totalCount = data.items.size,
-            shownTotal = shown.size,
-            reviewCount = shown.count { it.hltbNeedsReview },
+            shownTotal = shownTotal,
+            reviewCount = reviewCount,
             items = visible,
             stats = LibraryStats.of(visible),
             lists = data.lists,
@@ -191,6 +199,11 @@ class LibraryViewModel(
     }
 
     fun selectList(listId: String?) = updateFilter { it.copy(listId = listId) }
+
+    fun filterByTag(tagId: Int) {
+        _query.value = ""
+        _prefs.update { it?.copy(filter = LibraryFilter(tags = setOf(tagId))) }
+    }
 
     fun setQuery(value: String) {
         _query.value = value

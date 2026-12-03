@@ -4,6 +4,8 @@ import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.GameRecommendation
 import dev.steamshelf.model.LengthFilter
+import dev.steamshelf.model.LibraryFilter
+import dev.steamshelf.model.LibraryPrefs
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.RecommendationMode
@@ -13,6 +15,8 @@ import dev.steamshelf.model.TasteProfile
 import dev.steamshelf.server.Format
 import dev.steamshelf.server.format
 import dev.steamshelf.server.label
+import dev.steamshelf.server.library.LibraryParams
+import dev.steamshelf.server.library.LibraryView
 import dev.steamshelf.server.library.key
 import io.ktor.http.formUrlEncode
 import kotlinx.html.ButtonType
@@ -52,6 +56,7 @@ data class RecommendationPageModel(
     val availableSources: List<LibrarySource>,
     val hasFamilyGames: Boolean,
     val totalLibraryCount: Int,
+    val libraryPrefs: LibraryPrefs = LibraryPrefs(),
 ) {
     fun queryString(): String {
         val pairs = buildList {
@@ -93,7 +98,7 @@ fun HTML.recommendationsPage(model: RecommendationPageModel, chrome: PageChrome)
                 return@div
             }
 
-            tasteProfileCard(model.result.profile)
+            tasteProfileCard(model.result.profile, model.libraryPrefs)
 
             if (model.result.quickRateCandidates.isNotEmpty()) {
                 quickRateCard(model)
@@ -106,7 +111,7 @@ fun HTML.recommendationsPage(model: RecommendationPageModel, chrome: PageChrome)
     }
 }
 
-private fun FlowContent.tasteProfileCard(profile: TasteProfile) {
+private fun FlowContent.tasteProfileCard(profile: TasteProfile, libraryPrefs: LibraryPrefs) {
     section("card rec-profile") {
         div("rec-profile-head") {
             h2 { +"Your taste profile" }
@@ -139,7 +144,13 @@ private fun FlowContent.tasteProfileCard(profile: TasteProfile) {
                     div("rec-profile-block") {
                         span("rec-profile-label") { +"Favorite tags" }
                         div("pills") {
-                            profile.topTags.take(6).forEach { tag -> pill(tag.name, "neutral") }
+                            profile.topTags.take(6).forEach { tag ->
+                                val tagHref = LibraryParams.url(LibraryView(libraryPrefs.copy(filter = LibraryFilter(tags = setOf(tag.tagId)))))
+                                a(href = tagHref, classes = "pill neutral tag-link") {
+                                    attributes["title"] = "Show ${tag.name} games in library"
+                                    span { +tag.name }
+                                }
+                            }
                         }
                     }
                 }
@@ -266,6 +277,7 @@ private fun FlowContent.recommendationFilters(model: RecommendationPageModel) {
         attributes["hx-push-url"] = "true"
         attributes["hx-trigger"] = "change, submit"
         attributes["hx-sync"] = "this:replace"
+        div("request-bar") { attributes["aria-hidden"] = "true" }
 
         div("rec-filter-row") {
             fieldSet("rec-filter-group") {
@@ -389,10 +401,15 @@ private fun OL.recommendationCard(rank: Int, rec: GameRecommendation) {
         rec.matchPercent >= 70 -> "rec-score good"
         else -> "rec-score"
     }
-    li("rec-card") {
+    li(if (rank > 6) "rec-card deferred-card" else "rec-card") {
         a(href = "/games/${item.appId}", classes = "rec-card-link") {
             div("rec-thumb") {
-                steamImage(item.headerUrls, "rec-art")
+                steamImage(
+                    item.headerUrls,
+                    "rec-art",
+                    lazy = rank > 2,
+                    fetchPriority = if (rank == 1) "high" else null,
+                )
                 span(if (rank <= 3) "list-rank top" else "list-rank") { +"$rank" }
             }
             div("rec-body") {
