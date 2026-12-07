@@ -1,7 +1,7 @@
 package dev.steamshelf.server
 
+import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.netty.Netty
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 
@@ -12,7 +12,7 @@ fun main() {
     val container = ServerContainer(config)
     val sessionKey = runBlocking { container.serverSettings.sessionKey() }
 
-    val server = embeddedServer(Netty, port = config.port, host = config.host) {
+    val server = embeddedServer(CIO, port = config.port, host = config.host) {
         steamShelf(container, sessionKey)
     }
     // `docker stop` sends SIGTERM: finish requests, then write the cache before the JVM exits.

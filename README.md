@@ -165,6 +165,12 @@ admin console (DNS page); `tailscale serve` prints a link to do that if they're 
 - **Updating:** `git pull && docker compose up -d --build`. Your data is in the `steamshelf-data` volume and
   survives rebuilds (`docker compose down -v` deletes it).
 - **Logs:** `docker compose logs -f`.
+- **Native image:** the server runs as a GraalVM native executable, which starts instantly and uses a fraction
+  of the JVM's memory. Building it takes 10-20 minutes and about 3 GB of memory on a Raspberry Pi 5. If
+  something works in `./gradlew :server:runDev` but fails in the container, put `STEAMSHELF_BUILD_TARGET=jvm`
+  in `.env` and run `docker compose up -d --build` to switch to the JVM image, then run
+  `./tools/native-image-metadata.sh`, which regenerates the reflection metadata the native image needs
+  (`server/src/main/resources/META-INF/native-image`). Rerun it after changing what the server serializes.
 - **Port 8080 taken on the Pi?** Put `STEAMSHELF_HOST_PORT=8090` in a `.env` file next to
   `docker-compose.yml` and run `docker compose up -d`. If you had already published SteamShelf, remove the old
   entry first (`sudo tailscale serve --https=<port> off`) and run `./deploy/tailscale-serve.sh` again.

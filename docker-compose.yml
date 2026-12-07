@@ -4,10 +4,14 @@
 #   ./deploy/tailscale-serve.sh         # once: publish it on your tailnet with HTTPS
 #
 # Updates: git pull && docker compose up -d --build
+#
+# The image is a GraalVM native executable (the first build takes 10-20 minutes on a Pi 5). Put
+# STEAMSHELF_BUILD_TARGET=jvm in a .env file to build the JVM image instead.
 services:
   steamshelf:
     build:
       context: .
+      target: ${STEAMSHELF_BUILD_TARGET:-native}
       args:
         VERSION: ${STEAMSHELF_VERSION:-dev}
     image: steamshelf-server
@@ -24,7 +28,8 @@ services:
       TZ: ${TZ:-UTC}
       # Only needed if the address can't be worked out from requests (e.g. another proxy in front):
       # STEAMSHELF_PUBLIC_URL: https://raspberrypi.your-tailnet.ts.net
-    mem_limit: 512m
+    # The native image needs about 50 MB; the limit leaves room for the JVM image as well.
+    mem_limit: 384m
     logging:
       driver: json-file
       options:

@@ -7,6 +7,5 @@
     <root level="INFO">
         <appender-ref ref="STDOUT"/>
     </root>
-    <logger name="io.netty" level="WARN"/>
     <logger name="io.ktor.server.Application" level="INFO"/>
 </configuration>

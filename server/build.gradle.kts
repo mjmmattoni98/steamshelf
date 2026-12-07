@@ -24,7 +24,18 @@ application {
     mainClass = "dev.steamshelf.server.MainKt"
     // Small and steady: the library state is a few MB even for big libraries. JAVA_OPTS overrides these.
     // Exiting on OOM lets Docker restart the server instead of leaving it half-working.
-    applicationDefaultJvmArgs = listOf("-Xmx256m", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-Dfile.encoding=UTF-8")
+    // On a Raspberry Pi the non-heap areas matter as much as the heap: cap metaspace and the code cache, use
+    // small thread stacks, and stop at the C1 compiler, which needs far less memory than C2 for a small server.
+    applicationDefaultJvmArgs = listOf(
+        "-Xmx128m",
+        "-Xss512k",
+        "-XX:MaxMetaspaceSize=64m",
+        "-XX:ReservedCodeCacheSize=32m",
+        "-XX:TieredStopAtLevel=1",
+        "-XX:+UseSerialGC",
+        "-XX:+ExitOnOutOfMemoryError",
+        "-Dfile.encoding=UTF-8",
+    )
 }
 
 val versionName = providers.gradleProperty("versionName").orElse("dev")
@@ -49,7 +60,7 @@ sourceSets.main {
 dependencies {
     implementation(project(":core"))
     implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.server.cio)
     implementation(libs.ktor.server.html.builder)
     implementation(libs.ktor.server.auth)
     implementation(libs.ktor.server.auto.head.response)

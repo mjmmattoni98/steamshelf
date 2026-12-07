@@ -3,8 +3,8 @@ package dev.steamshelf.server
 import dev.steamshelf.server.fake.FakeBackend
 import dev.steamshelf.server.fake.FakeOpenId
 import dev.steamshelf.server.fake.SampleLibrary
+import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.netty.Netty
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -34,7 +34,7 @@ fun main(args: Array<String>) {
     val sessionKey = runBlocking { container.serverSettings.sessionKey() }
     container.startAutoSync()
     println("SteamShelf dev server: http://localhost:${config.port}/dev/sign-in (data in ${dataDir.absolutePath})")
-    embeddedServer(Netty, port = config.port, host = config.host) {
+    embeddedServer(CIO, port = config.port, host = config.host) {
         steamShelf(container, sessionKey)
         routing {
             get("/dev/sign-in") {
