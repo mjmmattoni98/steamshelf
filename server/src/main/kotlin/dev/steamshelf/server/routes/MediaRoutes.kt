@@ -23,7 +23,7 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
         }
     }
 
-    fun String?.returnKey() = this?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,64}")) }.orEmpty()
+    fun String?.returnKey() = this?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,64}(~[a-f0-9-]{36})?")) }.orEmpty()
 
     suspend fun ApplicationCall.integrationsPage(key: String, message: String?, failed: Boolean) {
         val chrome = chrome()

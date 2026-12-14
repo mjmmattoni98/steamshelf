@@ -90,7 +90,7 @@ fun HTML.mediaPage(chrome: PageChrome, v: View, filters: Filters) {
                     }
                     v.groups.filter { it.picks.isNotEmpty() }.forEach { group ->
                         h2 { +group.title }
-                        div("om-grid") { group.picks.forEach { poster(it, v.library.entries[it.work.key]) } }
+                        div("om-grid") { group.picks.forEach { poster(it, v.library.entries[it.work.key], v.openKey(it.work)) } }
                     }
                     if (v.more || b.page > 0) nav("om-form") {
                         val base = "/media?tab=SHELF&q=${b.query.encodeURLParameter()}&kind=${b.kind?.name.orEmpty()}&stage=${b.stage?.name.orEmpty()}"
@@ -178,9 +178,9 @@ private fun FlowContent.art(work: Work) {
     }
 }
 
-private fun FlowContent.poster(pick: Pick, entry: Entry?) {
+private fun FlowContent.poster(pick: Pick, entry: Entry?, openKey: String) {
     val w = pick.work
-    a("/media?key=${w.key}", classes = "om-poster") {
+    a("/media?key=$openKey", classes = "om-poster") {
         div("om-cover") {
             art(w)
             w.score?.let { span("om-badge") { icon("star"); +it.label.substringBefore(" · ") } }
@@ -299,7 +299,7 @@ private fun FlowContent.workPage(v: View, filters: Filters) {
     }
     div {
         if (v.loadingOpinions) {
-            attributes["hx-get"] = "/media?key=${w.key}&opinions=1"
+            attributes["hx-get"] = "/media?key=${v.browse.key}&opinions=1"
             attributes["hx-trigger"] = "load"
             attributes["hx-swap"] = "outerHTML"
             attributes["aria-live"] = "polite"
@@ -310,7 +310,7 @@ private fun FlowContent.workPage(v: View, filters: Filters) {
 
 fun FlowContent.opinionPanel(v: View, filters: Filters) {
     val w = requireNotNull(v.detail).work
-    val sources = "/settings/integrations?work=${w.key}"
+    val sources = "/settings/integrations?work=${v.browse.key}"
     val scores = v.results.scores
     v.results.warnings.forEach { p("om-alert") { +it } }
     div("om-columns") {
@@ -345,7 +345,7 @@ fun FlowContent.opinionPanel(v: View, filters: Filters) {
             if (v.loadingOpinions) {
                 h2 { +"Opiniones" }
                 p("om-subtle") { +"Actualizando valoraciones y opiniones…" }
-                a("/media?key=${w.key}&opinions=1#opiniones", classes = "om-ai-link") { +"Cargar opiniones" }
+                a("/media?key=${v.browse.key}&opinions=1#opiniones", classes = "om-ai-link") { +"Cargar opiniones" }
                 return@section
             }
             h2 { +"Opiniones "; span("om-count") { +v.results.reviews.size.toString() } }
@@ -366,14 +366,14 @@ fun FlowContent.opinionPanel(v: View, filters: Filters) {
                 }
             } else {
                 if (v.results.canAnalyze) form(action = "/media/analyze#opiniones", method = FormMethod.post, classes = "om-form") {
-                    hidden("key", w.key)
+                    hidden("key", v.browse.key)
                     button(type = ButtonType.submit, classes = "btn") { icon("sparkles"); +"Analizar opiniones con IA" }
                     small { +"Se enviarán las opiniones habilitadas y tus temas favoritos a ${v.results.aiProvider}." }
                 } else a(sources, classes = "om-ai-link") {
                     icon("sparkles"); +if (v.results.modelAvailable) "Revisar permisos de análisis" else "Configurar resúmenes con IA"
                 }
                 v.results.analysis?.let { article("om-box om-opinion") { h3 { +"Análisis asistido por IA" }; p { +it } } }
-                reviewList(v.results.reviews, filters, w.key)
+                reviewList(v.results.reviews, filters, v.browse.key)
             }
         }
     }
@@ -381,7 +381,7 @@ fun FlowContent.opinionPanel(v: View, filters: Filters) {
 
 private fun FlowContent.trackingForm(v: View, w: Work, current: Entry?) {
     h3 { +"Mi seguimiento" }
-    action(v, Operation.SAVE, w.key) {
+    action(v, Operation.SAVE, v.browse.key) {
         field("stage", "Estado", current?.stage?.name ?: "PENDING", stages)
         if (w.kind == Kind.SERIES) label("om-field") { span { +"Temporada" }; input(InputType.number, name = "season") { min = "1"; value = (current?.season ?: 1).toString() } }
         if (w.kind == Kind.BOOK) field("percent", "Unidad", if (current?.percent == true) "1" else "0",

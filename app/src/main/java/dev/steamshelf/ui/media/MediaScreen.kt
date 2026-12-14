@@ -102,7 +102,7 @@ fun MediaScreen(
                             item { Heading(group.title) }
                             if (b.section == Section.SHELF) {
                                 items(group.picks, key = { it.work.key }) { pick ->
-                                    Card(onClick = { onOpen(pick.work.key) }, modifier = Modifier.fillMaxWidth()) {
+                                    Card(onClick = { onOpen(v.openKey(pick.work)) }, modifier = Modifier.fillMaxWidth()) {
                                         Row(Modifier.padding(10.dp), horizontalArrangement = gap) {
                                             Cover(pick.work, Modifier.width(72.dp))
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -114,7 +114,7 @@ fun MediaScreen(
                             } else item {
                                 LazyRow(horizontalArrangement = gap) {
                                     items(group.picks, key = { it.work.key }) { pick ->
-                                        Card(onClick = { onOpen(pick.work.key) }, modifier = Modifier.width(154.dp)) {
+                                        Card(onClick = { onOpen(v.openKey(pick.work)) }, modifier = Modifier.width(154.dp)) {
                                             Cover(pick.work, Modifier.fillMaxWidth())
                                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 WorkLabel(pick, v.library.entries[pick.work.key])

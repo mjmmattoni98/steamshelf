@@ -10,6 +10,14 @@ OmniShelf es la evolución de SteamShelf. Los juegos que ya tienes aparecen en l
 4. En **Biblioteca** filtra por categoría, título, autor y estado. Guarda una página o un porcentaje de lectura, temporada y episodio en una serie, o episodios vistos en un anime. Las notas personales admiten hasta 2.000 caracteres y la puntuación va de 1 a 10 en pasos de 0,5. Los juegos que ya tenías se editan desde **Gestionar juego**.
 5. Crea una lista en **Listas**, añade obras desde sus fichas y ordénalas por prioridad. Las listas mixtas son independientes de las listas clásicas de juegos. **Estadísticas** (en Android, **Datos**) reúne el recuento por categoría, las valoraciones y los cambios de seguimiento. El tiempo estimado suma minutos de juego, películas terminadas y episodios con duración conocida. En las series solo cuenta los episodios indicados de la temporada actual.
 
+### Idioma de los resultados
+
+En **Explorar** escribe el título que prefieras. Por ejemplo, *El nombre del viento* y *The Name of the Wind* abren ediciones del mismo libro. En libros, películas, series y anime, OmniShelf da prioridad al título que coincide con la búsqueda, incluso si omites las tildes. Si el catálogo solo ofrece otro idioma, se conserva ese resultado. Cuando el título es idéntico en ambos idiomas, la búsqueda puede ser ambigua.
+
+Open Library aporta la portada y el ISBN de la edición cuando los tiene. Para cine y series, TMDB aporta fichas en español e inglés si lo has conectado. También se consultan los títulos alternativos de TVmaze y Kitsu y las correspondencias de Wikipedia y Wikidata. Las portadas y las sinopsis dependen del material disponible y pueden estar en otro idioma. Las opiniones mantienen sus idiomas originales.
+
+Abrir un resultado deja intacta tu biblioteca. Para actualizar una ficha guardada, busca el título en el otro idioma, abre el resultado y pulsa **Guardar** en **Mi seguimiento**. Si comparte el identificador de catálogo, conserva tus listas, notas y progreso. Comprueba el número de página si cambias de edición.
+
 ### Cuenta y sincronización
 
 Se conserva la configuración inicial de [SteamShelf](README.md#setup). El servidor usa la cuenta de Steam de su propietario y su clave de la API de Steam. Android puede funcionar de forma autónoma con Steam o vincularse al servidor mediante el token de **Settings → Mobile app & API**. Para vincularlo, elige **OmniShelf server** en el acceso inicial o en los ajustes. Las búsquedas públicas no requieren vincular otras cuentas personales.
@@ -27,7 +35,7 @@ Steam y TMDB consultan **español e inglés a la vez**. Si falla un idioma se co
 | Categoría | Fuentes disponibles sin claves adicionales | Opciones del servidor |
 | --- | --- | --- |
 | Videojuegos | Steam, reseñas en español e inglés y horas jugadas cuando constan | IGDB, notas de usuarios y crítica |
-| Cine | Wikipedia en español y datos de Wikidata, incluidas puntuaciones históricas con fecha cuando constan | TMDB, Trakt y MDBList |
+| Cine | Wikipedia en español e inglés y datos de Wikidata, incluidas puntuaciones históricas con fecha cuando constan | TMDB, Trakt y MDBList |
 | Series | TVmaze, ficha, duración y nota de la comunidad | TMDB, Trakt y MDBList |
 | Anime | Kitsu, ficha, puntuación y reacciones | MDBList si hay correspondencia con MyAnimeList |
 | Libros | Open Library, autor, edición, extensión aproximada y valoraciones | Hardcover, reseñas y nota si coincide el ISBN |

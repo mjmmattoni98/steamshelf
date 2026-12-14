@@ -13,6 +13,7 @@ import java.io.IOException
 internal data class CatalogFacts(
     val scores: List<Score> = emptyList(), val imdb: String? = null,
     val minutes: Int? = null, val expires: Long = 0,
+    val cover: Int? = null, val pages: Int? = null, val synopsis: String = "",
 )
 
 class CatalogCache(private val disk: CacheStore, private val clock: () -> Long = System::currentTimeMillis) {

@@ -94,11 +94,18 @@ class ServerTest {
                 return@Interceptor okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
                     .code(200).message("art").body(cover.toResponseBody("image/png".toMediaType())).build()
             }
-            if (request.url.host !in setOf("openrouter.ai", "api.themoviedb.org", "api.trakt.tv")) {
+            if (request.url.host !in setOf("openrouter.ai", "api.themoviedb.org", "api.trakt.tv", "openlibrary.org")) {
                 return@Interceptor chain.proceed(request)
             }
             providerCalls.add(request)
             val (code, body) = when (request.url.encodedPath) {
+                "/search.json" -> {
+                    val spanish = request.url.queryParameter("lang") == "es"
+                    val title = if (spanish) "El nombre del viento" else "The Name of the Wind"
+                    val art = if (spanish) 122 else 123
+                    200 to """{"docs":[{"key":"/works/OL8479867W","title":"The Name of the Wind","ratings_average":4.3,
+                        "editions":{"docs":[{"title":"$title","cover_i":$art}]}}]}"""
+                }
                 "/api/v1/key" -> if (request.header("Authorization") == "Bearer test-router-private") 200 to """{"data":{"limit":0}}"""
                     else 401 to "rejected"
                 "/api/v1/chat/completions" -> 200 to """{"choices":[{"message":{"content":"Buen ritmo [1]"}}]}"""
@@ -295,6 +302,46 @@ class ServerTest {
         web.post("/settings/sign-out")
         assertTrue(container.integrations.status().saved.isEmpty())
         assertEquals(HttpStatusCode.Unauthorized, mobile.get(api) { header(HttpHeaders.Authorization, token) }.status)
+    }
+
+    @Test
+    fun `search tabs isolate editions and saving reuses the same tracking record`() = app {
+        val web = browser()
+        web.setUpOwner()
+        val key = "ol-OL8479867W"
+        suspend fun search(q: String): String {
+            val page = web.get("/media?tab=SEARCH&kind=BOOK&q=$q").bodyAsText()
+            return requireNotNull(Regex("$key~[a-f0-9-]+").find(page)).value
+        }
+        suspend fun save(preview: String) {
+            val result = web.submitForm("/media/change", parameters {
+                append("revision", container.repository.shelf.value.revision.toString())
+                append("op", "SAVE"); append("key", preview); append("progress", "24")
+                append("stage", "ACTIVE"); append("notes", "Keep this")
+            })
+            assertEquals(HttpStatusCode.Found, result.status)
+            assertEquals("/media?key=$key", result.headers[HttpHeaders.Location])
+        }
+        val spanish = search("El%20nombre%20del%20viento")
+        val english = search("The%20Name%20of%20the%20Wind")
+        val es = web.get("/media?key=$spanish").bodyAsText()
+        assertTrue(es.contains("<h1>El nombre del viento</h1>"))
+        assertTrue(es.contains("value=\"$spanish\""))
+        assertTrue(web.get("/media?key=$english").bodyAsText().contains("<h1>The Name of the Wind</h1>"))
+        save(english)
+        val before = container.repository.shelf.value.entries.getValue(key)
+        assertTrue(before.work.image!!.endsWith("/123-M.jpg"))
+        val preview = web.get("/media?key=$spanish").bodyAsText()
+        assertTrue(preview.contains("<h1>El nombre del viento</h1>"))
+        assertTrue(preview.contains("Keep this"))
+        assertTrue(web.get("/media?key=$key").bodyAsText().contains("<h1>The Name of the Wind</h1>"))
+        assertEquals(before, container.repository.shelf.value.entries.getValue(key))
+        save(spanish)
+        val after = container.repository.shelf.value.entries.values.single()
+        assertEquals("El nombre del viento", after.work.title)
+        assertTrue(after.work.image!!.endsWith("/122-M.jpg"))
+        assertEquals(24, after.progress)
+        assertEquals("Keep this", after.notes)
     }
 
     @Test

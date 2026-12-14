@@ -21,10 +21,11 @@ data class Browse(
 data class View(
     val browse: Browse, val library: Discovery, val groups: List<Group> = emptyList(),
     val detail: Pick? = null, val results: Results = Results(), val more: Boolean = false,
-    val loadingOpinions: Boolean = false,
+    val loadingOpinions: Boolean = false, val searchId: String = "",
 ) {
     val shelf get() = library.shelf
-    val current get() = library.entries[browse.key]
+    val current get() = library.entries[detail?.work?.key ?: browse.key]
+    fun openKey(work: Work) = if (searchId.isEmpty() || work.gameId != null) work.key else "${work.key}~$searchId"
     val selectedList get() = shelf.lists.find { it.id == browse.list }
     val heading get() = detail?.work?.title ?: browse.section.label
 }
@@ -37,12 +38,13 @@ class MediaHub(
     private val previews = object : LinkedHashMap<String, Work>(512, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Work>) = size > 512
     }
-    private fun remember(works: List<Work>) = synchronized(previews) { works.forEach { previews[it.key] = it } }
+    // A user can open two editions in separate tabs. The search id is never part of a saved key.
+    private fun remember(openKey: String, work: Work) = synchronized(previews) { previews[openKey] = work }
     suspend fun resolve(key: String): Work? {
         repo.awaitLoaded()
         if (key.startsWith("owned-")) return key.removePrefix("owned-").toIntOrNull()?.let { repo.item(it) }
             ?.asEntry(repo.tagNames.value)?.work
-        return synchronized(previews) { previews[key] } ?: repo.shelf.value.entries[key]?.work
+        return repo.shelf.value.entries[key]?.work ?: synchronized(previews) { previews[key] }
     }
 
     private suspend fun lookup(input: Lookup): Results {
@@ -64,7 +66,7 @@ class MediaHub(
         if (b.key.isNotBlank()) {
             val item = entries[b.key]?.work ?: resolve(b.key) ?: throw NoSuchElementException()
             // A saved work is already readable. External opinions can arrive after the initial render.
-            if (cachedOnly || (deferOpinions && b.key in entries && sources.needsFetch(item))) {
+            if (cachedOnly || (deferOpinions && item.key in entries && sources.needsFetch(item))) {
                 val status = if (cachedOnly) Results() else lookup(Lookup())
                 return@withContext View(b, discovery, detail = discovery.pick(item),
                     results = status.copy(scores = listOfNotNull(item.score, item.criticScore)), loadingOpinions = deferOpinions)
@@ -72,7 +74,7 @@ class MediaHub(
             val results = lookup(Lookup(work = item, analyze = analyze,
                 interests = if (analyze) discovery.interests else emptyList()))
             val enriched = results.matches.find { it.key == item.key } ?: item
-            if (enriched.gameId == null && !enriched.key.startsWith("manual-")) remember(listOf(enriched))
+            if ('~' in b.key) remember(b.key, enriched)
             return@withContext View(b, discovery, detail = discovery.pick(enriched), results = results)
         }
         when (b.section) {
@@ -96,12 +98,13 @@ class MediaHub(
                     val work = found.steamId?.let { owned[it] } ?: found
                     work.takeIf { runCatching { it.validate() }.isSuccess }
                 }.distinctBy { it.key }.filterNot { b.topic && it.key in entries }
-                remember(hits)
                 val groups = hits.groupBy { it.kind }.map { (kind, works) ->
                     val picks = works.map { discovery.pick(it) }
                     Group(kind.label, if (b.topic) picks.sortedByDescending { it.fit } else picks)
                 }
-                View(b, discovery, groups, results = results)
+                val view = View(b, discovery, groups, results = results, searchId = UUID.randomUUID().toString())
+                for (work in hits) if (work.gameId == null) remember(view.openKey(work), work)
+                view
             }
             Section.SHELF -> {
                 val filtered = entries.values.filter {
@@ -138,10 +141,11 @@ fun Work.links(): Map<String, String> {
     return buildMap {
         link?.takeIf { it.startsWith("https://") }?.let {
             put(when (key.substringBefore('-')) {
-                "ol" -> "Open Library"; "maze" -> "TVmaze"; "wiki" -> "Wikipedia"; "kitsu" -> "Kitsu"
+                "ol" -> "Open Library"; "maze" -> "TVmaze"; "wiki", "wikien" -> "Wikipedia"; "kitsu" -> "Kitsu"
                 "tmdbmovie", "tmdbtv" -> "TMDB"; else -> "Steam"
             }, it)
         }
+        article?.takeIf { it.startsWith("https://es.wikipedia.org/") }?.let { put("Wikipedia", it) }
         when (kind) {
             Kind.GAME -> {
                 put("OpenCritic", "https://opencritic.com/search?q=$q")

@@ -18,7 +18,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
     private var tokenExpiry = 0L
 
     suspend fun fetch(original: Work): Results = coroutineScope {
-        val facts = if (original.key.startsWith("wiki-")) api.attempt("Wikidata") {
+        val facts = if (original.key.startsWith("wiki-") || original.key.startsWith("wikien-")) api.attempt("Wikidata") {
             api.filmFacts(original)
         } else Results()
         val work = facts.matches.firstOrNull() ?: original
@@ -153,14 +153,17 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
     private suspend fun tmdb(work: Work, id: Int): Results {
         val type = if (work.kind == Kind.MOVIE) "movie" else "tv"
         return coroutineScope {
-            val spanish = async { api.attempt("TMDB ES") {
-                val data = api.tmdbGet("$type/$id", "language" to "es-ES", "append_to_response" to "reviews")
-                tmdbDetails(work, data) + tmdbReviews(type, id, "es", data.obj("reviews"))
+            val primary = if (work.language == "en") "en" else "es"
+            fun locale(code: String) = if (code == "es") "es-ES" else "en-US"
+            val other = if (primary == "es") "en" else "es"
+            val details = async { api.attempt("TMDB ${primary.uppercase()}") {
+                val data = api.tmdbGet("$type/$id", "language" to locale(primary), "append_to_response" to "reviews")
+                tmdbDetails(work, data) + tmdbReviews(type, id, primary, data.obj("reviews"))
             } }
-            val english = async { api.attempt("TMDB EN") {
-                tmdbReviews(type, id, "en", api.tmdbGet("$type/$id/reviews", "language" to "en-US"))
+            val reviews = async { api.attempt("TMDB ${other.uppercase()}") {
+                tmdbReviews(type, id, other, api.tmdbGet("$type/$id/reviews", "language" to locale(other)))
             } }
-            spanish.await() + english.await()
+            details.await() + reviews.await()
         }
     }
 

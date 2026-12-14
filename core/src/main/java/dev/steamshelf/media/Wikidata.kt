@@ -4,14 +4,14 @@ import kotlinx.serialization.json.*
 
 /** Resolve the exact Wikipedia page instead of guessing the adaptation from a title. */
 internal suspend fun Sources.filmFacts(work: Work): Results {
-    val facts = facts(work.key) { loadFilmFacts(work.key.removePrefix("wiki-")) }
+    val facts = facts(work.key) { loadFilmFacts(work.key.substringAfter('-'), if (work.key.startsWith("wikien-")) "en" else "es") }
     val enriched = work.copy(imdb = facts.imdb ?: work.imdb, minutes = facts.minutes ?: work.minutes,
         score = facts.scores.firstOrNull { !it.critic } ?: work.score)
     return Results(matches = listOf(enriched), scores = facts.scores)
 }
 
-private suspend fun Sources.loadFilmFacts(pageId: String): CatalogFacts {
-    val page = request("https://es.wikipedia.org/w/api.php", "action" to "query", "pageids" to pageId,
+private suspend fun Sources.loadFilmFacts(pageId: String, language: String): CatalogFacts {
+    val page = request("https://$language.wikipedia.org/w/api.php", "action" to "query", "pageids" to pageId,
         "prop" to "pageprops", "ppprop" to "wikibase_item", "format" to "json")
     val entity = page.obj().obj("query").obj("pages").obj(pageId).obj("pageprops").str("wikibase_item")
         ?.takeIf { it.matches(Regex("Q[0-9]+")) } ?: return CatalogFacts()

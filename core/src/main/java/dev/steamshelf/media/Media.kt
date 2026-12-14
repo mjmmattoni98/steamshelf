@@ -35,7 +35,7 @@ data class Work(
     val image: String? = null, val link: String? = null, val description: String = "",
     val minutes: Int? = null, val total: Int? = null, val score: Score? = null,
     val steamId: Int? = null, val imdb: String? = null, val isbn: String? = null,
-    val criticScore: Score? = null,
+    val criticScore: Score? = null, val language: String = "", val article: String? = null,
 ) {
     val gameId: Int? get() = key.takeIf { it.startsWith("owned-") }?.removePrefix("owned-")?.toIntOrNull()
     val imdbReviews: String? get() = imdb?.let { "https://www.imdb.com/title/$it/reviews/" }
@@ -48,17 +48,18 @@ data class Work(
             Kind.GAME -> "steam-[0-9]+|owned--?[0-9]+"
             Kind.BOOK -> "ol-OL[0-9]+W"
             Kind.ANIME -> "kitsu-[0-9]+"
-            Kind.MOVIE -> "(tmdbmovie|wiki)-[0-9]+"
+            Kind.MOVIE -> "(tmdbmovie|wiki|wikien)-[0-9]+"
             Kind.SERIES -> "(tmdbtv|maze)-[0-9]+"
         }
         require(key.length <= 64 && key.matches(Regex("manual-[a-f0-9-]{36}|$pattern")))
+        require(language in setOf("", "es", "en"))
         require(title.isNotBlank() && title.length <= 300 && by.length <= 300 && description.length <= 2000)
         require(genres.size <= 16 && genres.all { it.length <= 80 })
         require(year == null || year in -5000..3000)
         require(listOfNotNull(minutes, total, steamId).all { it > 0 })
         require(imdb == null || imdb.matches(Regex("tt[0-9]{5,12}")))
         require(isbn == null || isbn.matches(Regex("[0-9]{13}")))
-        require(listOfNotNull(link, image).all { it.length <= 1024 && it.toHttpUrlOrNull()?.isHttps == true })
+        require(listOfNotNull(link, image, article).all { it.length <= 1024 && it.toHttpUrlOrNull()?.isHttps == true })
         require(criticScore?.critic != false && score?.critic != true)
         listOfNotNull(score, criticScore).forEach { require(it.scale in 1..100 && it.value in 0.0..it.scale.toDouble() && it.source.length <= 60) }
     }
