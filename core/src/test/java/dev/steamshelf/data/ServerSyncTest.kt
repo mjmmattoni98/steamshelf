@@ -23,6 +23,7 @@ import dev.steamshelf.data.server.SteamMatchUpdate
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.media.*
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
@@ -652,6 +653,44 @@ class ServerSyncTest {
         repo.setRating(10, null)
         assertNull(lastPutRating)
         assertNull(repo.items.first().single { it.appId == 10 }.rating)
+    }
+
+    @Test
+    fun `a reading list can migrate without a Steam library but owned game references must wait`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "local-key", "LocalUser", null, null))
+        val repo = newRepository()
+        val book = manual(Kind.BOOK, "Dune", "1965", "")
+        val reading = CollectionList("local-id", "Lecturas", listOf(book.key))
+        val local = Shelf(mapOf(book.key to Entry(book, progress = 42)), lists = listOf(reading))
+        val mixed = local.copy(lists = listOf(reading.copy(keys = reading.keys + "owned-620")))
+        assertFalse(repo.mergeUserOverrides(UserOverridesImport(shelf = mixed)))
+        assertTrue(repo.mergeUserOverrides(UserOverridesImport(shelf = local)))
+        assertEquals(42, repo.shelf.value.entries.getValue(book.key).progress)
+        assertEquals(listOf(book.key), repo.shelf.value.lists.single().keys)
+    }
+
+    @Test
+    fun `media persists across restart and an old server cannot discard local progress`() = runTest {
+        val account = Account("76561198000000001", "local-key", "LocalUser", null, null)
+        settings.saveAccount(account)
+        val book = manual(Kind.BOOK, "Dune", "1965", "Ciencia ficción")
+        val entry = Entry(book, Stage.ACTIVE, progress = 31, percent = true, notes = "privado")
+        newRepository().changeShelf(Change(Operation.SAVE, book.key, entry, revision = 0))
+
+        val repo = newRepository()
+        repo.awaitLoaded()
+        assertEquals(entry.copy(changed = now), repo.shelf.value.entries.getValue(book.key))
+        val legacy = LibrarySnapshot(RemoteAccount(account.steamId))
+        server.enqueue(MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), legacy)))
+        val failure = runCatching { repo.connectToServer(server.url("").toString(), "token") }.exceptionOrNull()
+        assertTrue(failure is ServerApiException)
+        assertNull(settings.serverConnection.first())
+        assertEquals(1L, repo.shelf.value.revision)
+        assertEquals("privado", repo.shelf.value.entries.getValue(book.key).notes)
+
+        repo.clearAll()
+        assertEquals(Shelf(), repo.shelf.value)
+        assertFalse(cacheDir.resolve("media.json").exists())
     }
 
     private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(

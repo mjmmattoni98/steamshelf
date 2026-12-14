@@ -75,7 +75,7 @@ import dev.steamshelf.ui.common.openUrl
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrations: () -> Unit) {
     val account by viewModel.account.collectAsStateWithLifecycle()
     val serverConnection by viewModel.serverConnection.collectAsStateWithLifecycle()
     val serverBusy by viewModel.serverBusy.collectAsStateWithLifecycle()
@@ -130,6 +130,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (serverConnection != null) SectionCard("IA y opiniones") {
+                Text("OpenRouter, TMDB y Trakt", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = onIntegrations) { Text("Gestionar conexiones") }
+            }
             account?.let { acc ->
                 SectionCard(stringResource(R.string.settings_account)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

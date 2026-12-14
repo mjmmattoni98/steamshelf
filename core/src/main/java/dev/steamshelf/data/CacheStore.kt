@@ -44,6 +44,10 @@ class CacheStore(
         }
     }
 
+    internal suspend fun remove(name: String) = withContext(io) {
+        lock.withLock { File(dir, name).delete() }
+    }
+
     suspend fun clear() = withContext(io) {
         lock.withLock { dir.deleteRecursively() }
     }

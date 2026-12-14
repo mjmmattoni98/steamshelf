@@ -1,0 +1,381 @@
+package dev.steamshelf.media
+
+import dev.steamshelf.data.net.await
+import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.OwnedGame
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Server-only credentials. No credentials are serialized into snapshots, search results or APKs. */
+data class SourceConfig(
+    val tmdb: String = "", val trakt: String = "", val mdb: String = "", val hardcover: String = "",
+    val twitchId: String = "", val twitchSecret: String = "",
+    val reasoning: String = "",
+    val aiUrl: String = "", val aiModel: String = "", val aiKey: String = "", val aiSources: Set<String> = emptySet(),
+) {
+    override fun toString() = "SourceConfig(redacted)"
+    companion object {
+        fun from(env: Map<String, String>): SourceConfig {
+            fun value(name: String) = env["OMNISHELF_$name"]?.trim().orEmpty()
+            return SourceConfig(value("TMDB_TOKEN"), value("TRAKT_CLIENT_ID"), value("MDBLIST_KEY"),
+                value("HARDCOVER_TOKEN"), value("TWITCH_ID"), value("TWITCH_SECRET"),
+                value("AI_REASONING"), value("AI_URL"), value("AI_MODEL"), value("AI_KEY"),
+                value("AI_SOURCES").split(',').map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet())
+        }
+    }
+}
+
+@Serializable
+data class Review(
+    val source: String, val text: String, val link: String, val language: String = "und",
+    val author: String = "", val date: String = "", val helpful: Int = 0, val spoiler: Boolean = false,
+    val rating: Double? = null, val positive: Boolean? = null, val hours: Int? = null, val citation: Int? = null,
+) {
+    val label get() = listOfNotNull(citation?.let { "[$it]" }, source, author.ifBlank { null }, date.ifBlank { null },
+        language.takeUnless { it == "und" }?.uppercase(), hours?.let { "$it h" },
+        rating?.let { "★ $it/10" }, positive?.let { if (it) "Recomienda" else "No recomienda" },
+        helpful.takeIf { it > 0 }?.let { "$it útiles" }).joinToString(" · ")
+}
+
+fun reviewLanguages(reviews: List<Review>) = reviews.groupingBy { it.language }.eachCount().map { (code, count) ->
+    val label = when (code) {
+        "en" -> "Inglés"
+        "es" -> "Español"
+        "und" -> "Sin identificar"
+        else -> code.uppercase()
+    }
+    code to "$label ($count)"
+}
+
+// Round-robin across sources and languages so one busy feed cannot fill a whole summary.
+private fun List<Review>.highlights(): List<Review> {
+    val groups = sortedByDescending { it.helpful }.groupBy { it.source to it.language }.values
+    return buildList {
+        for (i in 0 until (groups.maxOfOrNull { it.size } ?: 0)) {
+            for (group in groups) group.getOrNull(i)?.let { add(it) }
+        }
+    }
+}
+
+data class Filters(
+    val source: String = "", val language: String = "", val opinion: String = "",
+    val sort: String = "", val spoilers: Boolean = false,
+) {
+    fun filter(input: List<Review>): List<Review> {
+        val reviews = input.filter {
+            (source.isBlank() || it.source == source) && (language.isBlank() || it.language == language) &&
+                (spoilers || !it.spoiler) && when (opinion) {
+                    "good" -> it.positive == true || (it.rating ?: 0.0) >= 7
+                    "bad" -> it.positive == false || (it.rating ?: 10.0) < 5
+                    "mixed" -> it.rating != null && it.rating >= 5 && it.rating < 7
+                    else -> true
+                }
+        }
+        return when (sort) {
+            "date" -> reviews.sortedByDescending { it.date }
+            "rating" -> reviews.sortedByDescending { it.rating ?: if (it.positive == true) 10.0 else 0.0 }
+            "helpful" -> reviews.sortedByDescending { it.helpful }
+            else -> reviews.highlights()
+        }
+    }
+}
+
+@Serializable
+data class Lookup(
+    val query: String = "", val kind: Kind? = null, val work: Work? = null,
+    val analyze: Boolean = false, val interests: List<String> = emptyList(),
+    val candidates: List<String> = emptyList(), val topic: Boolean = false,
+)
+
+@Serializable
+data class Results(
+    val matches: List<Work> = emptyList(), val scores: List<Score> = emptyList(),
+    val reviews: List<Review> = emptyList(), val warnings: List<String> = emptyList(),
+    val aiProvider: String = "",
+    val modelAvailable: Boolean = false, val analysis: String? = null, val canAnalyze: Boolean = false, val providers: List<String> = emptyList(),
+) {
+    fun needsComments(work: Work) = work.kind in listOf(Kind.MOVIE, Kind.SERIES) &&
+        !work.key.startsWith("manual-") && "TMDB" !in providers && "Trakt" !in providers && providers.isNotEmpty()
+
+    fun noReviews(work: Work): String {
+        val hint = when {
+            work.key.startsWith("manual-") -> "Para ver reseñas, busca la obra en un catálogo de Explorar."
+            work.kind == Kind.BOOK && "Hardcover" !in providers -> "Configura Hardcover en el servidor para buscar reseñas por ISBN."
+            needsComments(work) -> (if (work.key.startsWith("maze-")) "TVmaze aporta la nota de la serie. " else "") +
+                "Conecta TMDB o Trakt para consultar las reseñas publicadas sin volver a añadir la obra."
+            work.kind in listOf(Kind.MOVIE, Kind.SERIES) && providers.isNotEmpty() ->
+                "Las fuentes conectadas no han devuelto comentarios para esta obra. Puedes consultar los enlaces originales."
+            else -> "Consulta las fuentes enlazadas."
+        }
+        return hint
+    }
+
+    operator fun plus(other: Results) = Results(matches + other.matches, scores + other.scores,
+        reviews + other.reviews, warnings + other.warnings)
+}
+
+internal fun JsonElement.obj() = this as? JsonObject ?: JsonObject(emptyMap())
+internal fun JsonObject.obj(key: String) = get(key)?.obj() ?: JsonObject(emptyMap())
+internal fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+internal fun JsonObject.strings(key: String) = (get(key) as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+internal fun JsonObject.str(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
+internal fun JsonObject.num(key: String) = str(key)?.toIntOrNull()
+internal fun JsonObject.year(key: String) = str(key)?.take(4)?.toIntOrNull()
+internal fun JsonObject.number(key: String) = str(key)?.toDoubleOrNull()?.takeIf(Double::isFinite)
+internal fun JsonObject.bool(key: String) = str(key) == "true"
+internal fun String.clean(limit: Int = 1500) = take(limit * 3).replace(Regex("<[^>]+>"), " ")
+    .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace(Regex("\\s+"), " ").trim().take(limit)
+
+internal class ProviderFailure(val code: Int) : IOException("HTTP $code")
+
+internal data class Genre(val name: String, val category: String, val movie: Int, val tv: Int?)
+
+internal val genres = mapOf(
+    "Ciencia ficción" to Genre("Science fiction", "science-fiction", 878, 10765),
+    "Fantasía" to Genre("Fantasy", "fantasy", 14, 10765),
+    "Terror" to Genre("Horror", "horror", 27, null),
+    "Comedia" to Genre("Comedy", "comedy", 35, 35),
+    "Drama" to Genre("Drama", "drama", 18, 18),
+    "Misterio" to Genre("Mystery", "mystery", 9648, 9648),
+    "Crimen" to Genre("Crime", "crime", 80, 80),
+    "Acción" to Genre("Action", "action", 28, 10759),
+    "Aventura" to Genre("Adventure", "adventure", 12, 10759),
+)
+
+class Sources(
+    client: OkHttpClient, internal val config: SourceConfig = SourceConfig(),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val catalog: CatalogCache? = null,
+) : MediaProvider {
+    private val http = client.newBuilder().cache(null).followRedirects(false)
+        .callTimeout(12, TimeUnit.SECONDS).build()
+    private val steam = SteamApi(http, Json { ignoreUnknownKeys = true; coerceInputValues = true })
+    private val opinions = Opinions(this, clock)
+    private data class Cached(val expires: Long, val result: Results)
+    private val cache = LinkedHashMap<String, Cached>(40, .75f, true)
+    private val locks = Array(24) { Mutex() }
+    private val openLibraryLock = Mutex()
+    private var lastOpenLibrary = 0L
+
+    internal suspend fun facts(key: String, load: suspend () -> CatalogFacts): CatalogFacts =
+        catalog?.get(key, load) ?: load()
+
+    internal suspend fun request(
+        url: String, vararg params: Pair<String, Any>, headers: Map<String, String> = emptyMap(),
+        body: String? = null, type: String = "application/json", model: Boolean = false,
+    ): JsonElement {
+        val target = url.toHttpUrl().newBuilder()
+        params.forEach { (key, value) -> target.addQueryParameter(key, value.toString()) }
+        val builder = Request.Builder().url(target.build()).header("User-Agent", "OmniShelf/1.0 (personal media catalog)")
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        if (body != null) builder.post(body.toRequestBody(type.toMediaType()))
+        val client = if (model) http.newBuilder().callTimeout(85, TimeUnit.SECONDS)
+            .readTimeout(80, TimeUnit.SECONDS).build() else http
+        val call = client.newCall(builder.build())
+        return withContext(Dispatchers.IO) {
+            call.await().use {
+                if (!it.isSuccessful) throw ProviderFailure(it.code)
+                if (it.body.source().request(3_000_001)) throw IOException("Response too large")
+                Json.parseToJsonElement(it.body.string()).also { data -> require(data is JsonObject || data is JsonArray) }
+            }
+        }
+    }
+
+    private val enabled get() = buildList {
+        addAll(listOf("Steam", "Open Library", "Kitsu", "TVmaze", "Wikipedia", "Wikidata"))
+        if (config.tmdb.isNotEmpty()) add("TMDB")
+        if (config.trakt.isNotEmpty()) add("Trakt")
+        if (config.mdb.isNotEmpty()) add("MDBList")
+        if (config.hardcover.isNotEmpty()) add("Hardcover")
+        if (config.twitchId.isNotBlank() && config.twitchSecret.isNotBlank()) add("IGDB")
+    }
+
+    private fun Work.cacheKey() = "$key:$steamId:$isbn:$imdb"
+
+    override fun needsFetch(work: Work): Boolean {
+        if (work.key.startsWith("manual-") || work.kind == Kind.GAME && work.steamId == null) return false
+        if (work.kind == Kind.SERIES && config.tmdb.isBlank() && config.trakt.isBlank() && config.mdb.isBlank()) return false
+        return synchronized(cache) { (cache[work.cacheKey()]?.expires ?: 0L) <= clock() }
+    }
+
+    override suspend fun lookup(input: Lookup): Results {
+        require(input.query.length <= 160 && input.interests.size <= 12 && input.interests.all { it.length <= 80 })
+        val work = input.work
+        work?.validate()
+        val aiProvider = if (config.aiModel == "openrouter/free") "OpenRouter" else "el modelo del servidor"
+        val modelAvailable = config.aiUrl.isNotBlank() && config.aiModel.isNotBlank()
+        if (work == null && input.analyze) {
+            require(input.candidates.size <= 16 && input.candidates.all { it.length <= 480 })
+            if (!modelAvailable || input.candidates.isEmpty()) return Results(modelAvailable = modelAvailable)
+            return attempt(if (aiProvider == "OpenRouter") aiProvider else "IA") { Results(analysis = opinions.guide(input)) }
+                .copy(modelAvailable = true, aiProvider = aiProvider, providers = enabled)
+        }
+        if (work == null && input.query.isBlank()) return Results(providers = enabled, modelAvailable = modelAvailable, aiProvider = aiProvider)
+        val key = work?.cacheKey() ?: "search:${input.topic}:${input.kind}:${input.query.lowercase()}"
+        val result = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
+            synchronized(cache) { cache[key]?.takeIf { it.expires > clock() }?.result } ?: run {
+                val fresh = if (work == null) search(input) else opinions.fetch(work)
+                val ttl = when {
+                    fresh.warnings.isNotEmpty() -> 30_000L
+                    work == null -> 300_000L
+                    work.kind == Kind.GAME -> 600_000L
+                    else -> 3_600_000L
+                }
+                synchronized(cache) {
+                    cache[key] = Cached(clock() + ttl, fresh)
+                    while (cache.size > 48) cache.remove(cache.keys.first())
+                }
+                fresh
+            }
+        }
+        val eligible = result.reviews.filter { !it.spoiler && it.source.lowercase() in config.aiSources }.highlights().take(18)
+        val canAnalyze = eligible.isNotEmpty() && modelAvailable
+        val analysis = if (input.analyze && canAnalyze && work != null) {
+            attempt(if (aiProvider == "OpenRouter") aiProvider else "IA") { Results(analysis = opinions.analyze(work, eligible, input.interests)) }
+        } else Results()
+        val reviews = if (analysis.analysis == null) result.reviews else result.reviews.map { review ->
+            review.copy(citation = eligible.indexOf(review).takeIf { it >= 0 }?.plus(1))
+        }
+        return result.copy(reviews = reviews, providers = enabled, modelAvailable = modelAvailable, aiProvider = aiProvider, canAnalyze = canAnalyze, analysis = analysis.analysis,
+            warnings = result.warnings + analysis.warnings)
+    }
+
+    internal suspend fun attempt(name: String, action: suspend () -> Results): Results = try {
+        action()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ProviderFailure) {
+        val message = when (e.code) {
+            401, 403 -> "$name ha rechazado el acceso. Revisa la clave y los permisos en Ajustes."
+            402 -> "$name no tiene cuota disponible para esta consulta."
+            429 -> "Se ha alcanzado el límite de $name. Prueba de nuevo más tarde."
+            else -> "$name no está disponible en este momento."
+        }
+        Results(warnings = listOf(message))
+    } catch (_: Exception) {
+        Results(warnings = listOf("$name no ha respondido correctamente."))
+    }
+
+    private suspend fun search(input: Lookup) = coroutineScope {
+        val q = input.query.trim()
+        val genre = if (input.topic) requireNotNull(genres[q]) else null
+        Kind.entries.filter { input.kind == null || input.kind == it }.map { kind ->
+            async {
+                attempt(kind.label) {
+                    when (kind) {
+                        Kind.GAME -> Results(steam.searchStore(genre?.name ?: q, "ES", clock(), "spanish").map {
+                            val game = GameItem(OwnedGame(it.appId, it.name), it.store, null, null)
+                            game.asEntry(emptyMap()).work.copy(key = "steam-${it.appId}")
+                        })
+                        Kind.ANIME -> Results(anime(q, genre))
+                        Kind.BOOK -> {
+                            val query = genre?.let { "subject:\"${it.name}\"" } ?: q
+                            Results(catalog?.books { books(query) } ?: books(query))
+                        }
+                        Kind.MOVIE, Kind.SERIES -> {
+                            val primary = if (config.tmdb.isBlank()) Results() else attempt("TMDB") { Results(tmdb(q, kind, genre)) }
+                            if (primary.matches.isNotEmpty() || (genre != null && kind == Kind.SERIES)) primary
+                            else primary + Results(if (kind == Kind.MOVIE) movies(q) else series(q))
+                        }
+                    }
+                }
+            }
+        }.awaitAll().fold(Results(), Results::plus)
+    }
+
+    private suspend fun books(q: String): List<Work> {
+        val data = openLibraryLock.withLock {
+            delay((1050 - (System.currentTimeMillis() - lastOpenLibrary)).coerceAtLeast(0))
+            lastOpenLibrary = System.currentTimeMillis()
+            request("https://openlibrary.org/search.json", "q" to q, "fields" to
+                "key,title,author_name,first_publish_year,number_of_pages_median,isbn,subject,cover_i,ratings_count,ratings_average", "limit" to 10)
+        }
+        return data.obj().rows("docs").mapNotNull { row ->
+            val id = row.str("key")?.substringAfterLast('/') ?: return@mapNotNull null
+            Work("ol-$id", Kind.BOOK, row.str("title")?.take(300) ?: return@mapNotNull null,
+                row.num("first_publish_year"), row.strings("author_name").take(2).joinToString().take(300),
+                row.strings("subject").filter { it.length <= 50 }.take(12),
+                row.num("cover_i")?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" },
+                "https://openlibrary.org/works/$id", total = row.num("number_of_pages_median")?.takeIf { it > 0 },
+                score = row.number("ratings_average")?.let { Score("Open Library", it, 5, row.num("ratings_count")) },
+                isbn = row.strings("isbn").firstOrNull { it.matches(Regex("[0-9]{13}")) })
+        }
+    }
+
+    private suspend fun anime(q: String, genre: Genre?): List<Work> {
+        val params = if (genre == null) arrayOf("filter[text]" to q)
+            else arrayOf("filter[categories]" to genre.category, "sort" to "-userCount")
+        val data = request("https://kitsu.app/api/edge/anime", *params,
+            "page[limit]" to 10, "include" to "categories").obj()
+        val genres = data.rows("included").associate { it.str("id") to it.obj("attributes").str("title") }
+        return data.rows("data").mapNotNull {
+            val a = it.obj("attributes")
+            val id = it.num("id") ?: return@mapNotNull null
+            if (a.bool("nsfw")) return@mapNotNull null
+            Work("kitsu-$id", Kind.ANIME, a.str("canonicalTitle") ?: return@mapNotNull null, a.year("startDate"),
+                a.obj("titles").str("en").orEmpty(), it.obj("relationships").obj("categories").rows("data")
+                    .mapNotNull { tag -> genres[tag.str("id")] }.take(12),
+                a.obj("posterImage").str("medium"), "https://kitsu.app/anime/$id", a.str("synopsis").orEmpty().clean(),
+                a.num("episodeLength")?.takeIf { n -> n > 0 }, a.num("episodeCount")?.takeIf { n -> n > 0 },
+                a.number("averageRating")?.let { rating -> Score("Kitsu", rating, 100) })
+        }
+    }
+
+    internal suspend fun tmdbGet(path: String, vararg params: Pair<String, Any>) =
+        request("https://api.themoviedb.org/3/$path", *params,
+            headers = mapOf("Authorization" to "Bearer ${config.tmdb}")).obj()
+
+    private suspend fun tmdb(q: String, kind: Kind, genre: Genre?): List<Work> {
+        val type = if (kind == Kind.MOVIE) "movie" else "tv"
+        val data = if (genre == null) tmdbGet("search/$type", "query" to q, "language" to "es-ES")
+        else {
+            val filter = if (kind == Kind.MOVIE) genre.movie else genre.tv ?: return emptyList()
+            tmdbGet("discover/$type", "language" to "es-ES", "vote_count.gte" to 250, "with_genres" to filter)
+        }
+        return data.rows("results").take(10).mapNotNull {
+            val id = it.num("id") ?: return@mapNotNull null
+            Work("tmdb$type-$id", kind, it.str("title") ?: it.str("name") ?: return@mapNotNull null,
+                it.year("release_date") ?: it.year("first_air_date"),
+                genres = it.strings("genre_ids").mapNotNull(String::toIntOrNull).let { ids ->
+                    genres.filterValues { genre -> (if (kind == Kind.MOVIE) genre.movie else genre.tv) in ids }.keys.toList()
+                }, image = it.str("poster_path")?.let { path -> "https://image.tmdb.org/t/p/w342$path" },
+                link = "https://www.themoviedb.org/$type/$id", description = it.str("overview").orEmpty().clean(),
+                score = it.number("vote_average")?.takeIf { _ -> (it.num("vote_count") ?: 0) > 0 }
+                    ?.let { score -> Score("TMDB", score, 10, it.num("vote_count")) })
+        }
+    }
+
+    private suspend fun series(q: String) = (request("https://api.tvmaze.com/search/shows", "q" to q) as JsonArray).mapNotNull {
+        val show = it.obj().obj("show")
+        val id = show.num("id") ?: return@mapNotNull null
+        Work("maze-$id", Kind.SERIES, show.str("name") ?: return@mapNotNull null, show.year("premiered"),
+            genres = show.strings("genres"), image = show.obj("image").str("medium"), link = show.str("url"),
+            description = show.str("summary").orEmpty().clean(), minutes = show.num("averageRuntime"),
+            score = show.obj("rating").number("average")?.let { n -> Score("TVmaze", n, 10) },
+            imdb = show.obj("externals").str("imdb"))
+    }
+
+    private suspend fun movies(q: String) = request("https://es.wikipedia.org/w/rest.php/v1/search/page",
+        "q" to "$q película", "limit" to 15).obj().rows("pages").mapNotNull {
+        val id = it.num("id") ?: return@mapNotNull null
+        val title = it.str("title") ?: return@mapNotNull null
+        val description = it.str("description").orEmpty()
+        if (!description.contains("película", true) && !title.contains("(película")) return@mapNotNull null
+        Work("wiki-$id", Kind.MOVIE, title.substringBefore(" (película"),
+            Regex("\\b(18|19|20)[0-9]{2}\\b").find("$description $title")?.value?.toIntOrNull(),
+            by = description.take(250), link = "https://es.wikipedia.org/?curid=$id",
+            description = it.str("excerpt").orEmpty().clean(),
+            image = it.obj("thumbnail").str("url")?.let { url -> if (url.startsWith("//")) "https:$url" else url })
+    }
+}

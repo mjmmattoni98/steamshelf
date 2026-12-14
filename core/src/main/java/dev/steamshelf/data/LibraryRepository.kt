@@ -24,6 +24,10 @@ import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamLanguage
 import dev.steamshelf.data.steam.SteamMatcher
 import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.media.Shelf
+import dev.steamshelf.media.ArtworkStore
+import dev.steamshelf.media.CatalogCache
+import dev.steamshelf.media.Change
 import dev.steamshelf.model.CustomTitle
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
@@ -100,7 +104,44 @@ class LibraryRepository(
     /** Two-letter country the store data is requested for (availability differs by region). */
     private val storeCountry: () -> String = { Locale.getDefault().country.takeIf { it.length == 2 } ?: "US" },
     private val serverApi: ServerApi? = null,
+    private val artwork: ArtworkStore? = null,
 ) {
+    private val _shelf = MutableStateFlow(Shelf())
+    val shelf: StateFlow<Shelf> = _shelf.asStateFlow()
+    val catalog = CatalogCache(cache, clock)
+
+    // All media writes share the sync lock with incoming snapshots and sign-out.
+    private suspend fun storeShelf(value: Shelf) {
+        if (value == _shelf.value) return
+        withContext(NonCancellable) {
+            cache.write("media.json", Shelf.serializer(), value)
+            _shelf.value = value
+            artwork?.pin(value)
+        }
+    }
+
+    suspend fun changeShelf(change: Change) {
+        awaitLoaded()
+        remoteSyncLock.withLock {
+            val connection = settings.serverConnection.first()
+            val next = if (connection != null) {
+                requireNotNull(serverApi).changeShelf(connection, change)
+            } else {
+                val keys = currentItems().filterNot { it.hidden }.mapTo(hashSetOf()) { "owned-${it.appId}" }
+                _shelf.value.apply(change, keys, clock())
+            }
+            storeShelf(next)
+        }
+    }
+
+    suspend fun refreshShelf() {
+        awaitLoaded()
+        remoteSyncLock.withLock {
+            val connection = settings.serverConnection.first() ?: return@withLock
+            storeShelf(requireNotNull(serverApi).getShelf(connection, _shelf.value))
+        }
+    }
+
     private val games = MutableStateFlow<List<OwnedGame>>(emptyList())
     /** Steam Family games last fetched with a sign-in token; merged into [games] on every library sync. */
     private val familyGames = MutableStateFlow<List<OwnedGame>>(emptyList())
@@ -518,6 +559,7 @@ class LibraryRepository(
             customTitles = customTitles.value,
             ratings = ratings.value,
             lastLibrarySync = lastSync,
+            shelf = shelf.value,
         )
     }
 
@@ -529,12 +571,28 @@ class LibraryRepository(
     suspend fun mergeUserOverrides(overrides: UserOverridesImport): Boolean {
         awaitLoaded()
         val ownedGames = games.value
-        if (settings.syncPrefs.first().lastLibrarySync <= 0L || ownedGames.isEmpty()) return false
+        // Books, films and manual entries have no dependency on a completed Steam import.
+        // Keep the original guard whenever game IDs must be resolved.
+        val mediaOnly = overrides.shelf != null && overrides.statuses.isEmpty() && overrides.ratings.isEmpty() &&
+            overrides.manualHltb.isEmpty() && overrides.imported.isEmpty() && overrides.lists.isEmpty() &&
+            overrides.shelf.lists.none { list -> list.keys.any { it.startsWith("owned-") } }
+        if (!mediaOnly && (settings.syncPrefs.first().lastLibrarySync <= 0L || ownedGames.isEmpty())) return false
         val steamIds = ownedGames.mapTo(HashSet()) { it.appId }
         val importedByKey = settings.importedGames.first().associateBy {
             it.source to it.name.lowercase(Locale.ROOT)
         }
 
+        overrides.shelf?.let { other ->
+            remoteSyncLock.withLock {
+                storeShelf(shelf.value.merge(other) { key ->
+                    val id = key.removePrefix("owned-").toIntOrNull()
+                    if (id != null && id in steamIds) "owned-$id"
+                    else overrides.importedKeys[key]?.let { ref ->
+                        importedByKey[ref.source to ref.name?.lowercase(Locale.ROOT)]?.let { "owned-${it.appId}" }
+                    }
+                })
+            }
+        }
         val incomingStatuses = HashMap<Int, PlayStatus>()
         for ((appId, status) in overrides.statuses) {
             if (appId > 0 && appId in steamIds) incomingStatuses[appId] = status
@@ -684,7 +742,13 @@ class LibraryRepository(
             }
             ListOverride(list.name, entries)
         }
-        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides, steamRatings)
+        val media = shelf.value.takeIf { it.entries.isNotEmpty() || it.lists.isNotEmpty() || it.history.isNotEmpty() }
+        val refs = media?.lists.orEmpty().flatMap { it.keys }.distinct().mapNotNull { key ->
+            importedById[key.removePrefix("owned-").toIntOrNull()]?.let {
+                key to ListEntryOverride(source = it.source, name = it.name)
+            }
+        }.toMap()
+        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides, steamRatings, media, refs)
     }
 
     /**
@@ -711,7 +775,10 @@ class LibraryRepository(
             val shouldMerge = existingServer == null && localAccount != null
             val snapshot = if (shouldMerge) {
                 val overrides = exportUserOverrides()
-                if (overrides.statuses.isNotEmpty() || overrides.ratings.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() || overrides.lists.isNotEmpty()) {
+                if (overrides.shelf != null && initial.shelf == null) {
+                    throw ServerApiException(ServerApiException.Reason.NOT_FOUND, "Update the server before merging media.")
+                }
+                if (overrides.shelf != null || overrides.statuses.isNotEmpty() || overrides.ratings.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() || overrides.lists.isNotEmpty()) {
                     api.mergeOverrides(connection, overrides)
                 } else {
                     initial
@@ -745,6 +812,15 @@ class LibraryRepository(
         if (settings.hasLocalApiKey()) {
             remoteSyncLock.withLock {
                 listLock.withLock {
+                    val localIds = settings.importedGames.first().associateBy { it.source to it.name.lowercase(Locale.ROOT) }
+                    val remoteIds = games.value.associateBy { "owned-${it.appId}" }
+                    storeShelf(shelf.value.copy(lists = shelf.value.lists.map { list ->
+                        list.copy(keys = list.keys.mapNotNull { key ->
+                            if (!key.startsWith("owned--")) key else remoteIds[key]?.let {
+                                localIds[it.source to it.name.lowercase(Locale.ROOT)]?.let { game -> "owned-${game.appId}" }
+                            }
+                        })
+                    }))
                     settings.clearServerConnection()
                     liveServerConnection.value = null
                     lastRemotePull = 0L
@@ -769,6 +845,7 @@ class LibraryRepository(
     }
 
     private suspend fun applyRemoteSnapshot(snapshot: LibrarySnapshot, updateProfile: Boolean) {
+        snapshot.shelf?.let { storeShelf(it) }
         games.value = snapshot.games.sortedBy { it.name.lowercase(Locale.ROOT) }
         synchronized(enrichmentLock) {
             store.value = snapshot.store.associateBy(StoreInfo::appId)
@@ -1424,6 +1501,11 @@ class LibraryRepository(
     /** Clears ratings, times and store data (keeping the user's own matches, titles and statuses) and re-syncs. */
     suspend fun clearEnrichment() {
         stopSync()
+        remoteSyncLock.withLock {
+            catalog.clear()
+            artwork?.clear()
+            artwork?.pin(shelf.value)
+        }
         synchronized(enrichmentLock) {
             store.value = store.value.mapNotNull { (id, info) ->
                 if (!info.manual) null
@@ -1460,6 +1542,9 @@ class LibraryRepository(
                     synchronized(itemsCacheLock) { itemsCache = ItemsSnapshot.EMPTY }
                     // Marking the empty state as written keeps the periodic writer from recreating the files.
                     persisted.forEach { it.markWritten() }
+                    _shelf.value = Shelf()
+                    catalog.clear()
+                    artwork?.clear()
                     cache.clear()
                 }
             }
@@ -1949,6 +2034,8 @@ class LibraryRepository(
         val loadedTags = async { cache.read(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer())) }
         val loadedTagLang = async { cache.read(TAG_LANGUAGE_FILE, String.serializer()) }
 
+        cache.read("media.json", Shelf.serializer())?.let { _shelf.value = it }
+        artwork?.pin(_shelf.value)
         loadedGames.await()?.let { games.value = it }
         loadedFamily.await()?.let { familyGames.value = it }
         val initialStore = loadedStore.await()

@@ -1,9 +1,28 @@
-// SteamShelf web: the little behaviour htmx doesn't cover. Everything uses event delegation, so it keeps
+// OmniShelf web. the little behaviour htmx doesn't cover. Everything uses event delegation, so it keeps
 // working when htmx swaps parts of the page.
 (() => {
   'use strict';
 
   const $ = (selector, root = document) => root.querySelector(selector);
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!form.matches('.om-connection form, .page-media form[action^="/media/analyze"]')) return;
+    const button = event.submitter;
+    if (!button) return;
+    button.dataset.idleLabel = button.textContent;
+    button.disabled = true;
+    button.textContent = form.elements.namedItem('secret') ? 'Comprobando…' : 'Procesando…';
+  });
+  window.addEventListener('pagehide', () => {
+    document.querySelectorAll('.om-connection [name=secret]').forEach(field => { field.value = ''; });
+  });
+  window.addEventListener('pageshow', () => {
+    document.querySelectorAll('[data-idle-label]').forEach(button => {
+      button.disabled = false;
+      button.textContent = button.dataset.idleLabel;
+      delete button.dataset.idleLabel;
+    });
+  });
   const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
   const ART_CLASSES = ['art', 'header-art', 'list-art', 'match-art', 'rec-art', 'quick-rate-art'];
@@ -147,7 +166,7 @@
   });
   document.body.addEventListener('htmx:sendError', (e) => {
     if (e.detail.elt?.id === 'game' && e.detail.elt.dataset.pollErrorShown === '1') return;
-    toast("Couldn't reach SteamShelf. Check your connection.", 'error');
+    toast("Couldn't reach OmniShelf. Check your connection.", 'error');
   });
 
   // Game detail page: keep dialog match buttons disabled while a #game write is in flight,
@@ -337,6 +356,15 @@
     }
 
     // "Library" goes back in history when we came from it, so the list keeps its filters and scroll position.
+    const mediaBack = target.closest('a[data-media-back]');
+    if (mediaBack && document.referrer && history.length > 1) {
+      const from = new URL(document.referrer);
+      if (from.origin === location.origin && from.pathname === '/media' && !from.searchParams.has('key')) {
+        e.preventDefault();
+        history.back();
+        return;
+      }
+    }
     const back = target.closest('a[data-back]');
     if (back && document.referrer) {
       const from = new URL(document.referrer);
@@ -901,7 +929,7 @@
     }
     const game = $('#game');
     if (game?.dataset.gameName) {
-      const nextTitle = `${game.dataset.gameName} · SteamShelf`;
+      const nextTitle = `${game.dataset.gameName} · OmniShelf`;
       if (document.title !== nextTitle) document.title = nextTitle;
     }
   });

@@ -24,6 +24,6 @@ fun main() {
         },
     )
     container.startAutoSync()
-    log.info("SteamShelf {} listening on {}:{}, data in {}", BuildInfo.version, config.host, config.port, config.dataDir.absolutePath)
+    log.info("OmniShelf {} listening on {}:{}, data in {}", BuildInfo.version, config.host, config.port, config.dataDir.absolutePath)
     server.start(wait = true)
 }

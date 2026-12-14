@@ -2,6 +2,9 @@ package dev.steamshelf
 
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStore
+import dev.steamshelf.media.MediaHub
+import dev.steamshelf.media.ArtworkStore
+import dev.steamshelf.media.Sources
 import dev.steamshelf.data.CacheStore
 import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.SettingsStore
@@ -13,6 +16,7 @@ import dev.steamshelf.sync.WorkManagerSyncLauncher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
 import okhttp3.OkHttpClient
@@ -41,16 +45,22 @@ class AppContainer(context: Context) {
     val steamApi = SteamApi(httpClient, json)
     private val protonDbApi = ProtonDbApi(httpClient, json)
     private val hltbApi = HltbApi(httpClient, json)
-    private val serverApi = ServerApi(httpClient, json)
+    val serverApi = ServerApi(httpClient, json)
+    private val libraryDir = File(context.filesDir, "library-cache")
+    val artwork = ArtworkStore(File(libraryDir, "artwork"), httpClient, appScope) { reference ->
+        settings.serverConnection.first()?.let { serverApi.artworkRequest(it, reference) }
+    }
 
     val repository = LibraryRepository(
         steam = steamApi,
         protonDb = protonDbApi,
         hltb = hltbApi,
-        cache = CacheStore(File(context.filesDir, "library-cache"), json),
+        cache = CacheStore(libraryDir, json),
+        artwork = artwork,
         settings = settings,
         scope = appScope,
         launcher = WorkManagerSyncLauncher(context.applicationContext),
         serverApi = serverApi,
     )
+    val media = MediaHub(repository, settings, Sources(httpClient, catalog = repository.catalog), serverApi)
 }

@@ -1,6 +1,7 @@
 package dev.steamshelf.server
 
 import java.io.File
+import dev.steamshelf.media.SourceConfig
 
 /** Server settings from environment variables (see docker-compose.yml and the README). */
 data class ServerConfig(
@@ -19,9 +20,11 @@ data class ServerConfig(
      */
     val allowHttp: Boolean = false,
     val heroicCache: File? = null,
+    val sources: SourceConfig = SourceConfig(),
 ) {
     companion object {
         fun fromEnvironment(env: Map<String, String> = System.getenv()): ServerConfig = ServerConfig(
+            sources = SourceConfig.from(env),
             host = env["STEAMSHELF_HOST"]?.takeIf { it.isNotBlank() } ?: "0.0.0.0",
             port = env["STEAMSHELF_PORT"]?.toIntOrNull() ?: 8080,
             dataDir = File(env["STEAMSHELF_DATA_DIR"]?.takeIf { it.isNotBlank() } ?: "data"),

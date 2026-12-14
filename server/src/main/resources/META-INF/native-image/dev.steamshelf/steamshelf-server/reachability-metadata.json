@@ -9969,6 +9969,9 @@
       "glob": "static/icon-512.png"
     },
     {
+      "glob": "static/tmdb.svg"
+    },
+    {
       "glob": "static/icon.svg"
     },
     {

@@ -259,6 +259,7 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     post("/settings/sign-out") {
         repository.clearAll()
         settings.clearAccount()
+        container.integrations.clear()
         container.serverSettings.revokeApiToken()
         container.serverSettings.invalidateSessions(container.clock())
         call.sessions.clear<WebSession>()

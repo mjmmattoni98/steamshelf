@@ -19,6 +19,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import dev.steamshelf.AppContainer
+import dev.steamshelf.ui.media.IntegrationScreen
+import dev.steamshelf.ui.media.IntegrationViewModel
+import dev.steamshelf.ui.media.MediaScreen
+import dev.steamshelf.ui.media.MediaViewModel
 import dev.steamshelf.ui.detail.GameDetailScreen
 import dev.steamshelf.ui.detail.GameDetailViewModel
 import dev.steamshelf.ui.library.LibraryScreen
@@ -34,11 +38,13 @@ import dev.steamshelf.ui.settings.SettingsViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable object LoginRoute
+@Serializable data class MediaRoute(val key: String = "")
 @Serializable object LibraryRoute
 @Serializable object RecommendationsRoute
 @Serializable object ListsRoute
 @Serializable data class GameRoute(val appId: Int)
 @Serializable object SettingsRoute
+@Serializable object IntegrationRoute
 
 private sealed interface SessionState {
     data object Loading : SessionState
@@ -66,17 +72,32 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
     LaunchedEffect(signedIn) {
         if (signedIn == lastSignedIn) return@LaunchedEffect
         lastSignedIn = signedIn
-        nav.navigate(if (signedIn) LibraryRoute else LoginRoute) {
+        nav.navigate(if (signedIn) MediaRoute() else LoginRoute) {
             popUpTo(nav.graph.id) { inclusive = true }
         }
     }
 
-    NavHost(navController = nav, startDestination = if (startSignedIn) LibraryRoute else LoginRoute) {
+    NavHost(navController = nav, startDestination = if (startSignedIn) MediaRoute() else LoginRoute) {
         composable<LoginRoute> {
             LoginScreen(
                 viewModel {
                     LoginViewModel(container.httpClient, container.steamApi, container.settings, container.repository)
                 },
+            )
+        }
+        composable<MediaRoute> { entry ->
+            val route = entry.toRoute<MediaRoute>()
+            MediaScreen(
+                vm = viewModel { MediaViewModel(container, route.key) },
+                onBack = { nav.popBackStack() },
+                onOpen = { nav.navigate(MediaRoute(it)) },
+                onGames = { nav.navigate(LibraryRoute) },
+                onGame = { id ->
+                    if (!nav.popBackStack(LibraryRoute, inclusive = false)) nav.navigate(LibraryRoute)
+                    nav.navigate(GameRoute(id))
+                },
+                onSettings = { nav.navigate(SettingsRoute) },
+                onIntegrations = { nav.navigate(IntegrationRoute) },
             )
         }
         composable<LibraryRoute> { entry ->
@@ -98,6 +119,9 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
             LibraryScreen(
                 viewModel = vm,
                 onOpenGame = { nav.navigate(GameRoute(it)) },
+                onMedia = {
+                    if (!nav.popBackStack(MediaRoute(), inclusive = false)) nav.navigate(MediaRoute())
+                },
                 onOpenRecommendations = { nav.navigate(RecommendationsRoute) },
                 onOpenLists = { nav.navigate(ListsRoute) },
                 onOpenSettings = { nav.navigate(SettingsRoute) },
@@ -130,6 +154,7 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
             val appId = entry.toRoute<GameRoute>().appId
             GameDetailScreen(
                 viewModel = viewModel { GameDetailViewModel(appId, container.repository) },
+                onOpinions = { nav.navigate(MediaRoute("owned-$appId")) },
                 onBack = { nav.popBackStack() },
                 onOpenTag = { tagId ->
                     runCatching { nav.getBackStackEntry<LibraryRoute>() }.getOrNull()
@@ -138,8 +163,18 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                 },
             )
         }
+        composable<IntegrationRoute> {
+            IntegrationScreen(
+                vm = viewModel { IntegrationViewModel(container) },
+                onBack = { nav.popBackStack() },
+                onConnect = {
+                    if (!nav.popBackStack(SettingsRoute, inclusive = false)) nav.navigate(SettingsRoute)
+                },
+            )
+        }
         composable<SettingsRoute> {
             SettingsScreen(
+                onIntegrations = { nav.navigate(IntegrationRoute) },
                 viewModel = viewModel { SettingsViewModel(container.settings, container.repository, container.steamApi) },
                 onBack = { nav.popBackStack() },
             )

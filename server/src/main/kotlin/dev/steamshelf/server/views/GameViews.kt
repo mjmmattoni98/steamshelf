@@ -69,6 +69,7 @@ fun HTML.gamePage(
     libraryPrefs: LibraryPrefs = LibraryPrefs(),
 ) {
     page(item.name, chrome, "page-game") {
+        a(href = "/media?key=owned-${item.appId}", classes = "btn") { +"Opiniones y listas multimedia" }
         gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs)
         hltbDialog(item)
         if (!item.source.isSteam) steamDialog(item)

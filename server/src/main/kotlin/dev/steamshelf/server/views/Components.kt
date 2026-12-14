@@ -1,5 +1,7 @@
 package dev.steamshelf.server.views
 
+import dev.steamshelf.media.Artwork
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameRating
@@ -11,6 +13,11 @@ import kotlinx.html.FlowContent
 import kotlinx.html.div
 import kotlinx.html.img
 import kotlinx.html.span
+
+internal fun artworkUrl(source: String): String {
+    val url = source.toHttpUrlOrNull()?.takeIf(Artwork::accepts) ?: return source
+    return "/artwork/${Artwork.reference(url)}"
+}
 
 /**
  * Steam artwork: newer games use hashed asset paths, so [urls] lists candidates and app.js moves on to the
@@ -31,12 +38,12 @@ fun FlowContent.steamImage(
         }
         return
     }
-    img(src = first, alt = alt, classes = classes) {
+    img(src = artworkUrl(first), alt = alt, classes = classes) {
         if (lazy && fetchPriority != "high") attributes["loading"] = "lazy"
         if (fetchPriority != null) attributes["fetchpriority"] = fetchPriority
         attributes["decoding"] = "async"
         attributes["referrerpolicy"] = "no-referrer"
-        if (urls.size > 1) attributes["data-fallback"] = urls.drop(1).joinToString(" ")
+        if (urls.size > 1) attributes["data-fallback"] = urls.drop(1).joinToString(" ", transform = ::artworkUrl)
     }
 }
 

@@ -89,14 +89,14 @@ echo "==> Driving the dev server"
 get "$base/login"
 get "$base/manifest.webmanifest"
 get "$base/favicon.ico"
-for asset in app.css app.js htmx.min.js icon.svg icon-192.png icon-512.png; do get "$base/static/$asset"; done
+for asset in app.css app.js htmx.min.js tmdb.svg icon.svg icon-192.png icon-512.png; do get "$base/static/$asset"; done
 get -L "$base/dev/sign-in"
 post "$base/setup" --data-urlencode api_key=0123456789ABCDEF0123456789ABCDEF -d language=english -d country=US
 post "$base/sync"
 curl -sS -m 5 -b "$jar" "$base/events" >/dev/null || true
 sleep 10
 for page in / "/library/items?sort=name" "/library/items?status=never&protondb=platinum&sort=playtime" \
-    /random /settings /lists /recommendations; do
+    /random /settings /lists /recommendations /media "/media?tab=SEARCH" "/media?tab=STATS"; do
     get "$base$page"
 done
 app_id=$(curl -fsS -b "$jar" "$base/" | grep -oE '/games/[0-9]+' | head -1 | cut -d/ -f3 || true)
@@ -109,6 +109,7 @@ token=$(curl -fsS -b "$jar" -c "$jar" -X POST "$base/settings/api-token" \
 if [ -n "$token" ]; then
     get -H "Authorization: Bearer $token" "$base/api/v1/library"
     get -H "Authorization: Bearer $token" "$base/api/v1/lists"
+    get -H "Authorization: Bearer $token" "$base/api/v1/media"
 fi
 
 echo "==> Stopping the dev server so the agent writes its output"

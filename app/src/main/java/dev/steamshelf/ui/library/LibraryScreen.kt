@@ -112,6 +112,7 @@ import java.text.NumberFormat
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenGame: (Int) -> Unit,
+    onMedia: () -> Unit,
     onOpenRecommendations: () -> Unit,
     onOpenLists: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -288,6 +289,7 @@ fun LibraryScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
+            androidx.compose.material3.TextButton(onClick = onMedia) { Text("‹ Volver a OmniShelf") }
             SearchField(query, viewModel::setQuery)
             QuickFilters(
                 filter = prefs.filter,

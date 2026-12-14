@@ -1,8 +1,8 @@
 {
-  "name": "SteamShelf",
-  "short_name": "SteamShelf",
-  "description": "Your Steam library with ProtonDB ratings and HowLongToBeat times.",
-  "start_url": "/",
+  "name": "OmniShelf",
+  "short_name": "OmniShelf",
+  "description": "Tus juegos, libros, series, películas y anime en una biblioteca.",
+  "start_url": "/media",
   "scope": "/",
   "display": "standalone",
   "background_color": "#10151c",

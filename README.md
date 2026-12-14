@@ -1,9 +1,20 @@
-# SteamShelf
+# OmniShelf
 
-An Android app, and a web app you host yourself, for browsing your Steam library with **ProtonDB** ratings,
-**HowLongToBeat** times and filters that help you decide what to play next.
+OmniShelf extends SteamShelf on Android and the self-hosted web app. Track **games, movies, series,
+anime and books**, compare community reviews and critic scores, and make lists across categories.
+Android opens on the multimedia home screen. On the web, choose **Multimedia** or visit `/media`.
+The original games library, **ProtonDB** ratings and **HowLongToBeat** filters are still at `/`.
 
-## Features
+Saved covers are downloaded in the background and kept on disk on the server and on Android.
+Search previews and imported game artwork share a separate 128 MiB allowance per installation.
+Previously saved covers are filled in automatically. No configuration is needed.
+
+Open **IA y opiniones** in Settings on the web or a paired Android device to connect TMDB, Trakt and
+OpenRouter's free models. Credentials entered here are encrypted on the server. Steam and TMDB
+load Spanish and English reviews together. See [Guía de OmniShelf](OMNISHELF.md) for catalog coverage, privacy,
+recommendations and local models. Existing installs keep the Android package and server data volume.
+
+## Games
 
 - **Sign in through Steam** (OpenID, on Steam's own login page) or paste your SteamID / profile URL.
 - **Other game libraries**: import Ubisoft Connect, GOG, Epic Games, EA, Battle.net, PlayStation and
@@ -134,12 +145,12 @@ language and country are set in Settings, where the phone follows the device lan
 ### Sharing the Raspberry Pi library with the Android app
 
 You can connect the Android app to your Raspberry Pi server (over Tailscale HTTPS) so the web app and phone
-share the same library, imported platforms, game statuses and HowLongToBeat matches:
+share media progress, ratings, lists, imported platforms, game statuses and HowLongToBeat matches.
 
 1. In the web app, open **Settings → Mobile app & API** and click **Create access token**. Copy the token
    and note your server address (e.g. `https://raspberrypi.your-tailnet.ts.net`).
-2. In the Android app, either choose **SteamShelf server** on the sign-in screen, or open **Settings →
-   SteamShelf server → Connect to server** if you're already signed in.
+2. In the Android app, either choose **OmniShelf server** on the sign-in screen, or open **Settings →
+   OmniShelf server → Connect to server** if you're already signed in.
 3. Paste your server address and access token and tap **Connect**.
 
 When connecting an existing Android setup for the same Steam account, local game statuses and manual

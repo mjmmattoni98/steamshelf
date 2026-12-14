@@ -1,6 +1,7 @@
 package dev.steamshelf.server
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.steamshelf.media.*
 import dev.steamshelf.data.CacheStore
 import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.SettingsStore
@@ -63,18 +64,24 @@ class ServerContainer(
     }
 
     val steam = SteamApi(http, json)
+    private val libraryDir = File(config.dataDir, "library-cache")
+    val artwork = ArtworkStore(File(libraryDir, "artwork"), http, scope, clock = clock)
 
     val repository = LibraryRepository(
         steam = steam,
         protonDb = ProtonDbApi(http, json),
         hltb = HltbApi(http, json),
-        cache = CacheStore(File(config.dataDir, "library-cache"), json),
+        cache = CacheStore(libraryDir, json),
+        artwork = artwork,
         settings = settings,
         scope = scope,
         clock = clock,
         storeLanguage = { serverSettings.prefs.value.storeLanguage },
         storeCountry = { serverSettings.prefs.value.storeCountry },
     )
+
+    val integrations = Integrations(serverSettings, settings, config, http, clock, repository.catalog)
+    val media = MediaHub(repository, settings, integrations)
 
     val details = GameDetails(repository, scope, clock)
 

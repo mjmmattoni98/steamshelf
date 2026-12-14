@@ -44,14 +44,14 @@ fun HTML.loginPage(chrome: PageChrome, error: String?) {
     page("Sign in", chrome, "page-auth") {
         div("auth-card") {
             img(src = "/static/icon.svg", alt = "", classes = "auth-logo") { width = "64"; height = "64" }
-            h1 { +"SteamShelf" }
+            h1 { +"OmniShelf" }
             p("lead") {
-                +"Your Steam library with ProtonDB ratings, HowLongToBeat times and filters that help you pick what to play next."
+                +"Juegos, películas, series, anime y libros. Guarda tu progreso y descubre qué elegir después."
             }
             if (error != null) p("error-text") { +error }
             a(href = "/auth/steam", classes = "btn primary steam-btn") { +"Sign in through Steam" }
             p("hint") {
-                +"You sign in on Steam's own page. Steam only tells SteamShelf which account signed in; your password never reaches it."
+                +"You sign in on Steam's own page. Steam only tells OmniShelf which account signed in; your password never reaches it."
             }
         }
     }
@@ -62,9 +62,9 @@ fun HTML.notOwnerPage(chrome: PageChrome) {
     page("Not your shelf", chrome, "page-auth") {
         div("auth-card") {
             img(src = "/static/icon.svg", alt = "", classes = "auth-logo") { width = "64"; height = "64" }
-            h1 { +"This SteamShelf belongs to another Steam account" }
+            h1 { +"This OmniShelf belongs to another Steam account" }
             p("lead") {
-                +"It shows the library of the account that set it up. To use a different account, sign out of that one in SteamShelf's settings first."
+                +"It shows the library of the account that set it up. To use a different account, sign out of that one in OmniShelf's settings first."
             }
             p("hint") {
                 +"If Steam signed you in automatically with the wrong account, sign out on "
@@ -203,6 +203,10 @@ fun FlowContent.settingsContent(model: SettingsModel) {
             span { +"Library" }
         }
         h1 { +"Settings" }
+        a("/settings/integrations", classes = "btn primary") {
+            icon("sparkles")
+            +"IA y opiniones · OpenRouter, TMDB y Trakt"
+        }
 
         section("card") {
             h2 { +"Steam account" }
@@ -258,7 +262,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                 button(type = ButtonType.button, classes = "btn danger") {
                     attributes["hx-post"] = "/settings/sign-out"
                     attributes["hx-confirm"] =
-                        "Sign out? This removes your API key and all cached library data from this server, including your game statuses, ratings and hand-picked HowLongToBeat matches."
+                        "Sign out? This deletes your API key, media library, notes, lists, ratings, history, game statuses and hand-picked matches from this server."
                     +"Sign out"
                 }
             }
@@ -268,7 +272,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
             id = "mobile-sync"
             h2 { +"Mobile app & API" }
             p("hint") {
-                +"Connect the SteamShelf Android app to this server (for example over Tailscale) to share your library, game statuses, imported platforms and HowLongToBeat matches."
+                +"Connect the OmniShelf Android app to this server (for example over Tailscale) to share your library, game statuses, imported platforms and HowLongToBeat matches."
             }
             if (model.serverUrl.isNotBlank()) {
                 div("setting-line") {
@@ -481,7 +485,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
         section("card") {
             h2 { +"Appearance" }
             p("hint") {
-                +"Choose how SteamShelf looks on this browser. System follows your device theme automatically."
+                +"Choose how OmniShelf looks on this browser. System follows your device theme automatically."
             }
             div("segmented theme-control") {
                 attributes["role"] = "radiogroup"
@@ -517,8 +521,10 @@ fun FlowContent.settingsContent(model: SettingsModel) {
 
         section("card") {
             h2 { +"About" }
+            img(src = "/static/tmdb.svg", alt = "TMDB") { width = "110" }
+            p("hint") { +"This product uses the TMDB API but is not endorsed or certified by TMDB." }
             p("hint") {
-                +"SteamShelf ${model.version}. Library data from the Steam Web API, compatibility ratings from ProtonDB and completion times from HowLongToBeat. Not affiliated with Valve, ProtonDB or HowLongToBeat."
+                +"OmniShelf ${model.version}. Library data from the Steam Web API, compatibility ratings from ProtonDB and completion times from HowLongToBeat. Not affiliated with Valve, ProtonDB or HowLongToBeat."
             }
             div("actions") {
                 a(href = "https://www.protondb.com", classes = "btn ghost") {

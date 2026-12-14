@@ -111,6 +111,7 @@ import kotlin.math.roundToInt
 fun GameDetailScreen(
     viewModel: GameDetailViewModel,
     onBack: () -> Unit,
+    onOpinions: () -> Unit,
     onOpenTag: (Int) -> Unit = {},
 ) {
     val loadState by viewModel.loadState.collectAsStateWithLifecycle()
@@ -141,6 +142,7 @@ fun GameDetailScreen(
         topBar = {
             TopAppBar(
                 title = { Text(item?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                actions = { TextButton(onClick = onOpinions) { Text("Opiniones") } },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                 },

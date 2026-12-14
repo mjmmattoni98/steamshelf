@@ -28,9 +28,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,18 +44,47 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.annotation.StringRes
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.steamshelf.R
+import dev.steamshelf.SteamShelfApp
+import dev.steamshelf.media.Artwork
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonTier
 import dev.steamshelf.ui.theme.LocalDarkTheme
+
+/** Decode the same private file for library, search, game artwork and the detail screen. */
+@Composable
+fun ArtworkImage(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    onError: () -> Unit = {},
+) {
+    val app = LocalContext.current.applicationContext as? SteamShelfApp
+    val failed by rememberUpdatedState(onError)
+    key(url) {
+        val source = remember { url.toHttpUrlOrNull()?.takeIf(Artwork::accepts) }
+        var model by remember { mutableStateOf<Any?>(if (source == null || app == null) url else null) }
+        if (source != null && app != null) LaunchedEffect(app) {
+            val file = app.container.artwork.get(source)
+            if (file != null) model = file else failed()
+        }
+        if (model != null) AsyncImage(
+            model = model, contentDescription = contentDescription, modifier = modifier,
+            contentScale = contentScale, onError = { failed() },
+        )
+    }
+}
 
 /** Loads the first image that exists from [urls] (Steam's newer games use hashed asset paths). */
 @Composable
@@ -71,8 +104,8 @@ fun SteamImage(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             )
         } else {
-            AsyncImage(
-                model = url,
+            ArtworkImage(
+                url = url,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 modifier = Modifier.matchParentSize(),

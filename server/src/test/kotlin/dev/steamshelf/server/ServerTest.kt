@@ -21,6 +21,7 @@ import dev.steamshelf.data.server.SteamMatchUpdate
 import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.media.*
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
@@ -30,6 +31,7 @@ import dev.steamshelf.server.fake.FakeBackend
 import dev.steamshelf.server.fake.FakeGame
 import dev.steamshelf.server.fake.FakeOpenId
 import dev.steamshelf.server.fake.SampleLibrary
+import dev.steamshelf.server.views.artworkUrl
 import dev.steamshelf.server.views.gameContent
 import dev.steamshelf.server.views.renderFragment
 import kotlinx.html.div
@@ -43,6 +45,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -58,6 +61,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockWebServer
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,6 +83,36 @@ class ServerTest {
     private val steam = MockWebServer()
     private lateinit var container: ServerContainer
     private lateinit var heroicCache: File
+    private val providerCalls = CopyOnWriteArrayList<okhttp3.Request>()
+    private val cover = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQImWP8z8Dwn4GBgYGJAQoAHxcCAi5/y90AAAAASUVORK5CYII=")
+
+    private fun providerClient() = FakeBackend.routingClient(steam).newBuilder().apply {
+        interceptors().add(0, okhttp3.Interceptor { chain ->
+            val request = chain.request()
+            if (request.url.host == "covers.openlibrary.org") {
+                providerCalls.add(request)
+                return@Interceptor okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("art").body(cover.toResponseBody("image/png".toMediaType())).build()
+            }
+            if (request.url.host !in setOf("openrouter.ai", "api.themoviedb.org", "api.trakt.tv")) {
+                return@Interceptor chain.proceed(request)
+            }
+            providerCalls.add(request)
+            val (code, body) = when (request.url.encodedPath) {
+                "/api/v1/key" -> if (request.header("Authorization") == "Bearer test-router-private") 200 to """{"data":{"limit":0}}"""
+                    else 401 to "rejected"
+                "/api/v1/chat/completions" -> 200 to """{"choices":[{"message":{"content":"Buen ritmo [1]"}}]}"""
+                "/3/authentication" -> 200 to """{"success":true}"""
+                "/3/find/tt11280740" -> 200 to """{"tv_results":[{"id":95396}]}"""
+                "/3/tv/95396/reviews" -> 200 to """{"results":[{"content":"Beautiful shots","author":"Art"}]}"""
+                "/3/tv/95396" -> 200 to """{"reviews":{"results":[{"content":"Una serie excelente","author":"Ana"}]}}"""
+                "/genres/shows" -> 200 to """[{"name":"Drama"}]"""
+                else -> 404 to "unexpected"
+            }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(code).message("provider").body(body.toResponseBody()).build()
+        })
+    }.build()
 
     @Before
     fun setUp() {
@@ -85,7 +121,7 @@ class ServerTest {
         heroicCache = tmp.newFolder("heroic")
         container = ServerContainer(
             ServerConfig(dataDir = tmp.root, allowHttp = true, heroicCache = heroicCache),
-            httpClient = FakeBackend.routingClient(steam),
+            httpClient = providerClient(),
         )
         // HLTB lookups are paced for politeness; the tests that need HLTB search it directly.
         runBlocking { container.settings.setAutoHltb(false) }
@@ -128,6 +164,194 @@ class ServerTest {
         withTimeout(10_000) {
             while (container.repository.sync.value.running || container.repository.items.first().size < 3) delay(20)
         }
+    }
+
+    @Test
+    fun `save downloads artwork once for browser and paired phone before opening the book`() = app {
+        val web = browser()
+        val phone = browser()
+        val image = "https://covers.openlibrary.org/b/id/11481354-M.jpg"
+        val url = artworkUrl(image)
+        assertTrue(url.startsWith("/artwork/"))
+        assertEquals(HttpStatusCode.Found, web.get(url).status)
+        assertEquals(HttpStatusCode.Unauthorized, phone.get("/api/v1$url").status)
+        web.setUpOwner()
+        assertEquals(HttpStatusCode.BadRequest, web.get("/artwork/unknown").status)
+        val token = "Bearer " + container.serverSettings.generateApiToken()
+        val work = Work("ol-OL893414W", Kind.BOOK, "Dune", image = image)
+        val change = Change(Operation.SAVE, work.key, Entry(work), revision = 0)
+        val saved = phone.post("/api/v1/media/change") {
+            header(HttpHeaders.Authorization, token)
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(Change.serializer(), change))
+        }
+        assertEquals(HttpStatusCode.OK, saved.status)
+        val dir = tmp.root.resolve("library-cache/artwork")
+        withTimeout(4000) { while (dir.listFiles().orEmpty().none { it.extension == "png" }) delay(10) }
+        val shelf = phone.get("/api/v1/media") { header(HttpHeaders.Authorization, token) }
+        val etag = shelf.headers[HttpHeaders.ETag]!!
+        assertEquals(HttpStatusCode.NotModified, phone.get("/api/v1/media") {
+            header(HttpHeaders.Authorization, token); header(HttpHeaders.IfNoneMatch, etag)
+        }.status)
+        val details = web.get("/media?key=${work.key}").bodyAsText()
+        assertEquals(2, details.split("src=\"$url\"").size - 1)
+        assertTrue(web.get("/media?tab=SHELF&kind=BOOK").bodyAsText().contains(url))
+        assertFalse(details.contains("https://covers.openlibrary.org/"))
+        val art = web.get(url)
+        assertEquals("image/png", art.headers[HttpHeaders.ContentType])
+        assertTrue(art.headers[HttpHeaders.CacheControl]!!.contains("private"))
+        assertTrue(cover.contentEquals(art.bodyAsBytes()))
+        assertTrue(cover.contentEquals(phone.get("/api/v1$url") { header(HttpHeaders.Authorization, token) }.bodyAsBytes()))
+        container.repository.changeShelf(change.copy(revision = 1, entry = Entry(work, progress = 42)))
+        assertEquals(HttpStatusCode.OK, phone.get("/api/v1/media") {
+            header(HttpHeaders.Authorization, token); header(HttpHeaders.IfNoneMatch, etag)
+        }.status)
+        assertEquals(1, providerCalls.size)
+        assertEquals(null, providerCalls.single().header("Authorization"))
+        container.repository.clearAll()
+        assertFalse(dir.exists())
+    }
+
+    @Test
+    fun `web and Android manage validated server credentials without disclosing keys`() = app {
+        val web = browser()
+        val mobile = browser()
+        val route = "/settings/integrations"
+        val api = "/api/v1/integrations"
+        assertEquals(HttpStatusCode.Found, web.get(route).status)
+        assertEquals(HttpStatusCode.Unauthorized, mobile.get(api).status)
+        assertEquals(HttpStatusCode.Unauthorized, mobile.post(api).status)
+        web.setUpOwner()
+        val token = "Bearer " + container.serverSettings.generateApiToken()
+        suspend fun state(): IntegrationState {
+            val result = mobile.get(api) { header(HttpHeaders.Authorization, token) }
+            val text = result.bodyAsText()
+            assertFalse(text.contains("private"))
+            return container.json.decodeFromString(IntegrationState.serializer(), text)
+        }
+        suspend fun save(change: IntegrationEdit) = mobile.post(api) {
+            header(HttpHeaders.Authorization, token)
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(IntegrationEdit.serializer(), change))
+        }
+        val series = Work("maze-44933", Kind.SERIES, "Severance", imdb = "tt11280740")
+        container.repository.changeShelf(Change(Operation.SAVE, series.key, Entry(series, notes = "PRIVATE-NOTES"), revision = 0))
+        val detail = "/media?key=maze-44933"
+        val empty = web.get(detail).bodyAsText()
+        assertTrue(empty.contains("Conectar TMDB o Trakt"))
+        assertTrue(empty.contains("https://www.imdb.com/title/tt11280740/reviews/"))
+        assertTrue(web.get("$route?work=ol-OL893414W").bodyAsText().contains("/media?key=ol-OL893414W"))
+        assertTrue(web.get("$route?work=maze-44933").bodyAsText().contains("Volver a la ficha"))
+        assertEquals(HttpStatusCode.Forbidden, web.submitForm(route, parameters {
+            append("action", "key"); append("provider", "OPENROUTER"); append("secret", "test-router-private"); append("revision", "0")
+        }) { header(HttpHeaders.Origin, "https://example.org") }.status)
+        assertTrue(providerCalls.isEmpty())
+        val connected = web.submitForm(route, parameters {
+            append("action", "key"); append("provider", "OPENROUTER"); append("secret", "test-router-private"); append("revision", "0")
+        })
+        assertEquals(HttpStatusCode.Found, connected.status)
+        assertEquals(setOf(Integration.OPENROUTER), state().saved)
+        val rejected = save(IntegrationEdit(1, Integration.OPENROUTER, "bad-private-key"))
+        assertEquals(HttpStatusCode.UnprocessableEntity, rejected.status)
+        assertFalse(rejected.bodyAsText().contains("bad-private-key"))
+        assertEquals(1L, state().revision)
+        assertEquals(HttpStatusCode.OK, save(IntegrationEdit(1, Integration.TMDB, "test-tmdb-private")).status)
+        val fast = web.get(detail).bodyAsText()
+        assertTrue(fast.contains("Severance") && fast.contains("hx-trigger=\"load\""))
+        val html = web.get("$detail&opinions=1") { header("HX-Request", "true") }.bodyAsText()
+        assertFalse(html.contains("om-hero"))
+        assertTrue(html.contains("Una serie excelente"))
+        assertTrue(html.contains("Beautiful shots"))
+        assertTrue(web.get(detail).bodyAsText().contains("Beautiful shots"))
+        assertTrue(html.contains("Español (1)") && html.contains("Inglés (1)"))
+        val english = web.get("$detail&language=en").bodyAsText()
+        assertTrue(english.contains("Beautiful shots"))
+        assertFalse(english.contains("Una serie excelente"))
+        assertFalse(html.contains("Analizar opiniones con IA"))
+        assertTrue(providerCalls.none { it.url.encodedPath.endsWith("completions") })
+        assertEquals(HttpStatusCode.UnprocessableEntity, save(IntegrationEdit(1, Integration.TMDB, remove = true)).status)
+        assertEquals(HttpStatusCode.OK, save(IntegrationEdit(2, summaries = setOf("tmdb"))).status)
+        assertEquals(HttpStatusCode.UnprocessableEntity, save(IntegrationEdit(3, summaries = setOf("unknown"))).status)
+        val summarized = web.submitForm("/media/analyze", parameters { append("key", series.key) }).bodyAsText()
+        assertTrue(summarized.contains("Buen ritmo [1]"))
+        val completion = providerCalls.single { it.url.encodedPath.endsWith("completions") }
+        val body = okio.Buffer().apply { completion.body!!.writeTo(this) }.readUtf8()
+        assertTrue(body.contains("openrouter/free"))
+        assertTrue(body.contains("Una serie excelente"))
+        assertFalse(body.contains("PRIVATE-NOTES"))
+        assertEquals("Bearer test-router-private", completion.header("Authorization"))
+        assertTrue(providerCalls.filter { it.url.host == "api.themoviedb.org" }.all { it.header("Authorization") == "Bearer test-tmdb-private" })
+        assertEquals(HttpStatusCode.OK, save(IntegrationEdit(3, Integration.TRAKT, "test-trakt-private")).status)
+        assertEquals("test-trakt-private", providerCalls.last().header("trakt-api-key"))
+        val reloaded = Integrations(container.serverSettings, container.settings, container.config, container.http, container.clock)
+        assertEquals(state(), reloaded.status())
+        assertFalse(web.get(route).bodyAsText().contains("-private"))
+        assertFalse(mobile.get("/api/v1/library") { header(HttpHeaders.Authorization, token) }.bodyAsText().contains("-private"))
+        assertFalse(tmp.root.resolve("server.preferences_pb").readBytes().decodeToString().contains("-private"))
+        assertTrue(tmp.root.resolve("integrations.key").isFile)
+        assertEquals(HttpStatusCode.OK, save(IntegrationEdit(4, Integration.OPENROUTER, remove = true)).status)
+        assertFalse(container.integrations.lookup(Lookup()).modelAvailable)
+        assertTrue(state().summaries.isEmpty())
+        web.post("/settings/sign-out")
+        assertTrue(container.integrations.status().saved.isEmpty())
+        assertEquals(HttpStatusCode.Unauthorized, mobile.get(api) { header(HttpHeaders.Authorization, token) }.status)
+    }
+
+    @Test
+    fun `web and Android share media, list membership and progress with stale write protection`() = app {
+        val web = browser()
+        val mobile = browser()
+        assertEquals(HttpStatusCode.Found, web.get("/media").status)
+        assertEquals(HttpStatusCode.Unauthorized, mobile.get("/api/v1/media").status)
+        web.setUpOwner()
+        val bearer = "Bearer " + container.serverSettings.generateApiToken()
+        suspend fun state(): Shelf {
+            val result = mobile.get("/api/v1/media") { header(HttpHeaders.Authorization, bearer) }
+            return container.json.decodeFromString(Shelf.serializer(), result.bodyAsText())
+        }
+        suspend fun save(change: Change) = mobile.post("/api/v1/media/change") {
+            header(HttpHeaders.Authorization, bearer)
+            contentType(ContentType.Application.Json)
+            setBody(container.json.encodeToString(Change.serializer(), change))
+        }
+        assertTrue(web.get("/media").bodyAsText().contains("Qué te apetece"))
+        assertTrue(web.get("/media?tab=SEARCH&kind=GAME&q=Portal").bodyAsText().contains("owned-620"))
+        val add = web.submitForm("/media/change", parameters {
+            append("revision", "0"); append("op", "SAVE"); append("kind", "BOOK"); append("manual", "1")
+            append("title", "Dune <script>alert(1)</script>"); append("genres", "Ciencia ficción")
+        })
+        assertEquals(HttpStatusCode.Found, add.status)
+        val book = state().entries.values.single()
+        val key = book.work.key
+        val changed = Change(Operation.SAVE, key, book.copy(progress = 200, stage = Stage.ACTIVE, rating = 9.5), revision = 1)
+        assertEquals(HttpStatusCode.OK, save(changed).status)
+        assertEquals(HttpStatusCode.UnprocessableEntity, save(changed).status)
+        val html = web.get("/media?key=$key").bodyAsText()
+        assertTrue(html.contains("Página 200"))
+        assertTrue(html.contains("9.5"))
+        assertFalse(html.contains("<script>alert"))
+        assertEquals(HttpStatusCode.OK, save(Change(Operation.CREATE, name = "Next", revision = 2)).status)
+        val list = state().lists.single().id
+        for ((i, id) in listOf(key, "owned-620").withIndex()) {
+            assertEquals(HttpStatusCode.OK, save(Change(Operation.ADD, id, list = list, revision = i + 3L)).status)
+        }
+        val mixed = web.get("/media?tab=LISTS&list=$list").bodyAsText()
+        assertTrue(mixed.contains("Dune"))
+        assertTrue(mixed.contains("Portal 2"))
+        assertTrue(web.get("/media?tab=STATS").bodyAsText().contains("Página 200"))
+        assertTrue(web.get("/media?tab=SHELF&kind=BOOK").bodyAsText().contains("Dune"))
+        val snapshot = mobile.get("/api/v1/library") { header(HttpHeaders.Authorization, bearer) }
+        assertEquals(state(), container.json.decodeFromString(LibrarySnapshot.serializer(), snapshot.bodyAsText()).shelf)
+        assertEquals(HttpStatusCode.Forbidden, web.submitForm("/media/change", parameters {
+            append("revision", "5"); append("op", "REMOVE"); append("key", key)
+        }) { header(HttpHeaders.Origin, "https://example.org") }.status)
+        assertEquals(HttpStatusCode.NotFound, web.get("/media?key=missing").status)
+        assertEquals(HttpStatusCode.UnprocessableEntity, web.get("/media?kind=INVALID").status)
+        assertEquals(5L, state().revision)
+        container.repository.clearEnrichment()
+        assertEquals(5L, state().revision)
+        container.repository.clearAll()
+        assertEquals(Shelf(), state())
     }
 
     @Test
@@ -308,7 +532,7 @@ class ServerTest {
         val filtered = client.get("/?source=gog").bodyAsText()
         assertTrue(filtered.contains("Hollow Knight"))
         assertTrue(filtered.contains("Playtime unavailable"))
-        assertTrue(filtered.contains("/367520/header.jpg"))
+        assertTrue(filtered.contains(artworkUrl("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/367520/header.jpg")))
         assertTrue(filtered.contains("Verified"))
         assertFalse(filtered.contains("Alan Wake 2"))
         assertFalse(filtered.contains("/games/367520"))
@@ -824,7 +1048,7 @@ class ServerTest {
         val pickedHtml = pickRes.bodyAsText()
         assertTrue(pickedHtml.contains("Matched by you on Steam"))
         assertTrue(pickedHtml.contains("Wrong game?"))
-        assertTrue(pickedHtml.contains("/2840770/header.jpg"))
+        assertTrue(pickedHtml.contains(artworkUrl("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2840770/header.jpg")))
         assertEquals(2840770, runBlocking { container.repository.item(afop.appId)?.steamAppId })
 
         // "Not on Steam" clears the match and ProtonDB; "Auto-match" removes manual override.
@@ -841,7 +1065,7 @@ class ServerTest {
         ).bodyAsText()
         assertTrue(titledHtml.contains("Avatar: Frontiers of Pandora"))
         assertTrue(titledHtml.contains("Imported as AFOP"))
-        assertTrue(titledHtml.contains("/2840770/header.jpg"))
+        assertTrue(titledHtml.contains(artworkUrl("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2840770/header.jpg")))
         val updated = runBlocking { container.repository.item(afop.appId)!! }
         assertEquals(2840770, updated.steamAppId)
         assertEquals("Avatar: Frontiers of Pandora", updated.hltb?.name)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SteamShelf</string>
+    <string name="app_name">OmniShelf</string>
 
     <!-- Common -->
     <string name="back">Back</string>
@@ -324,7 +324,7 @@
     <string name="settings_cleared">Cleared. Ratings and times are being fetched again.</string>
     <string name="settings_about">About</string>
     <string name="settings_appearance">Appearance</string>
-    <string name="settings_appearance_hint">Choose how SteamShelf looks on this device.</string>
+    <string name="settings_appearance_hint">Choose how OmniShelf looks on this device.</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
@@ -332,16 +332,16 @@
     <string name="rec_quick_rate_more">Quick-rate more games you\'ve played (%1$d)</string>
     <string name="expand">Expand</string>
     <string name="collapse">Collapse</string>
-    <string name="settings_about_text">SteamShelf %1$s. Library data from the Steam Web API, compatibility ratings from ProtonDB and completion times from HowLongToBeat. Not affiliated with Valve, ProtonDB or HowLongToBeat.</string>
+    <string name="settings_about_text">OmniShelf %1$s. Library data from the Steam Web API, compatibility ratings from ProtonDB and completion times from HowLongToBeat. Not affiliated with Valve, ProtonDB or HowLongToBeat.</string>
     <string name="settings_link_protondb">ProtonDB</string>
     <string name="settings_link_hltb">HowLongToBeat</string>
     <string name="settings_new_key_title">New API key</string>
     <string name="settings_open_key_page">Open the Steam key page</string>
     <string name="settings_sign_out_title">Sign out?</string>
-    <string name="settings_sign_out_message">This removes your API key and all cached library data from this device.</string>
+    <string name="settings_sign_out_message">This removes your API key, library, media progress, ratings, notes and lists from this device. Standalone changes will be lost.</string>
 
     <!-- Login -->
-    <string name="login_tagline">Your Steam library with ProtonDB ratings, HowLongToBeat times and filters that help you pick what to play next.</string>
+    <string name="login_tagline">Juegos, películas, series, anime y libros. Guarda tu progreso y descubre qué elegir después.</string>
     <string name="login_step">STEP %1$d</string>
     <string name="login_step_account">Your Steam account</string>
     <string name="login_signed_in_via_steam">Signed in through Steam</string>
@@ -379,21 +379,21 @@
 
     <!-- Server sync -->
     <string name="error_server_url">Enter a valid HTTPS server address (for example https://raspberrypi.your-tailnet.ts.net).</string>
-    <string name="error_server_unauthorized">The server rejected the access token. Create a new one in SteamShelf’s web settings.</string>
-    <string name="error_server_not_found">Couldn’t find the SteamShelf API at this address. Check the URL and make sure the server is up to date.</string>
+    <string name="error_server_unauthorized">The server rejected the access token. Create a new one in OmniShelf’s web settings.</string>
+    <string name="error_server_not_found">Couldn’t find the OmniShelf API at this address. Check the URL and make sure the server is up to date.</string>
     <string name="error_server_account_mismatch">This server belongs to a different Steam account. Sign out first before connecting to it.</string>
-    <string name="error_server_invalid_response">Unexpected response from the SteamShelf server. Check the server address.</string>
-    <string name="error_server_http">SteamShelf server error (HTTP %1$s).</string>
+    <string name="error_server_invalid_response">Unexpected response from the OmniShelf server. Check the server address.</string>
+    <string name="error_server_http">OmniShelf server error (HTTP %1$s).</string>
     <string name="login_mode_steam">Steam</string>
-    <string name="login_mode_server">SteamShelf server</string>
-    <string name="login_server_title">Connect to your SteamShelf server</string>
+    <string name="login_mode_server">OmniShelf server</string>
+    <string name="login_server_title">Connect to your OmniShelf server</string>
     <string name="login_server_explanation">Share your library, statuses and HowLongToBeat matches with your Raspberry Pi or self-hosted server (for example over Tailscale). Create an access token under Settings → Mobile app &amp; API on the web app.</string>
     <string name="login_server_url_label">Server address</string>
     <string name="login_server_url_placeholder">https://raspberrypi.your-tailnet.ts.net</string>
     <string name="login_server_token_label">Access token</string>
-    <string name="login_server_privacy">Your token stays on this device and is only sent to your SteamShelf server over HTTPS.</string>
-    <string name="settings_server_title">SteamShelf server</string>
-    <string name="settings_server_disconnected_hint">Connect to your self-hosted SteamShelf server (for example over Tailscale) to share your library, game statuses, imported platforms and HowLongToBeat matches. Existing statuses and manual matches on this phone are preserved.</string>
+    <string name="login_server_privacy">Your token stays on this device and is only sent to your OmniShelf server over HTTPS.</string>
+    <string name="settings_server_title">OmniShelf server</string>
+    <string name="settings_server_disconnected_hint">Connect to your self-hosted OmniShelf server (for example over Tailscale) to share your library, game statuses, imported platforms and HowLongToBeat matches. Existing statuses and manual matches on this phone are preserved.</string>
     <string name="settings_server_connect">Connect to server</string>
     <string name="settings_server_connected_hint">Steam sync, ProtonDB, HowLongToBeat and other game libraries are managed on the server. When offline, the last downloaded library is shown.</string>
     <string name="settings_server_refresh">Refresh now</string>
@@ -401,12 +401,12 @@
     <string name="settings_server_open_web">Open web settings</string>
     <string name="settings_server_disconnect">Disconnect</string>
     <string name="settings_server_change">Change server or token</string>
-    <string name="settings_server_connected">Connected to your SteamShelf server.</string>
+    <string name="settings_server_connected">Connected to your OmniShelf server.</string>
     <string name="settings_server_disconnected">Disconnected from server.</string>
     <string name="settings_server_sync_started">Server sync started.</string>
     <string name="settings_server_disconnect_title">Disconnect from server?</string>
     <string name="settings_server_disconnect_local_message">The app will go back to syncing directly with Steam on this device.</string>
-    <string name="settings_server_disconnect_sign_out_message">This removes the server token and cached library data from this device and returns to the sign-in screen.</string>
+    <string name="settings_server_disconnect_sign_out_message">This removes the server token and local copy of your media and games. Your server keeps the shared library.</string>
     <string name="detail_save_failed">Couldn’t save change to the server. %1$s</string>
 
     <!-- Custom lists -->

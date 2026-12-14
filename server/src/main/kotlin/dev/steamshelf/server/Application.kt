@@ -1,6 +1,8 @@
 package dev.steamshelf.server
 
+import dev.steamshelf.media.Artwork
 import dev.steamshelf.server.routes.apiRoutes
+import dev.steamshelf.server.routes.mediaRoutes
 import dev.steamshelf.server.routes.gameRoutes
 import dev.steamshelf.server.routes.libraryRoutes
 import dev.steamshelf.server.routes.listRoutes
@@ -29,6 +31,8 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.header
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondFile
+import io.ktor.server.response.header
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -68,7 +72,10 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
     install(SSE)
     install(CallLogging) {
         level = Level.INFO
-        filter { call -> !call.request.path().startsWith("/static") && call.request.path() != "/health" }
+        filter { call ->
+            val path = call.request.path()
+            !path.startsWith("/static") && path != "/health" && !path.startsWith("/artwork/") && !path.startsWith("/api/v1/artwork/")
+        }
     }
     install(StatusPages) {
         exception<Throwable> { call, cause ->
@@ -119,10 +126,13 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
         authenticate(SETUP_AUTH) { setupRoutes(container, chrome) }
 
         authenticate(API_AUTH) {
+            get("/api/v1/artwork/{reference}") { call.artwork(container) }
             apiRoutes(container)
         }
 
         authenticate(OWNER_AUTH) {
+            get("/artwork/{reference}") { call.artwork(container) }
+            mediaRoutes(container, chrome)
             libraryRoutes(container, chrome)
             recommendationRoutes(container, chrome)
             listRoutes(container, chrome)
@@ -131,6 +141,19 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
             syncRoutes(container)
         }
     }
+}
+
+private suspend fun ApplicationCall.artwork(container: ServerContainer) {
+    val url = Artwork.parse(parameters["reference"].orEmpty()) ?: return respond(HttpStatusCode.BadRequest)
+    container.repository.awaitLoaded()
+    val file = container.artwork.get(url)
+    if (file == null) {
+        response.header("Cache-Control", "no-store")
+        return respond(HttpStatusCode.BadGateway)
+    }
+    response.header("Cache-Control", "private, max-age=2592000, immutable")
+    response.header("X-Content-Type-Options", "nosniff")
+    respondFile(file)
 }
 
 /** The top bar shows the account and sync status only to the signed-in owner. */

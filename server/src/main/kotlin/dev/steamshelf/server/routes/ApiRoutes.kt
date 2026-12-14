@@ -21,14 +21,17 @@ import dev.steamshelf.data.server.UpdateListRequest
 import dev.steamshelf.data.server.UserOverridesImport
 import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.media.*
 import dev.steamshelf.model.GameList
 import dev.steamshelf.server.userMessage
+import dev.steamshelf.server.owner
 import dev.steamshelf.server.ServerContainer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
+import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -53,6 +56,43 @@ fun Route.apiRoutes(container: ServerContainer) {
     val json = container.json
 
     route("/api/v1") {
+        get("/integrations") {
+            call.respondJson(json, IntegrationState.serializer(), container.integrations.status())
+        }
+        post("/integrations") {
+            val edit = call.receiveJson(json, IntegrationEdit.serializer(), SMALL_BODY_LIMIT) ?: return@post
+            try {
+                val result = container.integrations.update(call.owner().account.steamId, edit)
+                call.respondJson(json, IntegrationState.serializer(), result)
+            } catch (e: IllegalArgumentException) {
+                call.respondText(e.message.orEmpty(), status = HttpStatusCode.UnprocessableEntity)
+            }
+        }
+        get("/media") {
+            repository.awaitLoaded()
+            val shelf = repository.shelf.value
+            call.response.header("ETag", shelf.etag)
+            if (call.request.headers["If-None-Match"] == shelf.etag) call.respond(HttpStatusCode.NotModified)
+            else call.respondJson(json, Shelf.serializer(), shelf)
+        }
+        post("/media/change") {
+            val change = call.receiveJson(json, Change.serializer(), 64 * 1024L) ?: return@post
+            try {
+                repository.changeShelf(change)
+                call.respondJson(json, Shelf.serializer(), repository.shelf.value)
+            } catch (e: IllegalArgumentException) {
+                call.respondText(e.message.orEmpty(), status = HttpStatusCode.UnprocessableEntity)
+            }
+        }
+        post("/media/lookup") {
+            val query = call.receiveJson(json, Lookup.serializer(), 64 * 1024L) ?: return@post
+            try {
+                call.respondJson(json, Results.serializer(), container.integrations.lookup(query))
+            } catch (_: IllegalArgumentException) {
+                call.respond(HttpStatusCode.BadRequest)
+            }
+        }
+
         get("/library") {
             val snapshot = repository.snapshot() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable)
             call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
@@ -205,7 +245,12 @@ fun Route.apiRoutes(container: ServerContainer) {
 
         post("/overrides/merge") {
             val body = call.receiveJson(json, UserOverridesImport.serializer(), OVERRIDES_BODY_LIMIT) ?: return@post
-            if (!repository.mergeUserOverrides(body)) {
+            val merged = try {
+                repository.mergeUserOverrides(body)
+            } catch (_: IllegalArgumentException) {
+                return@post call.respond(HttpStatusCode.BadRequest)
+            }
+            if (!merged) {
                 return@post call.respond(HttpStatusCode.ServiceUnavailable)
             }
             val snapshot = repository.snapshot() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)

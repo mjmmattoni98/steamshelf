@@ -37,7 +37,7 @@ import kotlinx.html.stream.appendHTML
 import kotlinx.html.title
 import kotlinx.html.unsafe
 
-enum class NavSection { LIBRARY, RECOMMENDATIONS, LISTS, SETTINGS, OTHER }
+enum class NavSection { MEDIA, LIBRARY, RECOMMENDATIONS, LISTS, SETTINGS, OTHER }
 
 /** Shared by every page: who is signed in, the sync status for the top bar, and the asset version for cache busting. */
 data class PageChrome(
@@ -46,7 +46,7 @@ data class PageChrome(
     val assetVersion: String,
 )
 
-/** A whole page; [title] goes before " · SteamShelf" in the browser tab. */
+/** A whole page; [title] goes before " · OmniShelf" in the browser tab. */
 fun HTML.page(
     title: String?,
     chrome: PageChrome,
@@ -54,7 +54,7 @@ fun HTML.page(
     activeNav: NavSection = NavSection.OTHER,
     content: MAIN.() -> Unit,
 ) {
-    lang = "en"
+    lang = if (activeNav == NavSection.MEDIA) "es" else "en"
     head {
         meta(charset = "utf-8")
         meta(name = "viewport", content = "width=device-width, initial-scale=1, viewport-fit=cover")
@@ -68,7 +68,7 @@ fun HTML.page(
         meta(name = "theme-color", content = "#10151c") { attributes["media"] = "(prefers-color-scheme: dark)" }
         meta(name = "theme-color", content = "#f6f8fb") { attributes["media"] = "(prefers-color-scheme: light)" }
         meta(name = "htmx-config", content = """{"historyCacheSize":0,"scrollIntoViewOnBoost":false,"defaultFocusScroll":false}""")
-        title { +(title?.let { "$it · SteamShelf" } ?: "SteamShelf") }
+        title { +(title?.let { "$it · OmniShelf" } ?: "OmniShelf") }
         link(rel = "manifest", href = "/manifest.webmanifest")
         link(rel = "icon", href = "/static/icon.svg", type = "image/svg+xml")
         link(rel = "apple-touch-icon", href = "/static/icon-192.png")
@@ -78,7 +78,7 @@ fun HTML.page(
     }
     body(classes = bodyClass) {
         unsafe { +ICON_SPRITE }
-        a(href = "#main", classes = "skip-link") { +"Skip to content" }
+        a(href = "#main", classes = "skip-link") { +if (activeNav == NavSection.MEDIA) "Saltar al contenido" else "Skip to content" }
         topBar(chrome, activeNav)
         main {
             id = "main"
@@ -94,24 +94,37 @@ fun HTML.page(
 
 private fun BODY.topBar(chrome: PageChrome, activeNav: NavSection) {
     header("topbar") {
-        a(href = "/", classes = "brand") {
-            if (activeNav == NavSection.LIBRARY) attributes["aria-current"] = "page"
+        a(href = "/media", classes = "brand") {
+            if (activeNav == NavSection.MEDIA) attributes["aria-current"] = "page"
             img(src = "/static/icon.svg", alt = "") { width = "28"; height = "28" }
-            span { +"SteamShelf" }
+            span { +"OmniShelf" }
         }
         chrome.account?.let { account ->
             val sync = chrome.sync ?: SyncStatus()
             syncBar(sync)
             nav("top-actions") {
                 attributes["aria-label"] = "Account"
-                a(href = "/recommendations", classes = if (activeNav == NavSection.RECOMMENDATIONS) "icon-btn active" else "icon-btn") {
+                if (activeNav == NavSection.MEDIA) a(href = "/settings/integrations", classes = "icon-btn") {
+                    attributes["aria-label"] = "IA y opiniones"
+                    attributes["title"] = "IA y opiniones"
+                    icon("sparkles")
+                    span("nav-label") { +"IA y opiniones" }
+                }
+                a(href = if (activeNav == NavSection.MEDIA) "/" else "/media", classes = "icon-btn") {
+                    val label = if (activeNav == NavSection.MEDIA) "Juegos" else "Multimedia"
+                    attributes["aria-label"] = label
+                    attributes["title"] = label
+                    icon(if (activeNav == NavSection.MEDIA) "gamepad" else "grid")
+                    span("nav-label") { +label }
+                }
+                if (activeNav != NavSection.MEDIA) a(href = "/recommendations", classes = if (activeNav == NavSection.RECOMMENDATIONS) "icon-btn active" else "icon-btn") {
                     if (activeNav == NavSection.RECOMMENDATIONS) attributes["aria-current"] = "page"
                     attributes["title"] = "Recommendations"
                     attributes["aria-label"] = "Recommendations"
                     icon("sparkles")
                     span("nav-label") { +"For you" }
                 }
-                a(href = "/lists", classes = if (activeNav == NavSection.LISTS) "icon-btn active" else "icon-btn") {
+                if (activeNav != NavSection.MEDIA) a(href = "/lists", classes = if (activeNav == NavSection.LISTS) "icon-btn active" else "icon-btn") {
                     if (activeNav == NavSection.LISTS) attributes["aria-current"] = "page"
                     attributes["title"] = "Lists"
                     attributes["aria-label"] = "Lists"
@@ -209,6 +222,7 @@ fun FlowContent.emptyState(title: String, message: String, action: (FlowContent.
 /** Feather-style icons (MIT), stroked with currentColor so they follow the text colour. */
 private val ICON_SPRITE = """
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10m8 10V4m8 16v-7"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></symbol>
 <symbol id="i-filter" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>

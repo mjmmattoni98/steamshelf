@@ -37,7 +37,14 @@ class ServerSettings private constructor(
         val COUNTRY = stringPreferencesKey("store_country")
         val SESSIONS_VALID_AFTER = longPreferencesKey("sessions_valid_after")
         val SESSION_KEY = stringPreferencesKey("session_signing_key")
+        val INTEGRATIONS = stringPreferencesKey("media_integrations_v1")
         val API_TOKEN_HASH = stringPreferencesKey("api_token_hash")
+    }
+
+    internal suspend fun integrations(): String? = store.data.first()[Keys.INTEGRATIONS]
+
+    internal suspend fun saveIntegrations(value: String?) {
+        store.edit { if (value == null) it.remove(Keys.INTEGRATIONS) else it[Keys.INTEGRATIONS] = value }
     }
 
     suspend fun setStore(language: String, country: String) = store.edit {

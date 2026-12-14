@@ -5,6 +5,7 @@ import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.net.fetch
 import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.media.*
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
@@ -61,6 +62,7 @@ data class LibrarySnapshot(
     val customTitles: Map<Int, String> = emptyMap(),
     val ratings: Map<Int, Double> = emptyMap(),
     val lastLibrarySync: Long = 0,
+    val shelf: Shelf? = null,
 )
 
 @Serializable
@@ -158,6 +160,8 @@ data class UserOverridesImport(
     val imported: List<ImportedGameOverride> = emptyList(),
     val lists: List<ListOverride> = emptyList(),
     val ratings: Map<Int, Double> = emptyMap(),
+    val shelf: Shelf? = null,
+    val importedKeys: Map<String, ListEntryOverride> = emptyMap(),
 )
 
 object ServerUrl {
@@ -191,6 +195,35 @@ class ServerApi(
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+
+    suspend fun integrations(connection: ServerConnection, edit: IntegrationEdit? = null): IntegrationState {
+        val request = request(connection, "api/v1/integrations")
+        if (edit != null) request.post(json.encodeToString(IntegrationEdit.serializer(), edit).toRequestBody(JSON_MEDIA_TYPE))
+        return executeJson(request.build(), IntegrationState.serializer())
+    }
+
+    suspend fun changeShelf(connection: ServerConnection, change: Change): Shelf {
+        val body = json.encodeToString(Change.serializer(), change).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(request(connection, "api/v1/media/change").post(body).build(), Shelf.serializer())
+    }
+
+    suspend fun getShelf(connection: ServerConnection, local: Shelf? = null): Shelf {
+        val request = request(connection, "api/v1/media")
+        if (local != null) request.header("If-None-Match", local.etag)
+        val response = http.fetch(request.get().build())
+        if (response.code == 304 && local != null) return local
+        return decode(response, Shelf.serializer())
+    }
+
+    fun artworkRequest(connection: ServerConnection, reference: String): Request =
+        request(connection, "api/v1/artwork/$reference").header("Accept", "image/*").build()
+
+    suspend fun media(connection: ServerConnection, query: Lookup): Results {
+        val body = json.encodeToString(Lookup.serializer(), query).toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/media/lookup").post(body).build()
+        val client = if (query.analyze) http.newBuilder().readTimeout(95, java.util.concurrent.TimeUnit.SECONDS).build() else http
+        return executeJson(request, Results.serializer(), client = client)
+    }
 
     suspend fun getLibrary(connection: ServerConnection): LibrarySnapshot {
         val request = request(connection, "api/v1/library").get().build()
@@ -366,8 +399,15 @@ class ServerApi(
         request: Request,
         serializer: KSerializer<T>,
         rateLimitError: () -> Throwable = ::HltbRateLimitedException,
+        client: OkHttpClient = http,
     ): T {
-        val result = http.fetch(request)
+        return decode(client.fetch(request), serializer, rateLimitError)
+    }
+
+    private fun <T> decode(
+        result: dev.steamshelf.data.net.HttpResult, serializer: KSerializer<T>,
+        rateLimitError: () -> Throwable = ::HltbRateLimitedException,
+    ): T {
         checkStatus(result.code, result.body, rateLimitError)
         return try {
             json.decodeFromString(serializer, result.body)
