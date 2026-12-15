@@ -37,8 +37,11 @@ services:
       OMNISHELF_AI_MODEL: ${OMNISHELF_AI_MODEL:-}
       OMNISHELF_AI_KEY: ${OMNISHELF_AI_KEY:-}
       OMNISHELF_AI_SOURCES: ${OMNISHELF_AI_SOURCES:-}
+      # The container only binds host 127.0.0.1 (for local `tailscale serve`), so proxied traffic enters over
+      # Docker's bridge gateway rather than container loopback; trust X-Forwarded-* unless overridden.
+      STEAMSHELF_TRUST_PROXY: ${STEAMSHELF_TRUST_PROXY:-true}
       # Only needed if the address can't be worked out from requests (e.g. another proxy in front):
-      # STEAMSHELF_PUBLIC_URL: https://raspberrypi.your-tailnet.ts.net
+      STEAMSHELF_PUBLIC_URL: ${STEAMSHELF_PUBLIC_URL:-}
     # The native image needs about 50 MB; the limit leaves room for the JVM image as well.
     mem_limit: 384m
     logging:
