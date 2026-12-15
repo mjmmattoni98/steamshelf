@@ -631,6 +631,7 @@
     <string name="media_opinions_heading">Opiniones · %1$d</string>
     <string name="media_connect_tmdb_trakt">Conectar TMDB o Trakt</string>
     <string name="media_check_connections">Revisar conexiones</string>
+    <string name="media_connect_hardcover">Conectar Hardcover</string>
     <string name="media_read_imdb">Leer opiniones en IMDb</string>
     <string name="media_ai_privacy_reviews">Se enviarán las opiniones habilitadas y tus temas favoritos a %1$s.</string>
     <string name="media_ai_analyze">Analizar opiniones con IA</string>

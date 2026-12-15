@@ -6,7 +6,8 @@ import kotlinx.serialization.Serializable
 enum class Integration(val label: String, val credential: String, val description: String, val url: String) {
     OPENROUTER("OpenRouter", "API key", "Recomendaciones y resúmenes con openrouter/free. Solo modelos gratuitos, sujetos a disponibilidad y cuota.", "https://openrouter.ai/settings/keys"),
     TMDB("TMDB", "API Read Access Token", "Reseñas de cine y series en español e inglés. Copia el token de lectura desde los ajustes de API.", "https://www.themoviedb.org/settings/api"),
-    TRAKT("Trakt", "Client ID", "Comentarios y valoraciones de películas y series. Crea una aplicación y copia su Client ID.", "https://trakt.tv/oauth/applications");
+    TRAKT("Trakt", "Client ID", "Comentarios y valoraciones de películas y series. Crea una aplicación y copia su Client ID.", "https://trakt.tv/oauth/applications"),
+    HARDCOVER("Hardcover", "API token", "Valoraciones y reseñas de libros localizados por ISBN-13. Copia el token desde los ajustes de API de tu cuenta.", "https://hardcover.app/account/api");
 
     fun description(locale: MediaLocale): String = when (locale) {
         MediaLocale.ES -> description
@@ -14,6 +15,7 @@ enum class Integration(val label: String, val credential: String, val descriptio
             OPENROUTER -> "Recommendations and review summaries via openrouter/free. Free models only, subject to availability and quota."
             TMDB -> "Movie and TV reviews in English and Spanish. Copy the Read Access Token from your TMDB API settings."
             TRAKT -> "Movie and TV community comments and ratings. Create an app and copy its Client ID."
+            HARDCOVER -> "Book ratings and reviews matched by ISBN-13. Copy the token from your account's API settings."
         }
     }
 }

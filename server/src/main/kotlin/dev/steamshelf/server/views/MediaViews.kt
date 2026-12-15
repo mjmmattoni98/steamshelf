@@ -484,6 +484,11 @@ fun FlowContent.opinionPanel(v: View, filters: Filters, locale: MediaLocale = Me
                             }
                         }
                         p { +v.results.noReviews(w, locale) }
+                        if (v.results.needsBookReviews(w)) div("om-links") {
+                            a("$sources#hardcover", classes = "btn primary") {
+                                icon("settings"); +(if (es) "Conectar Hardcover" else "Connect Hardcover")
+                            }
+                        }
                         if (w.kind in listOf(Kind.MOVIE, Kind.SERIES) && !w.key.startsWith("manual-")) div("om-links") {
                             if (v.results.needsComments(w)) a(sources, classes = "btn primary") {
                                 icon("settings"); +(if (es) "Conectar TMDB o Trakt" else "Connect TMDB or Trakt")

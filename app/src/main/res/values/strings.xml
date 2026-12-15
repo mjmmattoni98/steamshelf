@@ -631,6 +631,7 @@
     <string name="media_opinions_heading">Reviews · %1$d</string>
     <string name="media_connect_tmdb_trakt">Connect TMDB or Trakt</string>
     <string name="media_check_connections">Check connections</string>
+    <string name="media_connect_hardcover">Connect Hardcover</string>
     <string name="media_read_imdb">Read reviews on IMDb</string>
     <string name="media_ai_privacy_reviews">Enabled review excerpts and your favorite themes will be sent to %1$s.</string>
     <string name="media_ai_analyze">Analyze reviews with AI</string>

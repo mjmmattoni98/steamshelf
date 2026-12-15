@@ -9,8 +9,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -77,6 +79,7 @@ class Integrations(
     private val environment = buildSet {
         if (base.tmdb.isNotBlank()) add(Integration.TMDB)
         if (base.trakt.isNotBlank()) add(Integration.TRAKT)
+        if (base.hardcover.isNotBlank()) add(Integration.HARDCOVER)
     }
     private val empty = SavedIntegrations("", 0, emptyMap(), emptySet())
     private var saved = empty
@@ -96,7 +99,8 @@ class Integrations(
 
     private fun activate(data: SavedIntegrations) {
         val router = data.keys[Integration.OPENROUTER]
-        var config = base.copy(tmdb = data.keys[Integration.TMDB] ?: base.tmdb, trakt = data.keys[Integration.TRAKT] ?: base.trakt)
+        var config = base.copy(tmdb = data.keys[Integration.TMDB] ?: base.tmdb, trakt = data.keys[Integration.TRAKT] ?: base.trakt,
+            hardcover = data.keys[Integration.HARDCOVER] ?: base.hardcover)
         if (router != null) {
             config = config.copy(aiUrl = "$OPENROUTER/chat/completions", aiModel = "openrouter/free",
                 aiKey = router, aiSources = data.summaries, reasoning = "")
@@ -165,6 +169,9 @@ class Integrations(
             Integration.TMDB -> request.url("https://api.themoviedb.org/3/authentication").header("Authorization", "Bearer $key")
             Integration.TRAKT -> request.url("https://api.trakt.tv/genres/shows")
                 .header("trakt-api-key", key).header("trakt-api-version", "2").header("Content-Type", "application/json")
+            Integration.HARDCOVER -> request.url("https://api.hardcover.app/v1/graphql").header("Authorization", "Bearer $key")
+                .header("User-Agent", "OmniShelf/1.8 (https://github.com/mjmmattoni98/steamshelf)")
+                .post("""{"query":"{ me { id } }"}""".toRequestBody("application/json".toMediaType()))
         }
         try {
             checker.newCall(request.build()).await().use { response ->
@@ -176,6 +183,16 @@ class Integrations(
                     Integration.OPENROUTER -> (json as? JsonObject)?.get("data") is JsonObject
                     Integration.TMDB -> (json as? JsonObject)?.get("success") == JsonPrimitive(true)
                     Integration.TRAKT -> json is JsonArray && json.isNotEmpty()
+                    // Older responses wrap the user in a list; GraphQL auth errors may still use HTTP 200.
+                    Integration.HARDCOVER -> {
+                        val data = json as? JsonObject
+                        require(data?.get("errors") == null) { "Hardcover ha rechazado la credencial. Comprueba el campo y los permisos." }
+                        when (val me = (data?.get("data") as? JsonObject)?.get("me")) {
+                            is JsonObject -> true
+                            is JsonArray -> me.isNotEmpty()
+                            else -> false
+                        }
+                    }
                 }
                 if (!valid) throw IOException()
             }

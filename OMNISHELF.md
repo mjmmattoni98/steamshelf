@@ -81,7 +81,7 @@ Añade al archivo local `.env` únicamente las variables que necesites. Docker C
 | `OMNISHELF_TMDB_TOKEN` | [TMDB](https://developer.themoviedb.org/docs/getting-started), token de lectura de la API sin el prefijo Bearer. Activa búsqueda, detalles y reseñas en español e inglés. |
 | `OMNISHELF_TRAKT_CLIENT_ID` | [Trakt](https://trakt.tv/oauth/applications), notas y comentarios de películas y series identificadas por TMDB o IMDb. |
 | `OMNISHELF_MDBLIST_KEY` | [MDBList](https://docs.mdblist.com/docs/api_usage), puntuaciones agregadas y extractos enlazados según disponibilidad y plan. |
-| `OMNISHELF_HARDCOVER_TOKEN` | [Hardcover](https://hardcover.app/account/api), valoraciones y reseñas por ISBN-13. |
+| `OMNISHELF_HARDCOVER_TOKEN` | [Hardcover](https://hardcover.app/account/api), valoraciones y reseñas por ISBN-13. También puede conectarse desde **IA y opiniones**. |
 | `OMNISHELF_TWITCH_ID`, `OMNISHELF_TWITCH_SECRET` | [IGDB](https://api-docs.igdb.com/), credenciales de aplicación Twitch. Solo funciona cuando se identifica el juego a través de su ID de Steam. |
 
 El uso de cada fuente está sujeto a sus condiciones. Los textos abreviados de [TVmaze](https://www.tvmaze.com/api) y [Wikipedia](https://es.wikipedia.org/) se atribuyen en las fichas y están sujetos a sus licencias [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) aporta datos estructurados. Data via [MDBList](https://mdblist.com/). This product uses the TMDB API but is not endorsed or certified by TMDB.

@@ -95,7 +95,7 @@ class ServerTest {
                 return@Interceptor okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
                     .code(200).message("art").body(cover.toResponseBody("image/png".toMediaType())).build()
             }
-            if (request.url.host !in setOf("openrouter.ai", "api.themoviedb.org", "api.trakt.tv", "openlibrary.org")) {
+            if (request.url.host !in setOf("openrouter.ai", "api.themoviedb.org", "api.trakt.tv", "api.hardcover.app", "openlibrary.org")) {
                 return@Interceptor chain.proceed(request)
             }
             providerCalls.add(request)
@@ -115,6 +115,11 @@ class ServerTest {
                 "/3/tv/95396/reviews" -> 200 to """{"results":[{"content":"Beautiful shots","author":"Art"}]}"""
                 "/3/tv/95396" -> 200 to """{"reviews":{"results":[{"content":"Una serie excelente","author":"Ana"}]}}"""
                 "/genres/shows" -> 200 to """[{"name":"Drama"}]"""
+                "/v1/graphql" -> when {
+                    request.header("Authorization") != "Bearer test-hardcover-private" -> 401 to """{"error":"invalid_token"}"""
+                    okio.Buffer().apply { request.body!!.writeTo(this) }.readUtf8().contains("me {") -> 200 to """{"data":{"me":[{"id":1}]}}"""
+                    else -> 200 to """{"data":{"editions":[]}}"""
+                }
                 else -> 404 to "unexpected"
             }
             okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
@@ -308,13 +313,25 @@ class ServerTest {
         assertTrue(providerCalls.filter { it.url.host == "api.themoviedb.org" }.all { it.header("Authorization") == "Bearer test-tmdb-private" })
         assertEquals(HttpStatusCode.OK, save(IntegrationEdit(3, Integration.TRAKT, "test-trakt-private")).status)
         assertEquals("test-trakt-private", providerCalls.last().header("trakt-api-key"))
+        val book = Work("ol-OL893414W", Kind.BOOK, "Dune", isbn = "9780441172719")
+        container.repository.changeShelf(Change(Operation.SAVE, book.key, Entry(book), revision = 0))
+        suspend fun bookReviews() = web.get("/media?key=${book.key}&opinions=1") {
+            header("HX-Request", "true")
+            header(HttpHeaders.AcceptLanguage, "es")
+        }.bodyAsText()
+        assertTrue(bookReviews().contains("Conectar Hardcover"))
+        assertEquals(HttpStatusCode.UnprocessableEntity, save(IntegrationEdit(4, Integration.HARDCOVER, "bad-hardcover-key")).status)
+        assertEquals(HttpStatusCode.OK, save(IntegrationEdit(4, Integration.HARDCOVER, "Bearer test-hardcover-private")).status)
+        assertTrue(Integration.HARDCOVER in state().saved)
+        assertFalse(bookReviews().contains("Conectar Hardcover"))
+        assertTrue(providerCalls.any { it.url.host == "api.hardcover.app" && okio.Buffer().apply { it.body!!.writeTo(this) }.readUtf8().contains("9780441172719") })
         val reloaded = Integrations(container.serverSettings, container.settings, container.config, container.http, container.clock)
         assertEquals(state(), reloaded.status())
         assertFalse(web.get(route).bodyAsText().contains("-private"))
         assertFalse(mobile.get("/api/v1/library") { header(HttpHeaders.Authorization, token) }.bodyAsText().contains("-private"))
         assertFalse(tmp.root.resolve("server.preferences_pb").readBytes().decodeToString().contains("-private"))
         assertTrue(tmp.root.resolve("integrations.key").isFile)
-        assertEquals(HttpStatusCode.OK, save(IntegrationEdit(4, Integration.OPENROUTER, remove = true)).status)
+        assertEquals(HttpStatusCode.OK, save(IntegrationEdit(5, Integration.OPENROUTER, remove = true)).status)
         assertFalse(container.integrations.lookup(Lookup()).modelAvailable)
         assertTrue(state().summaries.isEmpty())
         web.post("/settings/sign-out")

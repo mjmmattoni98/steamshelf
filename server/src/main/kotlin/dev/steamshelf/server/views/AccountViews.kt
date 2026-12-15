@@ -212,7 +212,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
         h1 { +"Settings" }
         a("/settings/integrations", classes = "btn primary") {
             icon("sparkles")
-            +"AI & reviews · OpenRouter, TMDB & Trakt"
+            +"AI & reviews · OpenRouter, TMDB, Trakt & Hardcover"
         }
 
         section("card") {

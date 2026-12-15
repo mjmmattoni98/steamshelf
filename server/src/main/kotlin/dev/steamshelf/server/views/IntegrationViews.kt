@@ -33,7 +33,7 @@ fun HTML.integrationPage(chrome: PageChrome, state: IntegrationState, work: Stri
             span { +message }
             if (!failed && work.isNotEmpty()) a(back, classes = "btn small") { +(if (es) "Volver a la ficha" else "Back to title") }
         }
-        val order = if (work.isBlank()) Integration.entries else listOf(Integration.TMDB, Integration.TRAKT, Integration.OPENROUTER)
+        val order = if (work.isBlank()) Integration.entries else listOf(Integration.TMDB, Integration.TRAKT, Integration.HARDCOVER, Integration.OPENROUTER)
         order.forEach { provider ->
             val saved = provider in state.saved
             val enabled = saved || provider in state.environment
@@ -113,8 +113,8 @@ fun HTML.integrationPage(chrome: PageChrome, state: IntegrationState, work: Stri
             }
         }
         p("om-subtle") {
-            +(if (es) "TVmaze aporta puntuaciones. TMDB y Trakt añaden opiniones cuando las hay. La IA no genera comentarios de usuarios."
-            else "TVmaze provides ratings. TMDB and Trakt add community reviews when available. AI does not fabricate user comments.")
+            +(if (es) "TVmaze aporta puntuaciones. TMDB, Trakt y Hardcover añaden opiniones cuando las hay. La IA no genera comentarios de usuarios."
+            else "TVmaze provides ratings. TMDB, Trakt and Hardcover add community reviews when available. AI does not fabricate user comments.")
         }
     }
 }

@@ -812,6 +812,8 @@ private fun LazyListScope.opinions(
                     Text(v.results.noReviews(work, locale))
                     if (v.results.needsComments(work)) {
                         Button(onIntegrations) { Text(stringResource(R.string.media_connect_tmdb_trakt)) }
+                    } else if (v.results.needsBookReviews(work)) {
+                        Button(onIntegrations) { Text(stringResource(R.string.media_connect_hardcover)) }
                     } else if (work.kind in listOf(Kind.MOVIE, Kind.SERIES) && !work.key.startsWith("manual-")) {
                         TextButton(onIntegrations) { Text(stringResource(R.string.media_check_connections)) }
                     }

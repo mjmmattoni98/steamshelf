@@ -125,15 +125,17 @@ data class Results(
     fun needsComments(work: Work) = work.kind in listOf(Kind.MOVIE, Kind.SERIES) &&
         !work.key.startsWith("manual-") && "TMDB" !in providers && "Trakt" !in providers && providers.isNotEmpty()
 
+    fun needsBookReviews(work: Work) = work.kind == Kind.BOOK && !work.key.startsWith("manual-") && "Hardcover" !in providers
+
     fun noReviews(work: Work, locale: MediaLocale = MediaLocale.ES): String {
         val en = locale == MediaLocale.EN
         return when {
             work.key.startsWith("manual-") ->
                 if (en) "To see reviews, search for this title in Explore."
                 else "Para ver reseñas, busca la obra en un catálogo de Explorar."
-            work.kind == Kind.BOOK && "Hardcover" !in providers ->
-                if (en) "Configure Hardcover on the server to fetch book reviews by ISBN."
-                else "Configura Hardcover en el servidor para buscar reseñas por ISBN."
+            needsBookReviews(work) ->
+                if (en) "Connect Hardcover to fetch book reviews by ISBN."
+                else "Conecta Hardcover para buscar reseñas de libros por ISBN."
             needsComments(work) ->
                 if (en) (if (work.key.startsWith("maze-")) "TVmaze provides the series rating. " else "") +
                     "Connect TMDB or Trakt to view community reviews without re-adding the title."
