@@ -5,6 +5,10 @@ import dev.steamshelf.media.Section
 import dev.steamshelf.model.GameRating
 import io.ktor.http.encodeURLParameter
 import kotlinx.html.*
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 data class TrackingDraft(
     val stage: String,
@@ -158,16 +162,7 @@ fun HTML.mediaPage(
                     }
                 }
                 Section.LISTS -> mixedLists(v, locale)
-                Section.STATS -> {
-                    div("om-metrics") {
-                        v.library.stats(locale).forEach { metric -> div { small { +metric.name }; strong { +metric.value } } }
-                    }
-                    h2 { +(if (es) "Historial de seguimiento" else "Activity history") }
-                    if (v.shelf.history.isEmpty()) p { +(if (es) "Los cambios de progreso aparecerán aquí." else "Progress updates will appear here.") }
-                    v.shelf.history.take(100).forEach {
-                        div("om-row") { small { +day(it.date) }; strong { +it.title }; span { +it.summary } }
-                    }
-                }
+                Section.STATS -> statsDashboard(v, locale)
             }
         }
         footer("om-credit") {
@@ -641,6 +636,203 @@ private fun FlowContent.reviewList(
         }.joinToString("&")
         a("/media?$qs#opiniones", classes = "btn") {
             +(if (es) "Mostrar todas las opiniones (${shown.size})" else "Show all ${shown.size} reviews")
+        }
+    }
+}
+
+private val seasonPart = Regex("^T(\\d+)$")
+
+/** History summaries are stored in Spanish; translate their progress fragments for English pages. */
+private fun activityDetail(part: String, kind: Kind, locale: MediaLocale): String {
+    if (locale == MediaLocale.ES) return part
+    val label = kind.progress
+    return when {
+        label != null && part.startsWith("$label ") -> "${kind.progressLabel(locale)} ${part.removePrefix("$label ")}"
+        kind == Kind.SERIES && seasonPart.matches(part) -> part.replaceFirst("T", "S")
+        part.endsWith("% leído") -> part.replace("% leído", "% read")
+        else -> part
+    }
+}
+
+private fun javaLocale(locale: MediaLocale): Locale = if (locale == MediaLocale.EN) Locale.ENGLISH else Locale.forLanguageTag("es")
+
+private fun percent(part: Int, total: Int): Int = if (total == 0) 0 else (part * 100.0 / total).toInt()
+
+private fun FlowContent.kpi(iconName: String, label: String, value: String, note: String?) {
+    div("om-kpi") {
+        span("om-kpi-icon") { icon(iconName) }
+        div {
+            small { +label }
+            strong { +value }
+            note?.let { span { +it } }
+        }
+    }
+}
+
+/** One 100%-stacked bar showing how [stages] split across tracking states. */
+private fun FlowContent.stageBar(stages: Map<Stage, Int>, locale: MediaLocale) {
+    val total = stages.values.sum()
+    div("om-stack") {
+        attributes["role"] = "img"
+        attributes["aria-label"] = Stage.entries.filter { (stages[it] ?: 0) > 0 }
+            .joinToString { "${it.label(locale)} ${stages[it]}" }
+        Stage.entries.forEach { stage ->
+            val n = stages[stage] ?: 0
+            if (n > 0) span("om-seg om-seg-$stage") {
+                style = "--n: $n"
+                title = "${stage.label(locale)} · $n (${percent(n, total)}%)"
+            }
+        }
+    }
+}
+
+private fun FlowContent.statsDashboard(v: View, locale: MediaLocale) {
+    val es = locale == MediaLocale.ES
+    val s = v.library.summary()
+    if (s.total == 0) {
+        emptyState(
+            if (es) "Aún no hay estadísticas" else "No stats yet",
+            if (es) "Guarda obras o sincroniza tus juegos para ver aquí tu progreso." else "Save titles or sync your games to see your progress here.",
+        )
+        return
+    }
+    val hours = s.minutes / 60
+    div("om-kpis") {
+        kpi(
+            "check-circle", if (es) "Terminadas" else "Completed", s.count(Stage.DONE).toString(),
+            if (es) "${percent(s.count(Stage.DONE), s.total)}% · ${s.count(Stage.ACTIVE)} en curso"
+            else "${percent(s.count(Stage.DONE), s.total)}% · ${s.count(Stage.ACTIVE)} in progress",
+        )
+        kpi(
+            "clock", if (es) "Horas estimadas" else "Estimated hours", "%,d".format(javaLocale(locale), hours),
+            if (hours >= 48) (if (es) "≈ ${hours / 24} días de juego y visionado" else "≈ ${hours / 24} days played & watched")
+            else (if (es) "De juego y visionado" else "Played & watched"),
+        )
+        kpi(
+            "star", if (es) "Mi nota media" else "Average rating",
+            s.averageRating?.let { "%.1f".format(javaLocale(locale), it) } ?: "—",
+            if (s.rated == 0) (if (es) "Sin valoraciones" else "No ratings yet")
+            else if (es) "${s.rated} valoraciones" else "${s.rated} ratings",
+        )
+        kpi(
+            "grid", if (es) "En biblioteca" else "In library", s.total.toString(),
+            if (es) "${s.saved} obras · ${s.ownedGames} juegos" else "${s.saved} titles · ${s.ownedGames} games",
+        )
+    }
+
+    div("om-stats") {
+        section("om-box om-panel om-kinds") {
+            div("om-panel-head") {
+                h2 { +(if (es) "Por categoría" else "By category") }
+                ul("om-legend") {
+                    Stage.entries.filter { s.count(it) > 0 }.forEach { stage ->
+                        li { span("om-swatch om-seg-$stage"); +"${stage.label(locale)} · ${s.count(stage)}" }
+                    }
+                }
+            }
+            s.kinds.forEach { k ->
+                div("om-kind") {
+                    div("om-kind-head") {
+                        span("om-dot om-${k.kind}")
+                        strong { +k.kind.label(locale) }
+                        span("om-kind-total") { +k.total.toString() }
+                        small {
+                            val done = k.stages[Stage.DONE] ?: 0
+                            +(if (es) "$done terminadas · ${percent(done, k.total)}%" else "$done completed · ${percent(done, k.total)}%")
+                        }
+                    }
+                    stageBar(k.stages, locale)
+                }
+            }
+        }
+
+        if (s.themes.isNotEmpty()) section("om-box om-panel") {
+            h2 { +(if (es) "Temas favoritos" else "Favorite themes") }
+            p("om-panel-note") { +(if (es) "Según tus notas y lo que terminas." else "Based on your ratings and what you finish.") }
+            div("om-tags") {
+                s.themes.forEachIndexed { i, theme ->
+                    a("/media?tab=SEARCH&topic=1&q=${theme.encodeURLParameter()}", classes = if (i < 3) "om-affinity" else null) {
+                        +themeLabel(theme, locale)
+                    }
+                }
+            }
+        }
+
+        if (s.monthly.isNotEmpty()) section("om-box om-panel") {
+            h2 { +(if (es) "Nota media por mes" else "Average rating by month") }
+            val fmt = DateTimeFormatter.ofPattern("MMM yy", javaLocale(locale))
+            div("om-months") {
+                attributes["role"] = "list"
+                s.monthly.forEach { m ->
+                    val label = runCatching { YearMonth.parse(m.month).format(fmt) }.getOrDefault(m.month)
+                    val value = "%.1f".format(javaLocale(locale), m.average)
+                    div("om-month") {
+                        attributes["role"] = "listitem"
+                        title = if (es) "$label · $value · ${m.count} valoraciones" else "$label · $value · ${m.count} ratings"
+                        small { +value }
+                        span("om-month-track") { span("om-month-bar") { style = "--v: ${"%.2f".format(Locale.ROOT, m.average.coerceIn(0.0, 10.0))}" } }
+                        span("om-month-label") { +label }
+                    }
+                }
+            }
+        }
+
+        if (s.topRated.isNotEmpty()) section("om-box om-panel") {
+            h2 { +(if (es) "Mejor valoradas" else "Top rated") }
+            ol("om-top") {
+                s.topRated.forEach { entry ->
+                    li {
+                        a("/media?key=${v.openKey(entry.work).encodeURLParameter()}") {
+                            span("om-dot om-${entry.work.kind}")
+                            span("om-top-title") { +entry.work.title }
+                            small { +entry.work.kind.label(locale) }
+                        }
+                        ratingPill(entry.rating)
+                    }
+                }
+            }
+        }
+    }
+
+    h2 { +(if (es) "Historial de seguimiento" else "Activity history") }
+    if (v.shelf.history.isEmpty()) {
+        p("om-panel-note") { +(if (es) "Los cambios de progreso aparecerán aquí." else "Progress updates will appear here.") }
+        return
+    }
+    val dayFmt = DateTimeFormatter.ofPattern(if (es) "EEEE, d 'de' MMMM yyyy" else "EEEE, MMMM d, yyyy", javaLocale(locale))
+    val today = LocalDate.now()
+    div("om-timeline") {
+        v.shelf.history.take(100).groupBy { day(it.date) }.forEach { (date, events) ->
+            section("om-day") {
+                val parsed = runCatching { LocalDate.parse(date) }.getOrNull()
+                h3 {
+                    +when (parsed) {
+                        today -> if (es) "Hoy" else "Today"
+                        today.minusDays(1) -> if (es) "Ayer" else "Yesterday"
+                        null -> date
+                        else -> parsed.format(dayFmt).replaceFirstChar { it.titlecase(javaLocale(locale)) }
+                    }
+                }
+                ul {
+                    events.forEach { event ->
+                        val parts = event.summary.split(" · ").filterNot { it.startsWith("★") }
+                        val stage = Stage.entries.firstOrNull { it.label == parts.firstOrNull() || it.label(MediaLocale.EN) == parts.firstOrNull() }
+                        val detail = (if (stage != null) parts.drop(1) else parts)
+                            .joinToString(" · ") { activityDetail(it, event.kind, locale) }
+                        li("om-event") {
+                            span("om-dot om-${event.kind}") { title = event.kind.label(locale) }
+                            div("om-event-main") {
+                                strong { +event.title }
+                                small { +listOf(event.kind.label(locale), detail).filter { it.isNotBlank() }.joinToString(" · ") }
+                            }
+                            div("om-event-meta") {
+                                if (stage != null) span("pill om-stage om-seg-$stage") { +stage.label(locale) }
+                                ratingPill(event.rating)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

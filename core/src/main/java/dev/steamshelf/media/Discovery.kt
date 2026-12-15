@@ -27,6 +27,25 @@ data class Pick(val work: Work, val fit: Int?, val reason: String)
 data class Group(val title: String, val picks: List<Pick>)
 data class Metric(val name: String, val value: String)
 
+/** Per-category tally of a library, split by tracking stage. */
+data class KindStats(val kind: Kind, val stages: Map<Stage, Int>) {
+    val total: Int get() = stages.values.sum()
+}
+
+/** Average of the ratings given during one calendar month (`yyyy-MM`). */
+data class MonthRating(val month: String, val average: Double, val count: Int)
+
+/** Structured view of the library used by the stats dashboard. */
+data class StatsSummary(
+    val saved: Int, val ownedGames: Int, val minutes: Long,
+    val stages: Map<Stage, Int>, val kinds: List<KindStats>,
+    val averageRating: Double?, val rated: Int,
+    val themes: List<String>, val monthly: List<MonthRating>, val topRated: List<Entry>,
+) {
+    val total: Int get() = stages.values.sum()
+    fun count(stage: Stage): Int = stages[stage] ?: 0
+}
+
 private val accents = Regex("\\p{M}+")
 internal fun plainText(value: String) = TextNormalizer.normalize(
     Normalizer.normalize(value, Normalizer.Form.NFD).replace(accents, ""),
@@ -229,16 +248,41 @@ class Discovery(val shelf: Shelf, games: List<GameItem>, tags: Map<Int, String>)
         }
     }
 
+    fun summary(): StatsSummary {
+        val all = entries.values
+        val ratings = all.mapNotNull { it.rating }
+        val monthly = shelf.history.filter { it.rating != null }.groupBy { day(it.date).take(7) }
+            .map { (month, events) -> MonthRating(month, events.mapNotNull { it.rating }.average(), events.size) }
+            .sortedBy { it.month }.takeLast(12)
+        return StatsSummary(
+            saved = shelf.entries.size,
+            ownedGames = ownedGameEntries.size,
+            minutes = watchedMinutes(all),
+            stages = Stage.entries.associateWith { stage -> all.count { it.stage == stage } },
+            kinds = Kind.entries.map { kind ->
+                KindStats(kind, Stage.entries.associateWith { stage -> all.count { it.work.kind == kind && it.stage == stage } })
+            }.filter { it.total > 0 }.sortedByDescending { it.total },
+            averageRating = ratings.takeIf { it.isNotEmpty() }?.average(),
+            rated = ratings.size,
+            themes = interests,
+            monthly = monthly,
+            topRated = all.filter { it.rating != null }
+                .sortedWith(compareByDescending<Entry> { it.rating }.thenByDescending { it.changed }).take(5),
+        )
+    }
+
+    private fun watchedMinutes(all: Collection<Entry>): Long = all.sumOf { when (it.work.kind) {
+        Kind.GAME -> it.progress.toLong()
+        Kind.MOVIE -> if (it.stage == Stage.DONE) it.work.minutes?.toLong() ?: 0L else 0L
+        Kind.ANIME, Kind.SERIES -> it.progress.toLong() * (it.work.minutes ?: 0)
+        else -> 0L
+    } }
+
     fun stats(locale: MediaLocale = MediaLocale.ES): List<Metric> {
         val saved = shelf.entries.values
         val all = entries.values
         val ratings = all.mapNotNull { it.rating }
-        val time = all.sumOf { when (it.work.kind) {
-            Kind.GAME -> it.progress.toLong()
-            Kind.MOVIE -> if (it.stage == Stage.DONE) it.work.minutes?.toLong() ?: 0L else 0L
-            Kind.ANIME, Kind.SERIES -> it.progress.toLong() * (it.work.minutes ?: 0)
-            else -> 0L
-        } }
+        val time = watchedMinutes(all)
         val en = locale == MediaLocale.EN
         return buildList {
             add(Metric(if (en) "Saved works" else "Obras guardadas", saved.size.toString()))
