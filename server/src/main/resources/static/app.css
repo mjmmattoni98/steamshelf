@@ -279,7 +279,7 @@ button { cursor: pointer; }
 
 .hint { color: var(--text-muted); font-size: 0.85rem; }
 .mono { font-family: var(--mono); letter-spacing: 0.02em; }
-#api-token-value { overflow-wrap: anywhere; user-select: all; margin-top: 4px; }
+#api-token-value { user-select: all; margin-top: 4px; }
 .token-reveal {
   padding: 12px; border-radius: var(--radius-sm);
   background: var(--surface-low); border: 1px solid var(--outline-variant);
@@ -1014,7 +1014,11 @@ dialog.dialog.htmx-request .match-list { opacity: 0.5; }
 
 .account-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .account-row > div { flex: 1; min-width: 160px; }
+#settings .btn { white-space: normal; text-align: center; }
 .setting-line { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.setting-line .mono { overflow-wrap: anywhere; }
+#mobile-sync .setting-line { flex-wrap: wrap; }
+#mobile-sync .setting-line > div { flex: 1 1 16rem; min-width: 0; }
 .change-key summary { list-style: none; display: inline-flex; }
 .change-key summary::-webkit-details-marker { display: none; }
 .change-key[open] summary { margin-bottom: 12px; }

@@ -25,6 +25,7 @@ data class SourceConfig(
     val reasoning: String = "",
     val aiUrl: String = "", val aiModel: String = "", val aiKey: String = "", val aiSources: Set<String> = emptySet(),
 ) {
+    val freeRouter get() = aiModel == "openrouter/free"
     override fun toString() = "SourceConfig(redacted)"
     companion object {
         fun from(env: Map<String, String>): SourceConfig {
@@ -200,21 +201,23 @@ class Sources(
 
     internal suspend fun request(
         url: String, vararg params: Pair<String, Any>, headers: Map<String, String> = emptyMap(),
-        body: String? = null, type: String = "application/json", model: Boolean = false,
+        body: String? = null, type: String = "application/json", modelTimeoutMs: Long? = null,
     ): JsonElement {
         val target = url.toHttpUrl().newBuilder()
         params.forEach { (key, value) -> target.addQueryParameter(key, value.toString()) }
         val builder = Request.Builder().url(target.build()).header("User-Agent", "OmniShelf/1.8 (https://github.com/mjmmattoni98/steamshelf)")
         headers.forEach { (key, value) -> builder.header(key, value) }
         if (body != null) builder.post(body.toRequestBody(type.toMediaType()))
-        val client = if (model) http.newBuilder().callTimeout(85, TimeUnit.SECONDS)
+        val client = if (modelTimeoutMs != null) http.newBuilder().callTimeout(modelTimeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(80, TimeUnit.SECONDS).build() else http
         val call = client.newCall(builder.build())
         return withContext(Dispatchers.IO) {
             call.await().use {
                 if (!it.isSuccessful) throw ProviderFailure(it.code)
                 if (it.body.source().request(3_000_001)) throw IOException("Response too large")
-                Json.parseToJsonElement(it.body.string()).also { data -> require(data is JsonObject || data is JsonArray) }
+                val text = it.body.string()
+                if (modelTimeoutMs != null && text.isBlank()) throw IncompleteAnswer(truncated = false)
+                Json.parseToJsonElement(text).also { data -> require(data is JsonObject || data is JsonArray) }
             }
         }
     }
@@ -241,7 +244,7 @@ class Sources(
         require(input.query.length <= 160 && input.interests.size <= 12 && input.interests.all { it.length <= 80 })
         val work = input.work
         work?.validate()
-        val aiProvider = if (config.aiModel == "openrouter/free") "OpenRouter" else "el modelo del servidor"
+        val aiProvider = if (config.freeRouter) "OpenRouter" else "el modelo del servidor"
         val modelAvailable = config.aiUrl.isNotBlank() && config.aiModel.isNotBlank()
         if (work == null && input.analyze) {
             require(input.candidates.size <= 16 && input.candidates.all { it.length <= 480 })
@@ -302,6 +305,9 @@ class Sources(
         action()
     } catch (e: CancellationException) {
         throw e
+    } catch (e: IncompleteAnswer) {
+        val reason = if (e.truncated) "ha agotado el límite de tokens de la respuesta" else "ha devuelto una respuesta vacía"
+        Results(warnings = listOf("$name $reason. Vuelve a intentarlo más tarde."))
     } catch (e: ProviderFailure) {
         val message = when (e.code) {
             401, 403 -> "$name ha rechazado el acceso. Revisa la clave y los permisos en Ajustes."

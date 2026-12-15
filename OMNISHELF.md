@@ -68,6 +68,8 @@ En la web abre **Ajustes → IA y opiniones** (`/settings/integrations`). En And
 
 El servidor verifica cada credencial antes de sustituir la anterior. Los cambios se aplican al guardar, sin reiniciar. Puedes comprobar su estado, sustituirla o eliminarla desde ambos dispositivos. El servidor guarda las credenciales de este formulario cifradas con AES-GCM en `server.preferences_pb` y la clave de cifrado en `integrations.key`. Protege ambos archivos y las copias del volumen. Al cerrar la sesión de propietario en el servidor se elimina la configuración guardada desde la interfaz.
 
+Si el modelo gratuito tarda demasiado, devuelve una respuesta vacía o agota los tokens antes de terminar, OmniShelf puede repetir la consulta una vez. También lo intenta de nuevo ante fallos temporales del proveedor. El segundo intento puede consumir cuota y comparte los 85 segundos de espera con el primero. Los errores de credenciales y de cuota no generan otro intento.
+
 Si existe otra configuración en el entorno, los datos introducidos en la interfaz tienen prioridad. Al quitar una clave vuelve a aplicarse el valor del entorno para ese servicio. OpenRouter tiene su propia selección de fuentes para resúmenes, vacía por defecto. Los permisos del modelo configurado en el servidor se gestionan por separado.
 
 ### Variables del servidor

@@ -40,8 +40,11 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
+import io.ktor.util.cio.ChannelWriteException
 import kotlinx.coroutines.flow.first
 import org.slf4j.event.Level
+import java.io.IOException
+import java.nio.channels.ClosedChannelException
 import java.util.Properties
 import java.util.zip.CRC32
 
@@ -66,6 +69,13 @@ object BuildInfo {
     }
 }
 
+// A navigation closes EventSource. CIO may first notice on the next heartbeat, after the route has sent headers.
+internal fun isEventDisconnect(path: String, cause: Throwable): Boolean =
+    path == "/events" && cause is ChannelWriteException && generateSequence(cause.cause) { it.cause }.any {
+        it is ClosedChannelException ||
+            (it is IOException && (it.message == "Broken pipe" || it.message == "Connection reset by peer"))
+    }
+
 /** The web app. [sessionKey] signs the session cookies. */
 fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
     install(AutoHeadResponse)
@@ -85,9 +95,12 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
     }
     install(StatusPages) {
         exception<Throwable> { call, cause ->
-            call.application.environment.log.error("Request failed: ${call.request.path()}", cause)
+            val path = call.request.path()
+            if (call.response.isCommitted && isEventDisconnect(path, cause)) return@exception
+            call.application.environment.log.error("Request failed: $path", cause)
+            if (call.response.isCommitted) return@exception
             when {
-                call.request.path().startsWith("/api/") -> {
+                path.startsWith("/api/") -> {
                     call.respondText(
                         """{"error":"Something went wrong."}""",
                         ContentType.Application.Json,

@@ -4,6 +4,9 @@ import dev.steamshelf.data.CacheStore
 import dev.steamshelf.model.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
@@ -90,6 +93,99 @@ class MediaTest {
         Response.Builder().code(200).message("OK").request(request).protocol(Protocol.HTTP_1_1)
             .body(body.toResponseBody()).build()
     }.build()
+
+    private val router = SourceConfig(
+        aiUrl = "https://openrouter.ai/api/v1/chat/completions",
+        aiModel = "openrouter/free",
+        aiSources = setOf("steam"),
+    )
+    private val guide = Lookup(query = "Aventura", analyze = true, candidates = listOf("Portal 2"))
+
+    @Test fun freeRouterRetriesTruncatedReviewOnceWithoutExposingReasoning() = runBlocking {
+        val requests = mutableListOf<String>()
+        val client = fake { request ->
+            if (request.url.host != "openrouter.ai") {
+                """{"response":{"reviews":[{"review":"Excelente","language":"spanish"}]}}"""
+            } else {
+                requests += okio.Buffer().apply { request.body!!.writeTo(this) }.readUtf8()
+                if (requests.size == 1) {
+                    """{"choices":[{"finish_reason":"length","message":{"content":"partial","reasoning":"private"}}]}"""
+                } else """{"choices":[{"finish_reason":"stop","message":{"content":"Muy buen juego [1]"}}]}"""
+            }
+        }
+        val result = Sources(client, router).lookup(Lookup(work = game, analyze = true))
+        assertTrue(result.analysis!!.endsWith("Muy buen juego [1]"))
+        assertEquals(1, result.reviews.single().citation)
+        assertTrue(result.warnings.isEmpty())
+        assertEquals(2, requests.size)
+        assertTrue(
+            requests.all {
+                it.contains("openrouter/free") && it.contains("Excelente") &&
+                    !it.contains("partial") && !it.contains("private")
+            },
+        )
+        val bodies = requests.map { Json.parseToJsonElement(it).jsonObject }
+        assertEquals(listOf(4096, 8192), bodies.map { it.getValue("max_tokens").jsonPrimitive.int })
+        assertTrue(bodies.all { it.getValue("reasoning").jsonObject.getValue("effort").jsonPrimitive.content == "none" })
+        assertEquals(4, calls.size) // Two review languages, two completions.
+    }
+
+    @Test fun freeRouterStopsAfterTwoUnusableAnswers() = runBlocking {
+        val result = Sources(
+            fake {
+                if (calls.size == 1) """{"choices":[{"message":{"content":null,"reasoning":"private"}}]}"""
+                else """{"choices":[{"finish_reason":"length","message":{"content":"not complete"}}]}"""
+            },
+            router,
+        ).lookup(guide)
+        assertNull(result.analysis)
+        assertTrue(result.warnings.single().contains("límite de tokens"))
+        assertEquals(2, calls.size)
+    }
+
+    @Test fun freeRouterRecoversFromStalledOrEmptyResponsesAndProviderOutages() = runBlocking {
+        for (failure in listOf("timeout", "empty", "unavailable")) {
+            calls.clear()
+            val result = Sources(
+                fake {
+                    if (calls.size > 1) """{"choices":[{"message":{"content":"Portal 2"}}]}"""
+                    else when (failure) {
+                        "timeout" -> throw java.net.SocketTimeoutException()
+                        "empty" -> "  "
+                        else -> """{"error":{"code":503}}"""
+                    }
+                },
+                router,
+            ).lookup(guide)
+            assertEquals("Portal 2", result.analysis)
+            assertEquals(2, calls.size)
+        }
+    }
+
+    @Test fun freeRouterDoesNotRetryQuotaOrModerationErrors() = runBlocking {
+        for (error in listOf(
+            """{"error":{"code":429,"message":"sensitive"}}""",
+            """{"choices":[{"error":{"code":401}}]}""",
+            """{"choices":[{"finish_reason":"content_filter","message":{"content":null}}]}""",
+        )) {
+            calls.clear()
+            val result = Sources(fake { error }, router).lookup(guide)
+            assertNull(result.analysis)
+            assertFalse(result.warnings.single().contains("sensitive"))
+            assertEquals(1, calls.size)
+        }
+    }
+
+    @Test fun customModelKeepsItsOwnReasoningAndTokenBudgetWithoutRetrying() = runBlocking {
+        val local = router.copy(aiUrl = "http://localhost/v1/chat/completions", aiModel = "local", reasoning = "none")
+        val result = Sources(fake { """{"choices":[{"finish_reason":"length","message":{"content":null}}]}""" }, local)
+            .lookup(guide)
+        assertNull(result.analysis)
+        val request = okio.Buffer().apply { calls.single().body!!.writeTo(this) }.readUtf8()
+        val body = Json.parseToJsonElement(request).jsonObject
+        assertEquals("none", body.getValue("reasoning_effort").jsonPrimitive.content)
+        assertEquals(1800, body.getValue("max_tokens").jsonPrimitive.int)
+    }
 
     @Test fun publicFactsSurviveRestartButExpireAndNeverCopyWorkText() = runBlocking {
         val dir = java.nio.file.Files.createTempDirectory("shelf-public-facts").toFile()
