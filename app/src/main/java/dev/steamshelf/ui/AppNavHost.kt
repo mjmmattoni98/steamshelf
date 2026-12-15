@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -88,7 +89,7 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
         composable<MediaRoute> { entry ->
             val route = entry.toRoute<MediaRoute>()
             MediaScreen(
-                vm = viewModel { MediaViewModel(container, route.key) },
+                vm = viewModel { MediaViewModel(container, route.key, createSavedStateHandle()) },
                 onBack = { nav.popBackStack() },
                 onOpen = { nav.navigate(MediaRoute(it)) },
                 onGames = { nav.navigate(LibraryRoute) },

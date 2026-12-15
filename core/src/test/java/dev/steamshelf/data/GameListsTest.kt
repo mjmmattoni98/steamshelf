@@ -258,9 +258,9 @@ class GameListsTest {
         repo.deleteList("srv-2")
         assertFalse(repo.lists.value.any { it.id == "srv-2" })
 
-        // Disconnect back to standalone removes remote negative IDs from lists.
+        // Disconnect back to standalone remaps matching remote negative IDs to their local imported game IDs.
         repo.disconnectFromServer()
-        assertEquals(listOf(10, 20, 30), repo.lists.value.single { it.id == "srv-1" }.appIds)
+        assertEquals(listOf(10, 20, localGogId, 30), repo.lists.value.single { it.id == "srv-1" }.appIds)
     }
 
     @Test

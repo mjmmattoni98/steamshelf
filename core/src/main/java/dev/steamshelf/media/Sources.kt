@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Server-only credentials. No credentials are serialized into snapshots, search results or APKs. */
@@ -42,21 +43,36 @@ data class Review(
     val author: String = "", val date: String = "", val helpful: Int = 0, val spoiler: Boolean = false,
     val rating: Double? = null, val positive: Boolean? = null, val hours: Int? = null, val citation: Int? = null,
 ) {
-    val label get() = listOfNotNull(citation?.let { "[$it]" }, source, author.ifBlank { null }, date.ifBlank { null },
-        language.takeUnless { it == "und" }?.uppercase(), hours?.let { "$it h" },
-        rating?.let { "★ $it/10" }, positive?.let { if (it) "Recomienda" else "No recomienda" },
-        helpful.takeIf { it > 0 }?.let { "$it útiles" }).joinToString(" · ")
+    val label get() = label(MediaLocale.ES)
+
+    fun label(locale: MediaLocale): String = listOfNotNull(
+        citation?.let { "[$it]" },
+        source,
+        author.ifBlank { null },
+        date.ifBlank { null },
+        language.takeUnless { it == "und" }?.uppercase(),
+        hours?.let { "$it h" },
+        rating?.let { "★ $it/10" },
+        positive?.let {
+            if (locale == MediaLocale.EN) (if (it) "Recommended" else "Not recommended")
+            else (if (it) "Recomienda" else "No recomienda")
+        },
+        helpful.takeIf { it > 0 }?.let {
+            if (locale == MediaLocale.EN) "$it helpful" else "$it útiles"
+        },
+    ).joinToString(" · ")
 }
 
-fun reviewLanguages(reviews: List<Review>) = reviews.groupingBy { it.language }.eachCount().map { (code, count) ->
-    val label = when (code) {
-        "en" -> "Inglés"
-        "es" -> "Español"
-        "und" -> "Sin identificar"
-        else -> code.uppercase()
+fun reviewLanguages(reviews: List<Review>, locale: MediaLocale = MediaLocale.ES) =
+    reviews.groupingBy { it.language }.eachCount().map { (code, count) ->
+        val label = when (code) {
+            "en" -> if (locale == MediaLocale.EN) "English" else "Inglés"
+            "es" -> if (locale == MediaLocale.EN) "Spanish" else "Español"
+            "und" -> if (locale == MediaLocale.EN) "Unspecified" else "Sin identificar"
+            else -> code.uppercase()
+        }
+        code to "$label ($count)"
     }
-    code to "$label ($count)"
-}
 
 // Round-robin across sources and languages so one busy feed cannot fill a whole summary.
 private fun List<Review>.highlights(): List<Review> {
@@ -108,17 +124,25 @@ data class Results(
     fun needsComments(work: Work) = work.kind in listOf(Kind.MOVIE, Kind.SERIES) &&
         !work.key.startsWith("manual-") && "TMDB" !in providers && "Trakt" !in providers && providers.isNotEmpty()
 
-    fun noReviews(work: Work): String {
-        val hint = when {
-            work.key.startsWith("manual-") -> "Para ver reseñas, busca la obra en un catálogo de Explorar."
-            work.kind == Kind.BOOK && "Hardcover" !in providers -> "Configura Hardcover en el servidor para buscar reseñas por ISBN."
-            needsComments(work) -> (if (work.key.startsWith("maze-")) "TVmaze aporta la nota de la serie. " else "") +
-                "Conecta TMDB o Trakt para consultar las reseñas publicadas sin volver a añadir la obra."
+    fun noReviews(work: Work, locale: MediaLocale = MediaLocale.ES): String {
+        val en = locale == MediaLocale.EN
+        return when {
+            work.key.startsWith("manual-") ->
+                if (en) "To see reviews, search for this title in Explore."
+                else "Para ver reseñas, busca la obra en un catálogo de Explorar."
+            work.kind == Kind.BOOK && "Hardcover" !in providers ->
+                if (en) "Configure Hardcover on the server to fetch book reviews by ISBN."
+                else "Configura Hardcover en el servidor para buscar reseñas por ISBN."
+            needsComments(work) ->
+                if (en) (if (work.key.startsWith("maze-")) "TVmaze provides the series rating. " else "") +
+                    "Connect TMDB or Trakt to view community reviews without re-adding the title."
+                else (if (work.key.startsWith("maze-")) "TVmaze aporta la nota de la serie. " else "") +
+                    "Conecta TMDB o Trakt para consultar las reseñas publicadas sin volver a añadir la obra."
             work.kind in listOf(Kind.MOVIE, Kind.SERIES) && providers.isNotEmpty() ->
-                "Las fuentes conectadas no han devuelto comentarios para esta obra. Puedes consultar los enlaces originales."
-            else -> "Consulta las fuentes enlazadas."
+                if (en) "Connected sources returned no reviews for this title. You can open the external links."
+                else "Las fuentes conectadas no han devuelto comentarios para esta obra. Puedes consultar los enlaces originales."
+            else -> if (en) "Check the linked external sources." else "Consulta las fuentes enlazadas."
         }
-        return hint
     }
 
     operator fun plus(other: Results) = Results(matches + other.matches, scores + other.scores,
@@ -139,34 +163,37 @@ internal fun String.clean(limit: Int = 1500) = take(limit * 3).replace(Regex("<[
 
 internal class ProviderFailure(val code: Int) : IOException("HTTP $code")
 
-internal data class Genre(val name: String, val category: String, val movie: Int, val tv: Int?)
+internal data class Genre(val name: String, val category: String, val movie: Int, val tv: Int?, val steamQueryEs: String = name)
 
 internal val genres = mapOf(
-    "Ciencia ficción" to Genre("Science fiction", "science-fiction", 878, 10765),
-    "Fantasía" to Genre("Fantasy", "fantasy", 14, 10765),
-    "Terror" to Genre("Horror", "horror", 27, null),
-    "Comedia" to Genre("Comedy", "comedy", 35, 35),
-    "Drama" to Genre("Drama", "drama", 18, 18),
-    "Misterio" to Genre("Mystery", "mystery", 9648, 9648),
-    "Crimen" to Genre("Crime", "crime", 80, 80),
-    "Acción" to Genre("Action", "action", 28, 10759),
-    "Aventura" to Genre("Adventure", "adventure", 12, 10759),
+    "Ciencia ficción" to Genre("Science fiction", "science-fiction", 878, 10765, "Ciencia ficción"),
+    "Fantasía" to Genre("Fantasy", "fantasy", 14, 10765, "Fantasía"),
+    "Terror" to Genre("Horror", "horror", 27, null, "Terror"),
+    "Comedia" to Genre("Comedy", "comedy", 35, 35, "Comedia"),
+    "Drama" to Genre("Drama", "drama", 18, 18, "Drama"),
+    "Misterio" to Genre("Mystery", "mystery", 9648, 9648, "Misterio"),
+    "Crimen" to Genre("Crime", "crime", 80, 80, "Crimen"),
+    "Acción" to Genre("Action", "action", 28, 10759, "Acción"),
+    "Aventura" to Genre("Adventure", "adventure", 12, 10759, "Aventura"),
 )
 
 class Sources(
     client: OkHttpClient, internal val config: SourceConfig = SourceConfig(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val catalog: CatalogCache? = null,
+    private val storeCountry: () -> String = { "US" },
+    private val storeLanguage: () -> String = { "english" },
 ) : MediaProvider {
     private val http = client.newBuilder().cache(null).followRedirects(false)
         .callTimeout(12, TimeUnit.SECONDS).build()
     private val steam = SteamApi(http, Json { ignoreUnknownKeys = true; coerceInputValues = true })
     private val opinions = Opinions(this, clock)
-    private data class Cached(val expires: Long, val result: Results)
-    private val cache = LinkedHashMap<String, Cached>(40, .75f, true)
-    private val locks = Array(24) { Mutex() }
+    private data class Cached(val expires: Long, val approxChars: Int, val result: Results)
+    private val cache = LinkedHashMap<String, Cached>(96, .75f, true)
+    private var cacheChars = 0
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Results>>()
     private val openLibraryLock = Mutex()
-    private var lastOpenLibrary = 0L
+    private var nextOpenLibraryAt = 0L
 
     internal suspend fun facts(key: String, load: suspend () -> CatalogFacts): CatalogFacts =
         catalog?.get(key, load) ?: load()
@@ -224,20 +251,39 @@ class Sources(
         }
         if (work == null && input.query.isBlank()) return Results(providers = enabled, modelAvailable = modelAvailable, aiProvider = aiProvider)
         val key = work?.cacheKey() ?: "search:${input.topic}:${input.kind}:${input.query.lowercase()}"
-        val result = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
-            synchronized(cache) { cache[key]?.takeIf { it.expires > clock() }?.result } ?: run {
-                val fresh = if (work == null) search(input) else opinions.fetch(work)
-                val ttl = when {
-                    fresh.warnings.isNotEmpty() -> 30_000L
-                    work == null -> 300_000L
-                    work.kind == Kind.GAME -> 600_000L
-                    else -> 3_600_000L
+        val result = synchronized(cache) { cache[key]?.takeIf { it.expires > clock() }?.result } ?: run {
+            // Coalesce concurrent requests per exact key without blocking unrelated keys on a shared stripe lock.
+            val created = CompletableDeferred<Results>()
+            val existing = inFlight.putIfAbsent(key, created)
+            if (existing != null) {
+                existing.await()
+            } else {
+                try {
+                    val fresh = if (work == null) search(input) else opinions.fetch(work)
+                    val ttl = when {
+                        fresh.warnings.isNotEmpty() -> 30_000L
+                        work == null -> 300_000L
+                        work.kind == Kind.GAME -> 600_000L
+                        else -> 3_600_000L
+                    }
+                    val chars = estimateChars(fresh)
+                    synchronized(cache) {
+                        cache.remove(key)?.let { cacheChars -= it.approxChars }
+                        cache[key] = Cached(clock() + ttl, chars, fresh)
+                        cacheChars += chars
+                        while (cache.size > MAX_CACHE_ENTRIES || (cacheChars > MAX_CACHE_CHARS && cache.size > 1)) {
+                            val oldestKey = cache.keys.first()
+                            cache.remove(oldestKey)?.let { cacheChars -= it.approxChars }
+                        }
+                    }
+                    created.complete(fresh)
+                    fresh
+                } catch (t: Throwable) {
+                    created.completeExceptionally(t)
+                    throw t
+                } finally {
+                    inFlight.remove(key, created)
                 }
-                synchronized(cache) {
-                    cache[key] = Cached(clock() + ttl, fresh)
-                    while (cache.size > 48) cache.remove(cache.keys.first())
-                }
-                fresh
             }
         }
         val eligible = result.reviews.filter { !it.spoiler && it.source.lowercase() in config.aiSources }.highlights().take(18)
@@ -276,10 +322,19 @@ class Sources(
             async {
                 attempt(kind.label) {
                     when (kind) {
-                        Kind.GAME -> Results(steam.searchStore(genre?.name ?: q, "ES", clock(), "spanish").map {
-                            val game = GameItem(OwnedGame(it.appId, it.name), it.store, null, null)
-                            game.asEntry(emptyMap()).work.copy(key = "steam-${it.appId}")
-                        })
+                        Kind.GAME -> {
+                            val lang = storeLanguage()
+                            val countryCode = storeCountry()
+                            val steamTerm = when {
+                                genre == null -> q
+                                lang.startsWith("spanish") || lang == "latam" -> genre.steamQueryEs
+                                else -> genre.name
+                            }
+                            Results(steam.searchStore(steamTerm, countryCode, clock(), lang).map {
+                                val game = GameItem(OwnedGame(it.appId, it.name), it.store, null, null)
+                                game.asEntry(emptyMap()).work.copy(key = "steam-${it.appId}")
+                            })
+                        }
                         Kind.ANIME -> Results(shows(title, kind, genre))
                         Kind.BOOK -> {
                             val query = genre?.let { "subject:\"${it.name}\"" } ?: q
@@ -296,12 +351,26 @@ class Sources(
         }.awaitAll().fold(Results(), Results::plus)
     }
 
-    private suspend fun openLibrary(path: String, vararg params: Pair<String, Any>) =
-        openLibraryLock.withLock {
-            delay((1050 - (System.currentTimeMillis() - lastOpenLibrary)).coerceAtLeast(0))
-            lastOpenLibrary = System.currentTimeMillis()
-            request("https://openlibrary.org/$path", *params).obj()
+    /** Reserves a 1 req/s spacing slot without holding the mutex across Open Library HTTP I/O. */
+    private suspend fun openLibrary(path: String, vararg params: Pair<String, Any>): JsonObject {
+        val waitMs = openLibraryLock.withLock {
+            val now = System.currentTimeMillis()
+            val slot = maxOf(now, nextOpenLibraryAt)
+            nextOpenLibraryAt = slot + 1050L
+            slot - now
         }
+        if (waitMs > 0L) delay(waitMs)
+        return request("https://openlibrary.org/$path", *params).obj()
+    }
+
+    private fun estimateChars(r: Results): Int =
+        r.reviews.sumOf { it.text.length + it.author.length + 64 } +
+            r.matches.sumOf { it.title.length + it.description.length + 128 } + 256
+
+    private companion object {
+        const val MAX_CACHE_ENTRIES = 96
+        const val MAX_CACHE_CHARS = 750_000
+    }
 
     private suspend fun books(q: String): List<Work> {
         val query = TitleQuery(q)

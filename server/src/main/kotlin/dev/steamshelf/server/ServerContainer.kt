@@ -48,6 +48,7 @@ class ServerContainer(
     val http: OkHttpClient = httpClient ?: OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .cache(Cache(File(config.dataDir, "http-cache"), 20L * 1024 * 1024))
         .build()
 
@@ -80,8 +81,17 @@ class ServerContainer(
         storeCountry = { serverSettings.prefs.value.storeCountry },
     )
 
-    val integrations = Integrations(serverSettings, settings, config, http, clock, repository.catalog)
-    val media = MediaHub(repository, settings, integrations)
+    val integrations = Integrations(
+        serverSettings,
+        settings,
+        config,
+        http,
+        clock,
+        repository.catalog,
+        storeCountry = { serverSettings.prefs.value.storeCountry },
+        storeLanguage = { serverSettings.prefs.value.storeLanguage },
+    )
+    val media = MediaHub(repository, settings, integrations, clock = clock)
 
     val details = GameDetails(repository, scope, clock)
 

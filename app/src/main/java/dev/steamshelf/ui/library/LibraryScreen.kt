@@ -289,7 +289,28 @@ fun LibraryScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
-            androidx.compose.material3.TextButton(onClick = onMedia) { Text("‹ Volver a OmniShelf") }
+            androidx.compose.material3.TextButton(onClick = onMedia) { Text(stringResource(R.string.library_back_to_omnishelf)) }
+            state.persistenceWarning?.let { warning ->
+                androidx.compose.material3.Card(
+                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        IconButton(onClick = viewModel::dismissPersistenceWarning) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.persistence_warning_dismiss))
+                        }
+                    }
+                }
+            }
             SearchField(query, viewModel::setQuery)
             QuickFilters(
                 filter = prefs.filter,

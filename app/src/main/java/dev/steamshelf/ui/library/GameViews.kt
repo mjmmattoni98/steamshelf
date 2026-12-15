@@ -123,7 +123,7 @@ fun GameRow(
             }
             IconButton(
                 onClick = onToggleHidden,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = if (item.hidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
@@ -186,7 +186,7 @@ fun GameGridCell(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(36.dp)
+                    .size(48.dp)
                     .clickable(
                         role = Role.Button,
                         onClickLabel = hideLabel,

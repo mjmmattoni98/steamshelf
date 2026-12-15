@@ -1,6 +1,7 @@
 package dev.steamshelf.server.routes
 
 import dev.steamshelf.data.LibraryImport
+import dev.steamshelf.data.SyncRequestResult
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
@@ -260,6 +261,7 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
         repository.clearAll()
         settings.clearAccount()
         container.integrations.clear()
+        container.media.invalidateProviderStatus()
         container.serverSettings.revokeApiToken()
         container.serverSettings.invalidateSessions(container.clock())
         call.sessions.clear<WebSession>()
@@ -282,8 +284,11 @@ fun Route.syncRoutes(container: ServerContainer) {
     }
 
     post("/sync/refresh") {
-        repository.sync(force = true)
-        call.response.header("HX-Trigger", hxTrigger(toast = "Refreshing your library and all ratings in the background."))
+        val toast = when (repository.requestSync(force = true)) {
+            SyncRequestResult.QUEUED -> "Sync already running — queued a full refresh to run next."
+            else -> "Refreshing your library and all ratings in the background."
+        }
+        call.response.header("HX-Trigger", hxTrigger(toast = toast))
         call.respond(HttpStatusCode.NoContent)
     }
 

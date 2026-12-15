@@ -6,6 +6,7 @@ import dev.steamshelf.data.hltb.HltbMatcher
 import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.steam.SteamMatcher
 import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.model.CustomTitle
 import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
@@ -68,8 +69,11 @@ fun HTML.gamePage(
     preserveRating: Boolean = false,
     libraryPrefs: LibraryPrefs = LibraryPrefs(),
 ) {
-    page(item.name, chrome, "page-game") {
-        a(href = "/media?key=owned-${item.appId}", classes = "btn") { +"Opiniones y listas multimedia" }
+    page(item.name, chrome, "page-game", activeNav = NavSection.LIBRARY) {
+        val es = chrome.locale == MediaLocale.ES
+        a(href = "/media?key=owned-${item.appId}", classes = "btn") {
+            +(if (es) "Opiniones y listas multimedia" else "Reviews & multimedia collections")
+        }
         gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs)
         hltbDialog(item)
         if (!item.source.isSteam) steamDialog(item)
@@ -110,7 +114,7 @@ fun FlowContent.gameContent(
             div("game-column") {
                 playtimeCard(item, now)
                 ratingCard(item, preserve = preserveRating)
-                listsCard(item, lists, knownAppIds)
+                listsCard(item, lists, knownAppIds, preserve = preserveRating)
                 hltbCard(item, loading)
             }
             val steamAppId = item.steamAppId
@@ -123,13 +127,13 @@ fun FlowContent.gameContent(
                         externalLink("https://steamdb.info/app/$steamAppId/", "SteamDB", "btn")
                     }
                     if (!item.source.isSteam) {
-                        alternativeTitleCard(item, open = item.customTitle != null || item.headerUrls.isEmpty())
+                        alternativeTitleCard(item, open = item.customTitle != null || item.headerUrls.isEmpty(), preserve = preserveRating)
                     }
                 }
             } else if (!item.source.isSteam) {
                 div("game-column") {
                     unmatchedSteamCard(item, loading)
-                    alternativeTitleCard(item, open = true)
+                    alternativeTitleCard(item, open = true, preserve = preserveRating)
                 }
             }
         }
@@ -325,7 +329,7 @@ private fun FlowContent.ratingCard(item: GameItem, preserve: Boolean = false) {
     }
 }
 
-private fun FlowContent.listsCard(item: GameItem, lists: List<GameList>, knownAppIds: Set<Int>) {
+private fun FlowContent.listsCard(item: GameItem, lists: List<GameList>, knownAppIds: Set<Int>, preserve: Boolean = false) {
     card("Lists") {
         if (lists.isNotEmpty()) {
             div("chip-list") {
@@ -386,6 +390,8 @@ private fun FlowContent.listsCard(item: GameItem, lists: List<GameList>, knownAp
             p("hint") { +"Create a custom list to keep track of the games you want to play next." }
         }
         form(action = "/games/${item.appId}/lists/new", method = FormMethod.post, classes = "inline-form") {
+            id = "lists-new-form-${item.appId}"
+            if (preserve) attributes["hx-preserve"] = "true"
             attributes["hx-post"] = "/games/${item.appId}/lists/new"
             gameTarget()
             div("list-create-row") {
@@ -558,12 +564,14 @@ private fun FlowContent.unmatchedSteamCard(item: GameItem, loading: Boolean) {
     }
 }
 
-private fun FlowContent.alternativeTitleCard(item: GameItem, open: Boolean) {
+private fun FlowContent.alternativeTitleCard(item: GameItem, open: Boolean, preserve: Boolean = false) {
     fun FlowContent.body() {
         p("hint") {
             +"Use a different title for display and automatic Steam / HowLongToBeat matching. Imported as “${item.originalName}”."
         }
         form(action = "/games/${item.appId}/title", method = FormMethod.post, classes = "inline-form") {
+            id = "alt-title-form-${item.appId}"
+            if (preserve) attributes["hx-preserve"] = "true"
             attributes["hx-post"] = "/games/${item.appId}/title"
             gameTarget()
             label("field") {

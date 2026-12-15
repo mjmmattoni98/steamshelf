@@ -64,10 +64,12 @@ object Artwork {
 /**
  * The library owns its covers. Searches and automatically imported game art share a bounded disk
  * cache: adding an already viewed work pins the same file, without another download or a copy.
+ * Pinned artwork is also capped by [pinnedBudget] using LRU eviction (re-fetched on demand if evicted).
  */
 class ArtworkStore(
     private val dir: File, client: OkHttpClient, private val scope: CoroutineScope,
     private val budget: Long = 128L * 1024 * 1024,
+    private val pinnedBudget: Long = 256L * 1024 * 1024,
     private val clock: () -> Long = System::currentTimeMillis,
     private val relay: suspend (String) -> Request? = { null },
 ) {
@@ -80,6 +82,7 @@ class ArtworkStore(
     private val retryAfter = LinkedHashMap<String, Long>()
     private var indexed = false
     private var transientBytes = 0L
+    private var pinnedBytes = 0L
     private var pinned = emptySet<String>()
     private val pending = ArrayDeque<HttpUrl>()
     private val workers = mutableSetOf<Job>()
@@ -92,7 +95,19 @@ class ArtworkStore(
             else if (file.isFile) files[file.nameWithoutExtension] = file
         }
         transientBytes = files.entries.sumOf { (key, file) -> if (key in pinned) 0L else file.length() }
+        pinnedBytes = files.entries.sumOf { (key, file) -> if (key in pinned) file.length() else 0L }
+        cleanupStaleStagingFiles()
         indexed = true
+    }
+
+    private fun cleanupStaleStagingFiles() {
+        val stagingDir = dir.parentFile?.takeIf { it.isDirectory } ?: return
+        val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+        stagingDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith(".omnishelf-art-") && f.name.endsWith(".tmp") && f.lastModified() < cutoff) {
+                f.delete()
+            }
+        }
     }
 
     private fun trim() {
@@ -100,9 +115,19 @@ class ArtworkStore(
         while (transientBytes > budget && entries.hasNext()) {
             val (key, file) = entries.next()
             if (key in pinned) continue
-            transientBytes -= file.length()
+            transientBytes = (transientBytes - file.length()).coerceAtLeast(0L)
             entries.remove()
             file.delete()
+        }
+        if (pinnedBytes > pinnedBudget) {
+            val pinnedEntries = files.iterator()
+            while (pinnedBytes > pinnedBudget && pinnedEntries.hasNext()) {
+                val (key, file) = pinnedEntries.next()
+                if (key !in pinned) continue
+                pinnedBytes = (pinnedBytes - file.length()).coerceAtLeast(0L)
+                pinnedEntries.remove()
+                file.delete()
+            }
         }
     }
 
@@ -113,8 +138,16 @@ class ArtworkStore(
         disk.withLock {
             if (indexed && pinned == urls.keys) return@withLock
             if (indexed) {
-                for (id in pinned - urls.keys) transientBytes += files[id]?.length() ?: 0L
-                for (id in urls.keys - pinned) transientBytes -= files[id]?.length() ?: 0L
+                for (id in pinned - urls.keys) {
+                    val len = files[id]?.length() ?: 0L
+                    transientBytes += len
+                    pinnedBytes = (pinnedBytes - len).coerceAtLeast(0L)
+                }
+                for (id in urls.keys - pinned) {
+                    val len = files[id]?.length() ?: 0L
+                    transientBytes = (transientBytes - len).coerceAtLeast(0L)
+                    pinnedBytes += len
+                }
             }
             pinned = urls.keys
             index()
@@ -153,6 +186,7 @@ class ArtworkStore(
             retryAfter.clear()
             pinned = emptySet()
             transientBytes = 0
+            pinnedBytes = 0
             dir.deleteRecursively()
         }
     }
@@ -175,47 +209,58 @@ class ArtworkStore(
                 }
                 if ((retryAfter[id] ?: 0) > clock()) return null
             }
-            val image = try { downloads.withPermit { download(url) } }
-                catch (_: IOException) { null }
-            disk.withLock {
-                if (start != generation) return null
-                if (image == null) {
-                    retryAfter[id] = clock() + 60_000
-                    if (retryAfter.size > 1024) retryAfter.remove(retryAfter.keys.first())
-                    return null
+            // Stream directly to a temp file outside the disk mutex to avoid buffering 4 MiB images in heap or stalling readers.
+            var staged: StagedPicture? = null
+            try {
+                staged = try {
+                    downloads.withPermit { downloadToTemp(url, id, start) }
+                } catch (_: IOException) {
+                    null
                 }
-                retryAfter.remove(id)
-                try {
-                    dir.mkdirs()
-                    val file = File(dir, "$id.${image.extension}")
-                    val tmp = File(dir, "$id.tmp")
+                disk.withLock {
+                    if (start != generation) return null
+                    if (staged == null) {
+                        retryAfter[id] = clock() + 60_000
+                        if (retryAfter.size > 1024) retryAfter.remove(retryAfter.keys.first())
+                        return null
+                    }
+                    retryAfter.remove(id)
                     try {
-                        tmp.writeBytes(image.bytes)
-                        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                    } finally { tmp.delete() }
-                    files[id] = file
-                    if (id !in pinned) transientBytes += image.bytes.size
-                    trim()
-                    file.takeIf { it.isFile }
-                } catch (_: IOException) { null }
+                        dir.mkdirs()
+                        val file = File(dir, "$id.${staged.extension}")
+                        Files.move(staged.tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        val old = files.put(id, file)
+                        val delta = staged.size - (old?.takeIf { it != file }?.length() ?: 0L)
+                        if (id in pinned) pinnedBytes = (pinnedBytes + delta).coerceAtLeast(0L)
+                        else transientBytes = (transientBytes + delta).coerceAtLeast(0L)
+                        trim()
+                        file.takeIf { it.isFile }
+                    } catch (_: IOException) {
+                        null
+                    }
+                }
+            } finally {
+                staged?.tmp?.let { if (it.exists()) it.delete() }
             }
         }
     }
 
-    private class Picture(val extension: String, val bytes: ByteArray)
+    private class StagedPicture(val extension: String, val tmp: File, val size: Long)
 
-    private suspend fun download(origin: HttpUrl): Picture? {
+    private suspend fun downloadToTemp(origin: HttpUrl, id: String, start: Long): StagedPicture? {
+        if (start != generation) return null
         // A paired phone asks its own server first. Never follow a redirect with its bearer token.
         relay(Artwork.reference(origin))?.let { request ->
             http.newCall(request).await().use { response ->
-                if (response.code != 404) return picture(response)
+                if (response.code != 404) return streamPicture(response, id, start)
             }
         }
         var url = origin
         repeat(5) {
+            if (start != generation) return null
             val request = Request.Builder().url(url).header("User-Agent", "OmniShelf/1.0 (personal media catalog)").build()
             http.newCall(request).await().use { response ->
-                if (!response.isRedirect) return picture(response)
+                if (!response.isRedirect) return streamPicture(response, id, start)
                 val next = response.header("Location")?.let(url::resolve) ?: return null
                 if (!Artwork.redirect(origin, next)) return null
                 url = next
@@ -224,20 +269,56 @@ class ArtworkStore(
         return null
     }
 
-    private fun picture(response: okhttp3.Response): Picture? {
+    private fun streamPicture(response: okhttp3.Response, id: String, start: Long): StagedPicture? {
+        if (start != generation) return null
         val body = response.body
-        if (response.code != 200 || body.contentType()?.type != "image" || body.contentLength() > MAX_BYTES ||
-            body.source().request(MAX_BYTES + 1)) return null
-        val bytes = body.bytes()
-        if (bytes.size < 24) return null
-        val extension = when {
-            bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte()
-                && bytes[bytes.lastIndex - 1] == 0xff.toByte() && bytes.last() == 0xd9.toByte() -> "jpg"
-            bytes[0] == 0x89.toByte() && bytes.decodeToString(1, 8) == "PNG\r\n\u001a\n" -> "png"
-            bytes.decodeToString(0, 4) == "RIFF" && bytes.decodeToString(8, 12) == "WEBP" -> "webp"
-            else -> return null
+        if (response.code != 200 || body.contentType()?.type != "image" || body.contentLength() > MAX_BYTES) return null
+        // Stage outside [dir] so a concurrent clear() never has its deleted directory recreated mid-download.
+        val stagingDir = dir.parentFile?.takeIf { it.isDirectory } ?: File(System.getProperty("java.io.tmpdir"))
+        val tmp = File(stagingDir, ".omnishelf-art-$id-${System.nanoTime()}.tmp")
+        var total = 0L
+        val header = ByteArray(24)
+        var headerLen = 0
+        try {
+            val buffer = ByteArray(16 * 1024)
+            body.byteStream().use { input ->
+                tmp.outputStream().use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (headerLen < header.size) {
+                            val take = minOf(read, header.size - headerLen)
+                            System.arraycopy(buffer, 0, header, headerLen, take)
+                            headerLen += take
+                        }
+                        total += read
+                        if (total > MAX_BYTES) {
+                            tmp.delete()
+                            return null
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            tmp.delete()
+            throw e
         }
-        return Picture(extension, bytes)
+        if (headerLen < 24 || total < 24) {
+            tmp.delete()
+            return null
+        }
+        val extension = when {
+            // Accept standard JPEG SOI magic (FF D8 FF); valid JPEGs may carry trailing padding after EOI.
+            header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() && header[2] == 0xff.toByte() -> "jpg"
+            header[0] == 0x89.toByte() && header.decodeToString(1, 8) == "PNG\r\n\u001a\n" -> "png"
+            header.decodeToString(0, 4) == "RIFF" && header.decodeToString(8, 12) == "WEBP" -> "webp"
+            else -> {
+                tmp.delete()
+                return null
+            }
+        }
+        return StagedPicture(extension, tmp, total)
     }
 
     private companion object {

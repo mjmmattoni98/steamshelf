@@ -7,15 +7,49 @@ import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
+enum class MediaLocale { EN, ES }
+
 @Serializable
 enum class Kind(val label: String, val progress: String?) {
     GAME("Videojuegos", "Minutos jugados"), MOVIE("Películas", null), SERIES("Series", "Episodio"),
-    ANIME("Anime", "Episodios vistos"), BOOK("Libros", "Página"),
+    ANIME("Anime", "Episodios vistos"), BOOK("Libros", "Página");
+
+    fun label(locale: MediaLocale): String = when (locale) {
+        MediaLocale.ES -> label
+        MediaLocale.EN -> when (this) {
+            GAME -> "Games"
+            MOVIE -> "Movies"
+            SERIES -> "Series"
+            ANIME -> "Anime"
+            BOOK -> "Books"
+        }
+    }
+
+    fun progressLabel(locale: MediaLocale): String? = when (locale) {
+        MediaLocale.ES -> progress
+        MediaLocale.EN -> when (this) {
+            GAME -> "Minutes played"
+            MOVIE -> null
+            SERIES -> "Episode"
+            ANIME -> "Episodes watched"
+            BOOK -> "Page"
+        }
+    }
 }
 
 @Serializable
 enum class Stage(val label: String) {
-    PENDING("Pendiente"), ACTIVE("En curso"), DONE("Terminado"), DROPPED("Abandonado"),
+    PENDING("Pendiente"), ACTIVE("En curso"), DONE("Terminado"), DROPPED("Abandonado");
+
+    fun label(locale: MediaLocale): String = when (locale) {
+        MediaLocale.ES -> label
+        MediaLocale.EN -> when (this) {
+            PENDING -> "Pending"
+            ACTIVE -> "In progress"
+            DONE -> "Completed"
+            DROPPED -> "Dropped"
+        }
+    }
 }
 
 @Serializable
@@ -23,8 +57,13 @@ data class Score(
     val source: String, val value: Double, val scale: Int,
     val votes: Int? = null, val critic: Boolean = false, val percent: Boolean = false,
 ) {
-    val label: String get() = "${java.math.BigDecimal.valueOf(value).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}" +
-        (if (percent) "%" else "/$scale") + (votes?.let { " · $it votos" } ?: "")
+    val label: String get() = label(MediaLocale.ES)
+
+    fun label(locale: MediaLocale): String {
+        val votesWord = if (locale == MediaLocale.EN) "votes" else "votos"
+        return "${java.math.BigDecimal.valueOf(value).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}" +
+            (if (percent) "%" else "/$scale") + (votes?.let { " · $it $votesWord" } ?: "")
+    }
 }
 
 /** Keys have a provider namespace. A book and its adaptations never share a tracking record. */
@@ -39,9 +78,27 @@ data class Work(
 ) {
     val gameId: Int? get() = key.takeIf { it.startsWith("owned-") }?.removePrefix("owned-")?.toIntOrNull()
     val imdbReviews: String? get() = imdb?.let { "https://www.imdb.com/title/$it/reviews/" }
-    val subtitle: String get() = listOfNotNull(kind.label, year, by.ifBlank { null },
-        minutes?.let { if (kind == Kind.GAME) "${it / 60} h aprox." else "$it min" },
-        total?.let { if (kind == Kind.BOOK) "$it págs." else "$it episodios" }).joinToString(" · ")
+    val subtitle: String get() = subtitle(MediaLocale.ES)
+
+    fun subtitle(locale: MediaLocale): String = listOfNotNull(
+        kind.label(locale),
+        year,
+        by.ifBlank { null },
+        minutes?.let {
+            if (kind == Kind.GAME) {
+                if (locale == MediaLocale.EN) "~${it / 60} h" else "${it / 60} h aprox."
+            } else {
+                "$it min"
+            }
+        },
+        total?.let {
+            if (kind == Kind.BOOK) {
+                if (locale == MediaLocale.EN) "$it pages" else "$it págs."
+            } else {
+                if (locale == MediaLocale.EN) "$it episodes" else "$it episodios"
+            }
+        },
+    ).joinToString(" · ")
 
     fun validate() {
         val pattern = when (kind) {
@@ -51,17 +108,25 @@ data class Work(
             Kind.MOVIE -> "(tmdbmovie|wiki|wikien)-[0-9]+"
             Kind.SERIES -> "(tmdbtv|maze)-[0-9]+"
         }
-        require(key.length <= 64 && key.matches(Regex("manual-[a-f0-9-]{36}|$pattern")))
-        require(language in setOf("", "es", "en"))
-        require(title.isNotBlank() && title.length <= 300 && by.length <= 300 && description.length <= 2000)
-        require(genres.size <= 16 && genres.all { it.length <= 80 })
-        require(year == null || year in -5000..3000)
-        require(listOfNotNull(minutes, total, steamId).all { it > 0 })
-        require(imdb == null || imdb.matches(Regex("tt[0-9]{5,12}")))
-        require(isbn == null || isbn.matches(Regex("[0-9]{13}")))
-        require(listOfNotNull(link, image, article).all { it.length <= 1024 && it.toHttpUrlOrNull()?.isHttps == true })
-        require(criticScore?.critic != false && score?.critic != true)
-        listOfNotNull(score, criticScore).forEach { require(it.scale in 1..100 && it.value in 0.0..it.scale.toDouble() && it.source.length <= 60) }
+        require(key.length <= 64 && key.matches(Regex("manual-[a-f0-9-]{36}|$pattern"))) { "Invalid work identifier." }
+        require(language in setOf("", "es", "en")) { "Unsupported language code." }
+        require(title.isNotBlank() && title.length <= 300) { "Title must be 1–300 characters." }
+        require(by.length <= 300) { "Creator name is too long (max 300 characters)." }
+        require(description.length <= 2000) { "Description is too long (max 2,000 characters)." }
+        require(genres.size <= 16 && genres.all { it.length <= 80 }) { "Too many or overly long genres." }
+        require(year == null || year in -5000..3000) { "Year is out of valid range." }
+        require(listOfNotNull(minutes, total, steamId).all { it > 0 }) { "Duration and count values must be positive." }
+        require(imdb == null || imdb.matches(Regex("tt[0-9]{5,12}"))) { "Invalid IMDb identifier." }
+        require(isbn == null || isbn.matches(Regex("[0-9]{13}"))) { "ISBN must be 13 digits." }
+        require(listOfNotNull(link, image, article).all { it.length <= 1024 && it.toHttpUrlOrNull()?.isHttps == true }) {
+            "External links must be valid HTTPS URLs."
+        }
+        require(criticScore?.critic != false && score?.critic != true) { "Invalid score classification." }
+        listOfNotNull(score, criticScore).forEach {
+            require(it.scale in 1..100 && it.value in 0.0..it.scale.toDouble() && it.source.length <= 60) {
+                "Score value is out of range."
+            }
+        }
     }
 }
 
@@ -73,28 +138,34 @@ data class Entry(
     val canAdvance: Boolean get() = stage in setOf(Stage.PENDING, Stage.ACTIVE) &&
         (work.kind == Kind.SERIES || work.kind == Kind.ANIME && progress < (work.total ?: Int.MAX_VALUE))
     fun advance(): Entry {
-        require(canAdvance) { "No quedan episodios pendientes." }
+        require(canAdvance) { "No remaining episodes to advance." }
         val finished = work.kind == Kind.ANIME && progress + 1 == work.total
         return copy(progress = progress + 1, stage = if (finished) Stage.DONE else Stage.ACTIVE)
     }
 
-    val summary: String get() = listOfNotNull(stage.label, when {
-        progress == 0 -> null
-        percent -> "$progress% leído"
-        work.kind == Kind.GAME -> "${progress / 60} h ${progress % 60} min"
-        work.kind == Kind.SERIES -> "T$season · E$progress"
-        else -> "${work.kind.progress} $progress" + (work.total?.let { "/$it" } ?: "")
-    }, rating?.let { "★ ${GameRating.format(it)}" }).joinToString(" · ")
+    val summary: String get() = summary(MediaLocale.ES)
+
+    fun summary(locale: MediaLocale): String = listOfNotNull(
+        stage.label(locale),
+        when {
+            progress == 0 -> null
+            percent -> if (locale == MediaLocale.EN) "$progress% read" else "$progress% leído"
+            work.kind == Kind.GAME -> "${progress / 60} h ${progress % 60} min"
+            work.kind == Kind.SERIES -> if (locale == MediaLocale.EN) "S$season · E$progress" else "T$season · E$progress"
+            else -> "${work.kind.progressLabel(locale)} $progress" + (work.total?.let { "/$it" } ?: "")
+        },
+        rating?.let { "★ ${GameRating.format(it)}" },
+    ).joinToString(" · ")
 
     fun validate() {
         work.validate()
-        require(work.gameId == null) { "Gestiona este juego desde Juegos." }
-        require(season in 1..10000 && (work.kind == Kind.SERIES || season == 1))
-        require(!percent || (work.kind == Kind.BOOK && progress in 0..100)) { "El porcentaje debe estar entre 0 y 100." }
-        require(progress in 0..10_000_000 && (work.kind != Kind.MOVIE || progress == 0))
-        if (work.kind == Kind.ANIME && work.total != null) require(progress <= work.total) { "Demasiados episodios." }
+        require(work.gameId == null) { "Manage owned games from the Games library." }
+        require(season in 1..10000 && (work.kind == Kind.SERIES || season == 1)) { "Season must be between 1 and 10,000." }
+        require(!percent || (work.kind == Kind.BOOK && progress in 0..100)) { "Percentage progress must be between 0 and 100 for books." }
+        require(progress in 0..10_000_000 && (work.kind != Kind.MOVIE || progress == 0)) { "Progress value is invalid for this media type." }
+        if (work.kind == Kind.ANIME && work.total != null) require(progress <= work.total) { "Progress exceeds total episodes (${work.total})." }
         rating?.let(GameRating::validate)
-        require(notes.length <= 2000)
+        require(notes.length <= 2000) { "Notes are too long (max 2,000 characters)." }
     }
 }
 
@@ -127,69 +198,142 @@ data class Change(
 data class Shelf(
     val entries: Map<String, Entry> = emptyMap(), val lists: List<CollectionList> = emptyList(),
     val history: List<Activity> = emptyList(), val revision: Long = 0,
+    val entryRevisions: Map<String, Long> = emptyMap(),
+    val listRevisions: Map<String, Long> = emptyMap(),
 ) {
-    val etag: String get() = "\"shelf-$revision\""
+    /** Full content fingerprint covering all mutable entries, works, lists, history, and target revisions. */
+    val etag: String get() {
+        var h = 17L
+        h = h * 31 + revision
+        h = h * 31 + entries.size
+        h = h * 31 + lists.size
+        h = h * 31 + history.size
+        for ((k, e) in entries) {
+            h = h * 31 + k.hashCode()
+            h = h * 31 + e.hashCode()
+        }
+        for (l in lists) {
+            h = h * 31 + l.hashCode()
+        }
+        for (event in history) {
+            h = h * 31 + event.hashCode()
+        }
+        h = h * 31 + entryRevisions.hashCode()
+        h = h * 31 + listRevisions.hashCode()
+        return "\"shelf-$revision-${java.lang.Long.toHexString(h)}\""
+    }
+
+    private fun checkTargetConflict(change: Change) {
+        require(change.revision in 0..revision) { "The shelf has changed. Refresh before saving." }
+        if (change.revision == revision) return
+        val hasTrackedRevs = entryRevisions.isNotEmpty() || listRevisions.isNotEmpty()
+        if (!hasTrackedRevs) {
+            require(false) { "The shelf has changed. Refresh before saving." }
+        }
+        when (change.op) {
+            Operation.SAVE, Operation.REMOVE -> {
+                val lastMod = entryRevisions[change.key] ?: 0L
+                require(lastMod <= change.revision) { "This title was updated elsewhere. Refresh before saving." }
+            }
+            Operation.CREATE -> {
+                val normalized = runCatching { GameList.normalizeName(change.name) }.getOrNull()
+                if (normalized != null) {
+                    require(lists.none { it.name.equals(normalized, ignoreCase = true) }) { "A list with that name already exists." }
+                }
+            }
+            else -> {
+                val lastMod = listRevisions[change.list] ?: 0L
+                require(lastMod <= change.revision) { "This list was updated elsewhere. Refresh before saving." }
+            }
+        }
+    }
 
     fun apply(change: Change, games: Set<String>, now: Long): Shelf {
-        require(change.revision == revision) { "La biblioteca ha cambiado. Actualiza antes de guardar." }
+        checkTargetConflict(change)
+        val nextRev = revision + 1
         val key = change.key
         val updated = when (change.op) {
             Operation.SAVE -> {
-                val entry = requireNotNull(change.entry).copy(changed = now)
+                val entry = requireNotNull(change.entry) { "Missing entry payload." }.copy(changed = now)
                 entry.validate()
-                require(entry.work.key == key && (entries[key] == null || entries[key]?.work?.kind == entry.work.kind))
-                require(entries.size < 5000 || key in entries)
+                require(entry.work.key == key && (entries[key] == null || entries[key]?.work?.kind == entry.work.kind)) {
+                    "Entry key or media category does not match."
+                }
+                require(entries.size < 5000 || key in entries) { "Shelf limit reached (5,000 works)." }
                 val event = Activity(entry.work.title, entry.work.kind, entry.summary, now, entry.rating)
-                copy(entries = entries + (key to entry), history = (listOf(event) + history).take(500))
+                copy(
+                    entries = entries + (key to entry),
+                    history = (listOf(event) + history).take(500),
+                    entryRevisions = entryRevisions + (key to nextRev),
+                )
             }
             Operation.REMOVE -> {
-                require(key in entries)
-                copy(entries = entries - key, lists = lists.map { it.copy(keys = it.keys - key) })
+                require(key in entries) { "Work is not in your shelf." }
+                val touchedLists = lists.filter { key in it.keys }.associate { it.id to nextRev }
+                copy(
+                    entries = entries - key,
+                    lists = lists.map { it.copy(keys = it.keys - key) },
+                    entryRevisions = entryRevisions + (key to nextRev),
+                    listRevisions = listRevisions + touchedLists,
+                )
             }
             Operation.CREATE -> {
-                require(lists.size < 100)
-                copy(lists = lists + CollectionList(UUID.randomUUID().toString(), newName(change.name)))
+                require(lists.size < 100) { "List limit reached (100 lists)." }
+                val created = CollectionList(UUID.randomUUID().toString(), newName(change.name))
+                copy(
+                    lists = lists + created,
+                    listRevisions = listRevisions + (created.id to nextRev),
+                )
             }
             else -> {
-                val target = requireNotNull(lists.find { it.id == change.list }) { "La lista ya no existe." }
+                val target = requireNotNull(lists.find { it.id == change.list }) { "That list no longer exists." }
                 val next = when (change.op) {
                     Operation.DELETE -> null
                     Operation.RENAME -> target.copy(name = newName(change.name, target.id))
                     Operation.ADD -> {
-                        require(key in entries || key in games) { "Guarda la obra antes de añadirla." }
-                        require(key !in target.keys && target.keys.size < 5000)
+                        require(key in entries || key in games) { "Save this title before adding it to a list." }
+                        require(key !in target.keys) { "This title is already in the list." }
+                        require(target.keys.size < 5000) { "List item limit reached (5,000 items)." }
                         target.copy(keys = target.keys + key)
                     }
                     Operation.UNLINK -> target.copy(keys = target.keys - key)
                     Operation.UP, Operation.DOWN -> {
                         val index = target.keys.indexOf(key)
                         val to = index + if (change.op == Operation.UP) -1 else 1
-                        require(index >= 0 && to in target.keys.indices)
+                        require(index >= 0 && to in target.keys.indices) { "Cannot move item further in that direction." }
                         target.copy(keys = target.keys.toMutableList().apply { add(to, removeAt(index)) })
                     }
                 }
-                copy(lists = lists.mapNotNull { if (it.id == target.id) next else it })
+                copy(
+                    lists = lists.mapNotNull { if (it.id == target.id) next else it },
+                    listRevisions = listRevisions + (target.id to nextRev),
+                )
             }
         }
-        return updated.copy(revision = revision + 1)
+        return updated.copy(revision = nextRev)
     }
 
     private fun newName(raw: String, except: String? = null): String {
         val name = GameList.normalizeName(raw)
-        require(lists.none { it.id != except && it.name.equals(name, true) }) { "Ya existe esa lista." }
+        require(lists.none { it.id != except && it.name.equals(name, true) }) { "A list with that name already exists." }
         return name
     }
 
     /** Merge a standalone phone once. Never displace the owner's progress or negative game IDs. */
     fun merge(other: Shelf, remap: (String) -> String?): Shelf {
-        require(other.entries.size <= 5000 && other.lists.size <= 100 && other.history.size <= 500)
+        require(other.entries.size <= 5000 && other.lists.size <= 100 && other.history.size <= 500) {
+            "Imported shelf exceeds size limits."
+        }
         other.history.forEach {
-            require(it.title.length <= 300 && it.summary.length <= 200)
+            require(it.title.length <= 300 && it.summary.length <= 200) { "Imported history entry is too long." }
             it.rating?.let(GameRating::validate)
         }
-        other.entries.forEach { (key, entry) -> entry.validate(); require(key == entry.work.key) }
+        other.entries.forEach { (key, entry) ->
+            entry.validate()
+            require(key == entry.work.key) { "Imported entry key mismatch." }
+        }
         val mergedEntries = other.entries + entries
-        require(mergedEntries.size <= 5000)
+        require(mergedEntries.size <= 5000) { "Merged shelf exceeds the 5,000-work limit." }
         val merged = lists.toMutableList()
         for (incoming in other.lists) {
             val name = GameList.normalizeName(incoming.name)
@@ -197,11 +341,18 @@ data class Shelf(
             val list = merged.getOrNull(index) ?: CollectionList(UUID.randomUUID().toString(), name)
             val keys = incoming.keys.mapNotNull { key -> if (key in mergedEntries) key else remap(key) }
             val value = list.copy(keys = (list.keys + keys).distinct())
-            require(value.keys.size <= 5000)
+            require(value.keys.size <= 5000) { "Merged list exceeds the 5,000-item limit." }
             if (index >= 0) merged[index] = value else merged.add(value)
         }
-        require(merged.size <= 100)
-        return copy(entries = mergedEntries, lists = merged, revision = revision + 1,
-            history = (history + other.history).distinct().sortedByDescending { it.date }.take(500))
+        require(merged.size <= 100) { "Merged shelf exceeds the 100-list limit." }
+        val nextRev = revision + 1
+        return copy(
+            entries = mergedEntries,
+            lists = merged,
+            revision = nextRev,
+            entryRevisions = entryRevisions + (other.entries.keys - entries.keys).associateWith { nextRev },
+            listRevisions = listRevisions + merged.associate { it.id to nextRev },
+            history = (history + other.history).distinct().sortedByDescending { it.date }.take(500),
+        )
     }
 }

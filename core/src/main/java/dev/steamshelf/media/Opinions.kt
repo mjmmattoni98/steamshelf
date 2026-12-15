@@ -105,7 +105,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
             val profile = author.str("steamid")?.takeIf { it.toLongOrNull() != null }
             val url = profile?.let { "https://steamcommunity.com/profiles/$it/recommended/$appId/" }
                 ?: "https://steamcommunity.com/app/$appId/reviews/"
-            Review("Steam", text.take(6000), url, when (r.str("language")) {
+            Review("Steam", text.take(MAX_REVIEW_CHARS), url, when (r.str("language")) {
                 "spanish" -> "es"
                 "english" -> "en"
                 null -> code
@@ -125,7 +125,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
             if (it.obj("relationships").obj("anime").obj("data").str("id") != id) return@mapNotNull null
             val a = it.obj("attributes")
             val text = a.str("reaction") ?: return@mapNotNull null
-            Review("Kitsu", text.take(3000), "https://kitsu.app/anime/$id", date = a.date("createdAt"),
+            Review("Kitsu", text.take(MAX_REVIEW_CHARS), "https://kitsu.app/anime/$id", date = a.date("createdAt"),
                 helpful = a.num("upVotesCount") ?: 0, spoiler = text.hasSpoilers())
         })
     }
@@ -143,7 +143,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
         val book = response.obj("data").rows("editions").firstOrNull()?.obj("book") ?: return Results()
         val rating = book.number("rating")?.let { Score("Hardcover", it, 5, book.num("ratings_count")) }
         return Results(scores = listOfNotNull(rating), reviews = book.rows("user_books").mapNotNull {
-            val text = it.str("review_raw")?.clean(6000) ?: return@mapNotNull null
+            val text = it.str("review_raw")?.clean(MAX_REVIEW_CHARS) ?: return@mapNotNull null
             Review("Hardcover", text, "https://hardcover.app/books/${book.str("slug")}/reviews",
                 author = it.obj("user").str("username").orEmpty(), date = it.date("reviewed_at"),
                 spoiler = it.bool("review_has_spoilers") || text.hasSpoilers(), rating = it.number("rating")?.times(2))
@@ -181,7 +181,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
     private fun tmdbReviews(type: String, id: Int, language: String, page: JsonObject): Results {
         return Results(reviews = page.rows("results").mapNotNull {
             val text = it.str("content") ?: return@mapNotNull null
-            Review("TMDB", text.clean(6000), it.str("url") ?: "https://www.themoviedb.org/$type/$id/reviews",
+            Review("TMDB", text.clean(MAX_REVIEW_CHARS), it.str("url") ?: "https://www.themoviedb.org/$type/$id/reviews",
                 language, it.str("author").orEmpty(), it.date("created_at"),
                 spoiler = text.hasSpoilers(), rating = it.obj("author_details").number("rating"))
         })
@@ -204,7 +204,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
                 val r = raw.obj()
                 val text = r.str("comment") ?: return@mapNotNull null
                 val language = r.str("language")?.substringBefore('-')?.lowercase()?.takeIf { it.length == 2 } ?: "und"
-                Review("Trakt", text.take(6000), "https://trakt.tv/comments/${r.num("id")}", language,
+                Review("Trakt", text.take(MAX_REVIEW_CHARS), "https://trakt.tv/comments/${r.num("id")}", language,
                     r.obj("user").str("username").orEmpty(), r.date("created_at"), r.num("likes") ?: 0,
                     r.bool("spoiler") || text.hasSpoilers(), r.number("user_rating"))
             })
@@ -313,4 +313,9 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
 
     private fun JsonObject.date(key: String) = str(key)?.take(10).orEmpty()
     private fun String.hasSpoilers() = contains("spoiler", true) || contains(">!")
+
+    private companion object {
+        // Bound cached review text length to protect the Pi's 128 MiB heap (UI already truncates at 640 chars).
+        const val MAX_REVIEW_CHARS = 2000
+    }
 }

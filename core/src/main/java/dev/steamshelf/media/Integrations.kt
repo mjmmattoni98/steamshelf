@@ -6,7 +6,16 @@ import kotlinx.serialization.Serializable
 enum class Integration(val label: String, val credential: String, val description: String, val url: String) {
     OPENROUTER("OpenRouter", "API key", "Recomendaciones y resúmenes con openrouter/free. Solo modelos gratuitos, sujetos a disponibilidad y cuota.", "https://openrouter.ai/settings/keys"),
     TMDB("TMDB", "API Read Access Token", "Reseñas de cine y series en español e inglés. Copia el token de lectura desde los ajustes de API.", "https://www.themoviedb.org/settings/api"),
-    TRAKT("Trakt", "Client ID", "Comentarios y valoraciones de películas y series. Crea una aplicación y copia su Client ID.", "https://trakt.tv/oauth/applications"),
+    TRAKT("Trakt", "Client ID", "Comentarios y valoraciones de películas y series. Crea una aplicación y copia su Client ID.", "https://trakt.tv/oauth/applications");
+
+    fun description(locale: MediaLocale): String = when (locale) {
+        MediaLocale.ES -> description
+        MediaLocale.EN -> when (this) {
+            OPENROUTER -> "Recommendations and review summaries via openrouter/free. Free models only, subject to availability and quota."
+            TMDB -> "Movie and TV reviews in English and Spanish. Copy the Read Access Token from your TMDB API settings."
+            TRAKT -> "Movie and TV community comments and ratings. Create an app and copy its Client ID."
+        }
+    }
 }
 
 val summarySources = mapOf("steam" to "Steam", "kitsu" to "Kitsu", "tmdb" to "TMDB", "trakt" to "Trakt", "hardcover" to "Hardcover")
@@ -19,10 +28,12 @@ data class IntegrationState(
     val summaries: Set<String> = emptySet(),
     val customModel: Boolean = false, val unreadable: Boolean = false,
 ) {
-    fun status(provider: Integration) = when (provider) {
-        in saved -> "Conectado"
-        in environment -> "Configurado en el servidor"
-        else -> "Sin conectar"
+    fun status(provider: Integration): String = status(provider, MediaLocale.ES)
+
+    fun status(provider: Integration, locale: MediaLocale): String = when (provider) {
+        in saved -> if (locale == MediaLocale.EN) "Connected" else "Conectado"
+        in environment -> if (locale == MediaLocale.EN) "Configured on server" else "Configurado en el servidor"
+        else -> if (locale == MediaLocale.EN) "Not connected" else "Sin conectar"
     }
 }
 

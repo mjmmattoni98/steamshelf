@@ -80,6 +80,14 @@ class HltbMatcherTest {
         assertNull(HltbMatcher.bestMatch("Wallpaper Engine", null, candidates))
     }
 
+    @Test
+    fun `sequel numbers prevent matching the wrong installment`() {
+        assertNull(HltbMatcher.bestMatch("Dark Souls II", 2014, listOf(hltb(20, "Dark Souls III", year = 2016))))
+        assertNull(HltbMatcher.bestMatch("Portal 2", 2011, listOf(hltb(21, "Portal", year = 2007))))
+        assertNull(HltbMatcher.bestMatch("The Witcher 3", 2015, listOf(hltb(22, "The Witcher 2", year = 2011))))
+        assertEquals(23, HltbMatcher.bestMatch("Dark Souls III", 2016, listOf(hltb(23, "Dark Souls 3", year = 2016)))?.first?.id)
+    }
+
     private fun hltb(id: Int, name: String, type: String = "game", year: Int = 0) =
         HltbGame(id = id, name = name, type = type, releaseYear = year, main = 3600)
 }

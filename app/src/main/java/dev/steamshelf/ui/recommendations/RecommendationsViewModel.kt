@@ -13,12 +13,14 @@ import dev.steamshelf.model.RecommendationResult
 import dev.steamshelf.ui.common.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -35,6 +37,7 @@ data class RecommendationsUiState(
     val hasFamilyGames: Boolean = false,
 )
 
+@OptIn(FlowPreview::class)
 class RecommendationsViewModel(
     private val repository: LibraryRepository,
 ) : ViewModel() {
@@ -52,7 +55,7 @@ class RecommendationsViewModel(
         repository.loaded,
     ) { items, tagNames, lists, loaded ->
         RepoInput(items, tagNames, lists, loaded)
-    }
+    }.debounce { if (repository.sync.value.running) 500L else 0L }
 
     val state: StateFlow<RecommendationsUiState> = combine(repoData, _options) { data, options ->
         if (!data.loaded) {

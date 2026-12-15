@@ -1,21 +1,27 @@
 package dev.steamshelf.ui.media
 
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
-import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,136 +29,322 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import dev.steamshelf.ui.common.ArtworkImage
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.steamshelf.R
 import dev.steamshelf.media.*
 import dev.steamshelf.model.GameRating
+import dev.steamshelf.model.SyncStatus
+import dev.steamshelf.ui.common.ArtworkImage
+import dev.steamshelf.ui.common.labelRes
+import dev.steamshelf.ui.common.message
 
 private val gap = Arrangement.spacedBy(10.dp)
+private const val INITIAL_REVIEWS_CAP = 20
+private const val HISTORY_DISPLAY_CAP = 100
+private const val DESCRIPTION_PREVIEW_CHARS = 390
+
+@StringRes
+private fun Section.tabLabelRes(): Int = when (this) {
+    Section.HOME -> R.string.media_tab_home
+    Section.SEARCH -> R.string.media_tab_search
+    Section.SHELF -> R.string.media_tab_shelf
+    Section.LISTS -> R.string.media_tab_lists
+    Section.STATS -> R.string.media_tab_stats
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaScreen(
-    vm: MediaViewModel, onBack: () -> Unit, onOpen: (String) -> Unit, onGames: () -> Unit,
-    onGame: (Int) -> Unit, onSettings: () -> Unit, onIntegrations: () -> Unit,
+    vm: MediaViewModel,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+    onGames: () -> Unit,
+    onGame: (Int) -> Unit,
+    onSettings: () -> Unit,
+    onIntegrations: () -> Unit,
 ) {
     val v = vm.view
     val b = vm.browse
+    val sync by vm.syncStatus.collectAsStateWithLifecycle()
+    val persistenceWarning by vm.persistenceWarning.collectAsStateWithLifecycle()
+    val res = LocalResources.current
+    val locale = deviceMediaLocale()
+    val snackbar = remember { SnackbarHostState() }
+
+    val sectionListStates = remember { mutableStateMapOf<Section, LazyListState>() }
+    val detailListState = remember(b.key) { LazyListState() }
+    val listState = if (b.key.isNotEmpty()) detailListState else sectionListStates.getOrPut(b.section) { LazyListState() }
+
+    var reviewFilters by remember(b.key) { mutableStateOf(Filters()) }
+    var showAllReviews by remember(b.key) { mutableStateOf(false) }
+
+    BackHandler(enabled = b.key.isEmpty() && b.section != Section.HOME) {
+        vm.show(Browse(Section.HOME))
+    }
+
+    LaunchedEffect(sync.errorId) {
+        val syncErr = sync.error
+        if (syncErr != null && vm.consumeSyncError(sync.errorId)) {
+            snackbar.showSnackbar(syncErr.message(res))
+        }
+    }
+
     LifecycleResumeEffect(vm) {
-        vm.show(refresh = true)
+        vm.onResume()
         onPauseOrDispose { }
     }
-    Scaffold(topBar = {
-        Column {
-            TopAppBar(
-                title = { Text(v?.detail?.work?.title ?: "OmniShelf", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    if (vm.initialKey.isNotEmpty()) IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver")
-                    }
-                },
-                actions = {
-                    TextButton(onClick = onGames) { Text("Juegos") }
-                    IconButton(onClick = { vm.show(refresh = true) }, enabled = !vm.busy) { Icon(Icons.Default.Refresh, "Actualizar") }
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Ajustes") }
-                },
-            )
-            if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
-        }
-    }, bottomBar = {
-        if (b.key.isEmpty()) NavigationBar {
-            Section.entries.forEach { tab ->
-                val icon = when (tab) {
-                    Section.HOME -> Icons.Default.Home
-                    Section.SEARCH -> Icons.Default.Search
-                    Section.SHELF -> Icons.AutoMirrored.Filled.LibraryBooks
-                    Section.LISTS -> Icons.Default.Bookmarks
-                    Section.STATS -> Icons.Default.BarChart
-                }
-                NavigationBarItem(
-                    selected = b.section == tab,
-                    onClick = { if (b.section != tab) vm.show(Browse(tab)) },
-                    icon = { Icon(icon, null) },
-                    label = { Text(if (tab == Section.STATS) "Datos" else tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-        }
-    }) { insets ->
-        key(b) {
-            LazyColumn(Modifier.fillMaxSize().padding(insets), contentPadding = PaddingValues(16.dp), verticalArrangement = gap) {
-                if (v == null) return@LazyColumn
-                items(v.results.warnings) { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (v.detail != null) {
-                    item { Details(v, vm, onGame, onBack) }
-                    item { Opinions(v, vm, onIntegrations) }
-                } else when (b.section) {
-                    Section.HOME, Section.SEARCH, Section.SHELF -> {
-                        item { Search(v, vm, onOpen, onIntegrations) }
-                        if (v.groups.all { it.picks.isEmpty() }) item {
-                            Text(if (b.section == Section.SEARCH && b.query.isBlank()) "Busca por título, autor o ISBN."
-                                else "Sin resultados. Prueba otros filtros o busca en Explorar.")
-                            if (b.section != Section.SEARCH) Button({ vm.show(Browse(Section.SEARCH)) }) { Text("Explorar") }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            v?.detail?.work?.title ?: stringResource(R.string.app_name),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        if (vm.initialKey.isNotEmpty()) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                            }
                         }
-                        v.groups.filter { it.picks.isNotEmpty() }.forEach { group ->
-                            item { Heading(group.title) }
+                    },
+                    actions = {
+                        TextButton(onClick = onGames) { Text(stringResource(R.string.media_games_action)) }
+                        IconButton(
+                            onClick = { vm.show(refresh = true, forceRefresh = true) },
+                            enabled = !vm.busy,
+                        ) {
+                            Icon(Icons.Default.Refresh, stringResource(R.string.media_refresh))
+                        }
+                        IconButton(onClick = onSettings) {
+                            Icon(Icons.Default.Settings, stringResource(R.string.settings_title))
+                        }
+                    },
+                )
+                if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                MediaSyncBar(sync = sync, onCancel = vm::cancelSync)
+                persistenceWarning?.let { warning ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            IconButton(onClick = vm::dismissPersistenceWarning) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.persistence_warning_dismiss))
+                            }
+                        }
+                    }
+                }
+                vm.error?.let { err ->
+                    Text(
+                        err.resolve(res),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            if (b.key.isEmpty()) {
+                NavigationBar {
+                    Section.entries.forEach { tab ->
+                        val icon = when (tab) {
+                            Section.HOME -> Icons.Default.Home
+                            Section.SEARCH -> Icons.Default.Search
+                            Section.SHELF -> Icons.AutoMirrored.Filled.LibraryBooks
+                            Section.LISTS -> Icons.Default.Bookmarks
+                            Section.STATS -> Icons.Default.BarChart
+                        }
+                        NavigationBarItem(
+                            selected = b.section == tab,
+                            onClick = { if (b.section != tab) vm.show(Browse(tab)) },
+                            icon = { Icon(icon, null) },
+                            label = {
+                                Text(
+                                    stringResource(tab.tabLabelRes()),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    ) { insets ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(insets),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = gap,
+        ) {
+            if (v == null) {
+                items(3, key = { "skeleton-$it" }) { SkeletonCard() }
+                return@LazyColumn
+            }
+            items(v.results.warnings) { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (v.detail != null) {
+                item(key = "detail-${v.detail!!.work.key}") { Details(v, vm, locale, onGame, onBack) }
+                opinions(
+                    v = v,
+                    vm = vm,
+                    locale = locale,
+                    filters = reviewFilters,
+                    onFiltersChange = {
+                        reviewFilters = it
+                        showAllReviews = false
+                    },
+                    showAll = showAllReviews,
+                    onShowAll = { showAllReviews = true },
+                    onIntegrations = onIntegrations,
+                )
+            } else {
+                when (b.section) {
+                    Section.HOME, Section.SEARCH, Section.SHELF -> {
+                        item(key = "search-${b.section.name}") { Search(v, vm, locale, onOpen, onIntegrations) }
+                        if (v.groups.all { it.picks.isEmpty() }) {
+                            item(key = "empty-${b.section.name}") {
+                                Column(verticalArrangement = gap) {
+                                    Text(
+                                        stringResource(
+                                            if (b.section == Section.SEARCH && b.query.isBlank()) R.string.media_search_empty_prompt
+                                            else R.string.media_no_results,
+                                        ),
+                                    )
+                                    if (b.section != Section.SEARCH) {
+                                        Button({ vm.show(Browse(Section.SEARCH)) }) {
+                                            Text(stringResource(R.string.media_explore))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        v.groups.filter { it.picks.isNotEmpty() }.forEachIndexed { groupIdx, group ->
+                            item(key = "group-heading-$groupIdx-${group.title}") { Heading(group.title) }
                             if (b.section == Section.SHELF) {
-                                items(group.picks, key = { it.work.key }) { pick ->
-                                    Card(onClick = { onOpen(v.openKey(pick.work)) }, modifier = Modifier.fillMaxWidth()) {
+                                items(group.picks, key = { "shelf-${it.work.key}" }) { pick ->
+                                    Card(
+                                        onClick = { onOpen(v.openKey(pick.work)) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
                                         Row(Modifier.padding(10.dp), horizontalArrangement = gap) {
                                             Cover(pick.work, Modifier.width(72.dp))
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                WorkLabel(pick, v.library.entries[pick.work.key])
+                                            Column(
+                                                Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                WorkLabel(pick, v.library.entries[pick.work.key], locale)
                                             }
                                         }
                                     }
                                 }
-                            } else item {
-                                LazyRow(horizontalArrangement = gap) {
-                                    items(group.picks, key = { it.work.key }) { pick ->
-                                        Card(onClick = { onOpen(v.openKey(pick.work)) }, modifier = Modifier.width(154.dp)) {
-                                            Cover(pick.work, Modifier.fillMaxWidth())
-                                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                WorkLabel(pick, v.library.entries[pick.work.key])
+                            } else {
+                                item(key = "group-row-$groupIdx-${group.title}") {
+                                    LazyRow(horizontalArrangement = gap) {
+                                        items(group.picks, key = { it.work.key }) { pick ->
+                                            Card(
+                                                onClick = { onOpen(v.openKey(pick.work)) },
+                                                modifier = Modifier.width(154.dp),
+                                            ) {
+                                                Cover(pick.work, Modifier.fillMaxWidth())
+                                                Column(
+                                                    Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    WorkLabel(pick, v.library.entries[pick.work.key], locale)
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                        item {
-                            Row(horizontalArrangement = gap) {
-                                if (b.page > 0) TextButton({ vm.show(b.copy(page = b.page - 1)) }) { Text("Anterior") }
-                                if (v.more) TextButton({ vm.show(b.copy(page = b.page + 1)) }) { Text("Siguiente") }
+                        if (b.page > 0 || v.more) {
+                            item(key = "pager-${b.section.name}-${b.page}") {
+                                Row(horizontalArrangement = gap) {
+                                    if (b.page > 0) {
+                                        TextButton({ vm.show(b.copy(page = b.page - 1)) }) {
+                                            Text(stringResource(R.string.media_previous))
+                                        }
+                                    }
+                                    if (v.more) {
+                                        TextButton({ vm.show(b.copy(page = b.page + 1)) }) {
+                                            Text(stringResource(R.string.media_next))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                     Section.LISTS -> mixed(v, vm, onOpen)
                     Section.STATS -> {
-                        item { Heading("Estadísticas") }
-                        items(v.library.stats()) {
-                            ListItem(headlineContent = { Text(it.name) }, supportingContent = { Text(it.value) })
+                        item(key = "stats-heading") { Heading(stringResource(R.string.media_stats_heading)) }
+                        items(v.library.stats(locale), key = { "stat-${it.name}" }) { metric ->
+                            ListItem(headlineContent = { Text(metric.name) }, supportingContent = { Text(metric.value) })
                         }
-                        item { Heading("Historial de seguimiento") }
-                        items(v.shelf.history) {
-                            ListItem(headlineContent = { Text(it.title) }, supportingContent = { Text("${day(it.date)} · ${it.summary}") })
+                        item(key = "history-heading") { Heading(stringResource(R.string.media_history_heading)) }
+                        val shownHistory = v.shelf.history.take(HISTORY_DISPLAY_CAP)
+                        itemsIndexed(shownHistory, key = { idx, it -> "hist-$idx-${it.date}-${it.title}" }) { _, event ->
+                            ListItem(
+                                headlineContent = { Text(event.title) },
+                                supportingContent = { Text("${day(event.date)} · ${event.summary}") },
+                            )
+                        }
+                        if (v.shelf.history.size > HISTORY_DISPLAY_CAP) {
+                            item(key = "history-capped") {
+                                Caption(
+                                    stringResource(
+                                        R.string.media_history_capped,
+                                        HISTORY_DISPLAY_CAP,
+                                        v.shelf.history.size,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
-                item {
-                    if (v.results.providers.isNotEmpty()) Caption("Fuentes · ${v.results.providers.joinToString()}")
+            }
+            item(key = "footer") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (v.results.providers.isNotEmpty()) {
+                        Caption(stringResource(R.string.media_sources_footer, v.results.providers.joinToString()))
+                    }
                     if ("TMDB" in v.results.providers) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
                             androidx.compose.foundation.Image(
-                                androidx.compose.ui.res.painterResource(dev.steamshelf.R.drawable.tmdb), "TMDB", Modifier.size(36.dp))
-                            Caption("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                                painterResource(R.drawable.tmdb),
+                                "TMDB",
+                                Modifier.size(36.dp),
+                            )
+                            Caption(stringResource(R.string.media_tmdb_attribution))
                         }
                     }
-                    Caption("TVmaze y Wikipedia · CC BY-SA")
+                    Caption(stringResource(R.string.media_cc_attribution))
                 }
             }
         }
@@ -160,20 +352,110 @@ fun MediaScreen(
 }
 
 @Composable
-private fun Heading(label: String) = Text(label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+private fun MediaSyncBar(sync: SyncStatus, onCancel: () -> Unit) {
+    if (!sync.running) return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            val phase = stringResource(sync.phase?.labelRes() ?: R.string.sync_starting)
+            val label = if (sync.total > 0) stringResource(R.string.sync_bar_progress, phase, sync.done, sync.total) else phase
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (sync.total > 0) {
+                LinearProgressIndicator(
+                    progress = { (sync.done.toFloat() / sync.total).coerceIn(0f, 1f) },
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
+            } else {
+                LinearProgressIndicator(
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
+            }
+        }
+        IconButton(onClick = onCancel) {
+            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.sync_stop_description))
+        }
+    }
+}
 
 @Composable
-private fun Caption(label: String) = Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SkeletonCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = gap) {
+            Box(
+                Modifier
+                    .width(72.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.45f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                )
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.85f)
+                        .height(20.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                )
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.65f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Heading(label: String) =
+    Text(label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+@Composable
+private fun Caption(label: String) =
+    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun Strip(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }
 
 @Composable
 private fun Cover(work: Work, modifier: Modifier) {
-    Surface(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)), color = MaterialTheme.colorScheme.primaryContainer) {
+    Surface(
+        modifier
+            .aspectRatio(2f / 3)
+            .clip(RoundedCornerShape(12.dp)),
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
         Box(contentAlignment = Alignment.Center) {
             Text(work.title.take(1), style = MaterialTheme.typography.displayMedium)
             work.image?.let { ArtworkImage(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
@@ -182,15 +464,23 @@ private fun Cover(work: Work, modifier: Modifier) {
 }
 
 @Composable
-private fun WorkLabel(pick: Pick, entry: Entry?) {
+private fun WorkLabel(pick: Pick, entry: Entry?, locale: MediaLocale) {
     val work = pick.work
-    Caption(listOfNotNull(work.kind.label, work.year).joinToString(" · "))
+    Caption(listOfNotNull(work.kind.label(locale), work.year).joinToString(" · "))
     Text(work.title, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
     if (work.by.isNotEmpty()) Caption(work.by.take(60))
-    entry?.let { Caption(it.summary) }
-    work.score?.let { Caption("${it.source} · ${it.label}") }
-    work.criticScore?.let { Caption("Crítica · ${it.source} · ${it.label}") }
-    if (pick.reason.isNotBlank()) Text("${pick.fit}% · ${pick.reason}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    entry?.let { Caption(it.summary(locale)) }
+    work.score?.let { Caption("${it.source} · ${it.label(locale)}") }
+    work.criticScore?.let {
+        Caption(stringResource(R.string.media_critic_score, it.source, it.label(locale)))
+    }
+    if (pick.reason.isNotBlank()) {
+        Text(
+            "${pick.fit}% · ${pick.reason}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 @Composable
@@ -211,212 +501,429 @@ private fun Field(label: String, text: String, multiline: Boolean = false, chang
     OutlinedTextField(text, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = !multiline)
 }
 
-private val kinds = Kind.entries.map { it to it.label }
-private val stages = Stage.entries.map { it to it.label }
-
 @Composable
-private fun Search(v: View, vm: MediaViewModel, onOpen: (String) -> Unit, onIntegrations: () -> Unit) {
+private fun Search(
+    v: View,
+    vm: MediaViewModel,
+    locale: MediaLocale,
+    onOpen: (String) -> Unit,
+    onIntegrations: () -> Unit,
+) {
     val b = v.browse
-    var q by rememberSaveable { mutableStateOf(b.query) }
-    var kind by rememberSaveable { mutableStateOf(b.kind) }
-    var stage by rememberSaveable { mutableStateOf(b.stage) }
-    var add by rememberSaveable { mutableStateOf(false) }
+    val kinds = remember(locale) { Kind.entries.map { it to it.label(locale) } }
+    val stages = remember(locale) { Stage.entries.map { it to it.label(locale) } }
+    var q by rememberSaveable(b.section, b.query) { mutableStateOf(b.query) }
+    var kind by rememberSaveable(b.section, b.kind) { mutableStateOf(b.kind) }
+    var stage by rememberSaveable(b.section, b.stage) { mutableStateOf(b.stage) }
+    var add by rememberSaveable(b.section) { mutableStateOf(false) }
     val home = b.section == Section.HOME
+    val listsText = pluralStringResource(R.plurals.media_mixed_list_count, v.shelf.lists.size, v.shelf.lists.size)
     Column(verticalArrangement = gap) {
-        Heading(if (home) "¿Qué te apetece hoy?" else b.section.label)
-        Caption("${v.library.entries.size} obras · ${v.shelf.lists.size} ${if (v.shelf.lists.size == 1) "lista mixta" else "listas mixtas"}")
-        Field(if (home) "Ej. ciencia ficción en dos horas" else "Título o autor", q) { q = it.take(160) }
+        Heading(if (home) stringResource(R.string.media_home_heading) else stringResource(b.section.tabLabelRes()))
+        Caption(
+            stringResource(
+                R.string.media_summary_counts,
+                v.library.savedCount,
+                v.library.ownedGameCount,
+                listsText,
+            ),
+        )
+        Field(
+            stringResource(if (home) R.string.media_home_placeholder else R.string.media_search_placeholder),
+            q,
+        ) { q = it.take(160) }
         Strip {
-            Choice(kind, listOf(null to "Todas") + kinds) { kind = it }
-            if (b.section == Section.SHELF) Choice(stage, listOf(null to "Estados") + stages) { stage = it }
+            Choice(kind, listOf(null to stringResource(R.string.media_all_kinds)) + kinds) { kind = it }
+            if (b.section == Section.SHELF) {
+                Choice(stage, listOf(null to stringResource(R.string.media_all_stages)) + stages) { stage = it }
+            }
             Button({ vm.show(b.copy(query = q.trim(), kind = kind, stage = stage, page = 0, topic = false)) }) {
-                Text(if (home) "Recomendar" else "Buscar")
+                Text(stringResource(if (home) R.string.media_recommend else R.string.media_search))
             }
         }
         if (home) {
             if (v.results.modelAvailable) {
-                Caption("Se enviarán tu petición, temas y hasta 16 candidatos a ${v.results.aiProvider}.")
-                OutlinedButton({ vm.show(b.copy(query = q.trim(), kind = kind), analyze = true) }, enabled = !vm.busy) {
-                    Text("Consultar a la IA")
-                }
+                Caption(stringResource(R.string.media_ai_privacy_home, v.results.aiProvider))
+                OutlinedButton(
+                    onClick = { vm.show(b.copy(query = q.trim(), kind = kind), analyze = true) },
+                    enabled = !vm.busy,
+                ) { Text(stringResource(R.string.media_ai_ask)) }
                 v.results.analysis?.let { Text(it) }
-            } else if (!vm.busy) TextButton(onClick = onIntegrations) { Text("Activar IA gratis · OpenRouter") }
+            } else if (!vm.busy) {
+                TextButton(onClick = onIntegrations) { Text(stringResource(R.string.media_ai_enable_free)) }
+            }
             Strip {
                 v.library.suggestions.forEach { topic ->
-                    AssistChip(onClick = { vm.show(Browse(Section.SEARCH, topic, topic = true)) },
-                        label = { Text("Descubrir · $topic") })
+                    val displayTopic = themeLabel(topic, locale)
+                    AssistChip(
+                        onClick = { vm.show(Browse(Section.SEARCH, topic, topic = true)) },
+                        label = { Text(stringResource(R.string.media_discover_topic, displayTopic)) },
+                    )
                 }
             }
         }
         if (b.section == Section.SEARCH) {
-            TextButton({ add = !add }) { Text(if (add) "Cancelar" else "Añadir manualmente") }
+            TextButton({ add = !add }) {
+                Text(stringResource(if (add) R.string.cancel else R.string.media_add_manual))
+            }
             if (add) {
                 var title by rememberSaveable { mutableStateOf(q) }
                 var year by rememberSaveable { mutableStateOf("") }
                 var genres by rememberSaveable { mutableStateOf("") }
                 var selected by rememberSaveable { mutableStateOf(kind ?: Kind.BOOK) }
                 Choice(selected, kinds) { selected = it }
-                Field("Título", title) { title = it }
-                Field("Año", year) { year = it }
-                Field("Géneros separados por comas", genres) { genres = it }
-                Button({
-                    var key = ""
-                    vm.change({
-                        val work = manual(selected, title, year, genres)
-                        key = work.key
-                        Change(Operation.SAVE, key, Entry(work), revision = v.shelf.revision)
-                    }) { add = false; onOpen(key) }
-                }, enabled = title.isNotBlank() && !vm.busy) { Text("Guardar obra") }
+                Field(stringResource(R.string.media_manual_title), title) { title = it }
+                Field(stringResource(R.string.media_manual_year), year) { year = it }
+                Field(stringResource(R.string.media_manual_genres), genres) { genres = it }
+                Button(
+                    onClick = {
+                        var key = ""
+                        vm.change({
+                            val work = manual(selected, title, year, genres)
+                            key = work.key
+                            Change(Operation.SAVE, key, Entry(work), revision = v.shelf.revision)
+                        }) { add = false; onOpen(key) }
+                    },
+                    enabled = title.isNotBlank() && !vm.busy,
+                ) { Text(stringResource(R.string.media_save_work)) }
             }
         }
     }
 }
 
 @Composable
-private fun Details(v: View, vm: MediaViewModel, onGame: (Int) -> Unit, onBack: () -> Unit) {
+private fun Details(
+    v: View,
+    vm: MediaViewModel,
+    locale: MediaLocale,
+    onGame: (Int) -> Unit,
+    onBack: () -> Unit,
+) {
     val pick = requireNotNull(v.detail)
     val work = pick.work
     val current = v.current
     val links = LocalUriHandler.current
+    val stages = remember(locale) { Stage.entries.map { it to it.label(locale) } }
+    var expandDescription by rememberSaveable(work.key) { mutableStateOf(false) }
+    var confirmRemove by rememberSaveable(work.key) { mutableStateOf(false) }
+
     Column(verticalArrangement = gap) {
         Row(horizontalArrangement = gap) {
             Cover(work, Modifier.width(116.dp))
             Column(Modifier.weight(1f), verticalArrangement = gap) {
                 Heading(work.title)
-                Caption(work.subtitle)
+                Caption(work.subtitle(locale))
                 if (work.genres.isNotEmpty()) Caption(work.genres.joinToString(" · "))
-                if (pick.reason.isNotEmpty()) Text("${pick.fit}% · ${pick.reason}", color = MaterialTheme.colorScheme.primary)
+                if (pick.reason.isNotEmpty()) {
+                    Text("${pick.fit}% · ${pick.reason}", color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
-        if (work.description.isNotBlank()) Text(work.description)
-        Strip { work.links().forEach { (label, url) -> TextButton({ runCatching { links.openUri(url) } }) { Text(label) } } }
+        if (work.description.isNotBlank()) {
+            val isLong = work.description.length > DESCRIPTION_PREVIEW_CHARS
+            Text(
+                text = work.description,
+                maxLines = if (!isLong || expandDescription) Int.MAX_VALUE else 6,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isLong) {
+                TextButton({ expandDescription = !expandDescription }) {
+                    Text(stringResource(if (expandDescription) R.string.media_show_less else R.string.media_read_more))
+                }
+            }
+        }
+        Strip {
+            work.links().forEach { (label, url) ->
+                TextButton({ runCatching { links.openUri(url) } }) { Text(label) }
+            }
+        }
         if (work.gameId != null) {
-            Caption(current?.summary.orEmpty())
-            Button({ onGame(requireNotNull(work.gameId)) }) { Text("Gestionar juego") }
-        } else {
-            var show by rememberSaveable { mutableStateOf(current == null) }
-            if (current?.canAdvance == true) {
-                Button({
-                    vm.change({ Change(Operation.SAVE, work.key, current.advance(), revision = v.shelf.revision) })
-                }, enabled = !vm.busy) { Text("Visto el episodio ${current.progress + 1}") }
+            Caption(current?.summary(locale).orEmpty())
+            Button({ onGame(requireNotNull(work.gameId)) }) {
+                Text(stringResource(R.string.media_manage_game))
             }
-            OutlinedButton({ show = !show }) { Text(current?.summary?.let { "$it · Editar" } ?: "Guardar en mi biblioteca") }
-            if (show) key(current?.changed) {
-                var stage by rememberSaveable { mutableStateOf(current?.stage ?: Stage.PENDING) }
-                var percent by rememberSaveable { mutableStateOf(current?.percent == true) }
-                var progress by rememberSaveable { mutableStateOf(current?.progress?.toString().orEmpty()) }
-                var season by rememberSaveable { mutableStateOf(current?.season?.toString() ?: "1") }
-                var rating by rememberSaveable { mutableStateOf(current?.rating?.toString().orEmpty()) }
-                var notes by rememberSaveable { mutableStateOf(current?.notes.orEmpty()) }
-                var remove by rememberSaveable { mutableStateOf(false) }
-                Strip {
-                    Choice(stage, stages) { stage = it }
-                    Choice(rating, listOf("" to "Sin nota") + GameRating.VALUES.map { it.toString() to "★ ${GameRating.format(it)}" }) { rating = it }
-                }
-                if (work.kind == Kind.SERIES) Field("Temporada", season) { season = it }
-                if (work.kind == Kind.BOOK) Choice(percent, listOf(false to "Página", true to "Porcentaje")) { percent = it }
-                work.kind.progress?.let { label -> Field(if (percent) "Porcentaje leído" else label, progress) { progress = it } }
-                Field("Notas privadas", notes, true) { notes = it.take(2000) }
-                Row(horizontalArrangement = gap) {
-                    Button({
-                        vm.change({ Change(Operation.SAVE, work.key, tracking(work, stage, progress, season, rating, notes, percent),
-                            revision = v.shelf.revision) }) { show = false }
-                    }, enabled = !vm.busy) { Text("Guardar") }
-                    if (current != null) TextButton({
-                        if (remove) vm.change({ Change(Operation.REMOVE, work.key, revision = v.shelf.revision) }, onBack)
-                        else remove = true
-                    }) { Text(if (remove) "Confirmar retirada" else "Quitar") }
+        } else {
+            var show by rememberSaveable(work.key) { mutableStateOf(current == null) }
+            if (current?.canAdvance == true) {
+                Button(
+                    onClick = {
+                        vm.change({ Change(Operation.SAVE, work.key, current.advance(), revision = v.shelf.revision) })
+                    },
+                    enabled = !vm.busy,
+                ) { Text(stringResource(R.string.media_watched_episode, current.progress + 1)) }
+            }
+            OutlinedButton({ show = !show }) {
+                Text(
+                    current?.summary(locale)?.let { stringResource(R.string.media_edit_tracking, it) }
+                        ?: stringResource(R.string.media_save_to_library),
+                )
+            }
+            if (show) {
+                key(current?.changed) {
+                    var stage by rememberSaveable { mutableStateOf(current?.stage ?: Stage.PENDING) }
+                    var percent by rememberSaveable { mutableStateOf(current?.percent == true) }
+                    var progress by rememberSaveable { mutableStateOf(current?.progress?.toString().orEmpty()) }
+                    var season by rememberSaveable { mutableStateOf(current?.season?.toString() ?: "1") }
+                    var rating by rememberSaveable { mutableStateOf(current?.rating?.toString().orEmpty()) }
+                    var notes by rememberSaveable { mutableStateOf(current?.notes.orEmpty()) }
+                    Strip {
+                        Choice(stage, stages) { stage = it }
+                        Choice(
+                            rating,
+                            listOf("" to stringResource(R.string.media_no_rating)) +
+                                GameRating.VALUES.map { it.toString() to "★ ${GameRating.format(it)}" },
+                        ) { rating = it }
+                    }
+                    if (work.kind == Kind.SERIES) {
+                        Field(stringResource(R.string.media_season), season) { season = it }
+                    }
+                    if (work.kind == Kind.BOOK) {
+                        Choice(
+                            percent,
+                            listOf(
+                                false to stringResource(R.string.media_book_page),
+                                true to stringResource(R.string.media_book_percent),
+                            ),
+                        ) { percent = it }
+                    }
+                    work.kind.progressLabel(locale)?.let { label ->
+                        Field(if (percent) stringResource(R.string.media_percent_read) else label, progress) {
+                            progress = it
+                        }
+                    }
+                    Field(stringResource(R.string.media_private_notes), notes, true) { notes = it.take(2000) }
+                    Row(horizontalArrangement = gap) {
+                        Button(
+                            onClick = {
+                                vm.change({
+                                    Change(
+                                        Operation.SAVE,
+                                        work.key,
+                                        tracking(work, stage, progress, season, rating, notes, percent),
+                                        revision = v.shelf.revision,
+                                    )
+                                }) { show = false }
+                            },
+                            enabled = !vm.busy,
+                        ) { Text(stringResource(R.string.save)) }
+                        if (current != null) {
+                            TextButton(onClick = { confirmRemove = true }, enabled = !vm.busy) {
+                                Text(stringResource(R.string.media_remove), color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
             }
         }
-        if (current != null) Strip {
-            v.shelf.lists.forEach { list ->
-                val selected = work.key in list.keys
-                FilterChip(selected, {
-                    vm.change({ Change(if (selected) Operation.UNLINK else Operation.ADD,
-                        work.key, list = list.id, revision = v.shelf.revision) })
-                }, { Text(list.name) })
+        if (current != null) {
+            Strip {
+                v.shelf.lists.forEach { list ->
+                    val selected = work.key in list.keys
+                    FilterChip(
+                        selected,
+                        {
+                            vm.change({
+                                Change(
+                                    if (selected) Operation.UNLINK else Operation.ADD,
+                                    work.key,
+                                    list = list.id,
+                                    revision = v.shelf.revision,
+                                )
+                            })
+                        },
+                        { Text(list.name) },
+                    )
+                }
             }
         }
         listOf(false, true).forEach { critic ->
             val scores = v.results.scores.filter { it.critic == critic }
             if (scores.isNotEmpty()) {
-                Heading(if (critic) "Crítica especializada" else "Comunidad")
+                Heading(
+                    stringResource(if (critic) R.string.media_critics_heading else R.string.media_community_heading),
+                )
                 scores.forEach { score ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = gap) {
                             Caption(score.source)
-                            Text(score.label, style = MaterialTheme.typography.titleLarge)
-                            LinearProgressIndicator(progress = { (score.value / score.scale).toFloat().coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth())
+                            Text(score.label(locale), style = MaterialTheme.typography.titleLarge)
+                            LinearProgressIndicator(
+                                progress = { (score.value / score.scale).toFloat().coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
             }
         }
-        if ("MDBList" in v.results.providers) TextButton({ runCatching { links.openUri("https://mdblist.com/") } }) { Text("Data via MDBList") }
+        if ("MDBList" in v.results.providers) {
+            TextButton({ runCatching { links.openUri("https://mdblist.com/") } }) {
+                Text(stringResource(R.string.media_data_via_mdblist))
+            }
+        }
+    }
+
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text(stringResource(R.string.media_remove_title)) },
+            text = { Text(stringResource(R.string.media_remove_message, work.title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemove = false
+                        vm.change({ Change(Operation.REMOVE, work.key, revision = v.shelf.revision) }, onBack)
+                    },
+                ) { Text(stringResource(R.string.media_remove), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton({ confirmRemove = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }
 
-@Composable
-private fun Opinions(v: View, vm: MediaViewModel, onIntegrations: () -> Unit) {
-    val links = LocalUriHandler.current
+private fun LazyListScope.opinions(
+    v: View,
+    vm: MediaViewModel,
+    locale: MediaLocale,
+    filters: Filters,
+    onFiltersChange: (Filters) -> Unit,
+    showAll: Boolean,
+    onShowAll: () -> Unit,
+    onIntegrations: () -> Unit,
+) {
     val reviews = v.results.reviews
-    var f by remember { mutableStateOf(Filters()) }
-    Column(verticalArrangement = gap) {
-        if (v.loadingOpinions) {
-            Caption("Actualizando valoraciones y opiniones…")
-            return@Column
+    if (v.loadingOpinions) {
+        item(key = "opinions-loading") {
+            Caption(stringResource(R.string.media_opinions_loading))
         }
-        Heading("Opiniones · ${reviews.size}")
-        if (reviews.isEmpty()) {
+        return
+    }
+    item(key = "opinions-heading") {
+        Heading(stringResource(R.string.media_opinions_heading, reviews.size))
+    }
+    if (reviews.isEmpty()) {
+        item(key = "opinions-empty") {
+            val links = LocalUriHandler.current
             val work = requireNotNull(v.detail).work
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = gap) {
-                    Text(v.results.noReviews(work))
-                    if (v.results.needsComments(work)) Button(onIntegrations) { Text("Conectar TMDB o Trakt") }
-                    else if (work.kind in listOf(Kind.MOVIE, Kind.SERIES) && !work.key.startsWith("manual-")) {
-                        TextButton(onIntegrations) { Text("Revisar conexiones") }
+                    Text(v.results.noReviews(work, locale))
+                    if (v.results.needsComments(work)) {
+                        Button(onIntegrations) { Text(stringResource(R.string.media_connect_tmdb_trakt)) }
+                    } else if (work.kind in listOf(Kind.MOVIE, Kind.SERIES) && !work.key.startsWith("manual-")) {
+                        TextButton(onIntegrations) { Text(stringResource(R.string.media_check_connections)) }
                     }
                     work.imdbReviews?.let { url ->
-                        TextButton({ runCatching { links.openUri(url) } }) { Text("Leer opiniones en IMDb") }
-                    }
-                }
-            }
-            return@Column
-        }
-        if (v.results.canAnalyze) {
-            Caption("Se enviarán las opiniones habilitadas y tus temas favoritos a ${v.results.aiProvider}.")
-            Button({ vm.show(analyze = true) }, enabled = !vm.busy) { Text("Analizar opiniones con IA") }
-        } else TextButton(onIntegrations) {
-            Text(if (v.results.modelAvailable) "Revisar permisos de análisis" else "Configurar resúmenes con IA")
-        }
-        v.results.analysis?.let { Text(it) }
-        Strip {
-            Choice(f.source, listOf("" to "Fuentes") + reviews.map { it.source }.distinct().map { it to it }) { f = f.copy(source = it) }
-            Choice(f.language, listOf("" to "Idiomas") + reviewLanguages(reviews)) { f = f.copy(language = it) }
-            Choice(f.opinion, listOf("" to "Valoración", "good" to "Positivas", "mixed" to "Intermedias", "bad" to "Negativas")) { f = f.copy(opinion = it) }
-            Choice(f.sort, listOf("" to "Destacadas", "helpful" to "Más útiles", "date" to "Recientes", "rating" to "Mejor nota")) { f = f.copy(sort = it) }
-            FilterChip(f.spoilers, { f = f.copy(spoilers = !f.spoilers) }, { Text("Mostrar spoilers") })
-        }
-        val visible = f.filter(reviews)
-        Caption("${visible.size} de ${reviews.size} · Solo se ocultan los spoilers identificados")
-        if (visible.isEmpty()) TextButton({ f = Filters() }) { Text("Limpiar filtros") }
-        visible.forEach { r ->
-            key(r.source, r.text) {
-                var expanded by remember { mutableStateOf(false) }
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = gap) {
-                        Caption(r.label + if (r.spoiler) " · Spoiler" else "")
-                        Text(r.text, maxLines = if (expanded) Int.MAX_VALUE else 7, overflow = TextOverflow.Ellipsis)
-                        Row {
-                            if (r.text.length > 200 || r.text.count { it == '\n' } >= 6) TextButton({ expanded = !expanded }) {
-                                Text(if (expanded) "Menos" else "Leer más")
-                            }
-                            TextButton({ runCatching { links.openUri(r.link) } }) { Text("Original") }
+                        TextButton({ runCatching { links.openUri(url) } }) {
+                            Text(stringResource(R.string.media_read_imdb))
                         }
                     }
                 }
+            }
+        }
+        return
+    }
+    item(key = "opinions-controls") {
+        Column(verticalArrangement = gap) {
+            if (v.results.canAnalyze) {
+                Caption(stringResource(R.string.media_ai_privacy_reviews, v.results.aiProvider))
+                Button({ vm.show(analyze = true) }, enabled = !vm.busy) {
+                    Text(stringResource(R.string.media_ai_analyze))
+                }
+            } else {
+                TextButton(onIntegrations) {
+                    Text(
+                        stringResource(
+                            if (v.results.modelAvailable) R.string.media_ai_check_permissions
+                            else R.string.media_ai_configure,
+                        ),
+                    )
+                }
+            }
+            v.results.analysis?.let { Text(it) }
+            Strip {
+                Choice(
+                    filters.source,
+                    listOf("" to stringResource(R.string.media_filter_sources)) +
+                        reviews.map { it.source }.distinct().map { it to it },
+                ) { onFiltersChange(filters.copy(source = it)) }
+                Choice(
+                    filters.language,
+                    listOf("" to stringResource(R.string.media_filter_languages)) +
+                        reviewLanguages(reviews, locale),
+                ) { onFiltersChange(filters.copy(language = it)) }
+                Choice(
+                    filters.opinion,
+                    listOf(
+                        "" to stringResource(R.string.media_filter_sentiment),
+                        "good" to stringResource(R.string.media_sentiment_good),
+                        "mixed" to stringResource(R.string.media_sentiment_mixed),
+                        "bad" to stringResource(R.string.media_sentiment_bad),
+                    ),
+                ) { onFiltersChange(filters.copy(opinion = it)) }
+                Choice(
+                    filters.sort,
+                    listOf(
+                        "" to stringResource(R.string.media_sort_featured),
+                        "helpful" to stringResource(R.string.media_sort_helpful),
+                        "date" to stringResource(R.string.media_sort_recent),
+                        "rating" to stringResource(R.string.media_sort_rating),
+                    ),
+                ) { onFiltersChange(filters.copy(sort = it)) }
+                FilterChip(
+                    filters.spoilers,
+                    { onFiltersChange(filters.copy(spoilers = !filters.spoilers)) },
+                    { Text(stringResource(R.string.media_show_spoilers)) },
+                )
+            }
+        }
+    }
+    val visible = filters.filter(reviews)
+    item(key = "opinions-summary") {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Caption(stringResource(R.string.media_reviews_shown, visible.size, reviews.size))
+            if (visible.isEmpty()) {
+                TextButton({ onFiltersChange(Filters()) }) {
+                    Text(stringResource(R.string.media_clear_filters))
+                }
+            }
+        }
+    }
+    val displayed = if (showAll) visible else visible.take(INITIAL_REVIEWS_CAP)
+    itemsIndexed(
+        items = displayed,
+        key = { idx, r -> "rev-$idx-${r.source}-${r.author}-${r.date}-${r.text.hashCode()}" },
+    ) { _, r ->
+        val links = LocalUriHandler.current
+        var expanded by remember { mutableStateOf(false) }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = gap) {
+                val spoilerSuffix = if (r.spoiler) " · ${stringResource(R.string.media_spoiler_tag)}" else ""
+                Caption(r.label(locale) + spoilerSuffix)
+                Text(
+                    r.text,
+                    maxLines = if (expanded) Int.MAX_VALUE else 7,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row {
+                    if (r.text.length > 200 || r.text.count { it == '\n' } >= 6) {
+                        TextButton({ expanded = !expanded }) {
+                            Text(stringResource(if (expanded) R.string.media_show_less else R.string.media_read_more))
+                        }
+                    }
+                    TextButton({ runCatching { links.openUri(r.link) } }) {
+                        Text(stringResource(R.string.media_original))
+                    }
+                }
+            }
+        }
+    }
+    if (!showAll && visible.size > INITIAL_REVIEWS_CAP) {
+        item(key = "opinions-show-all") {
+            OutlinedButton(onClick = onShowAll, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.media_show_all_reviews, visible.size))
             }
         }
     }
@@ -425,43 +932,80 @@ private fun Opinions(v: View, vm: MediaViewModel, onIntegrations: () -> Unit) {
 private fun LazyListScope.mixed(v: View, vm: MediaViewModel, onOpen: (String) -> Unit) {
     val list = v.selectedList
     val rev = v.shelf.revision
-    item {
+    item(key = "mixed-header") {
         Column(verticalArrangement = gap) {
-            Heading("Listas mixtas")
-            Caption("Combina juegos, películas, series, anime y libros desde sus fichas.")
+            Heading(stringResource(R.string.media_lists_heading))
+            Caption(stringResource(R.string.media_lists_caption))
             var name by rememberSaveable { mutableStateOf("") }
-            Field("Nombre de la lista", name) { name = it.take(60) }
-            Button({ vm.change({ Change(Operation.CREATE, name = name, revision = rev) }) { name = "" } },
-                enabled = name.isNotBlank() && !vm.busy) { Text("Crear lista") }
+            Field(stringResource(R.string.media_list_name_label), name) { name = it.take(60) }
+            Button(
+                onClick = { vm.change({ Change(Operation.CREATE, name = name, revision = rev) }) { name = "" } },
+                enabled = name.isNotBlank() && !vm.busy,
+            ) { Text(stringResource(R.string.media_create_list)) }
             Strip {
                 v.shelf.lists.forEach { item ->
-                    FilterChip(list == item, { vm.show(v.browse.copy(list = item.id)) }, { Text("${item.name} · ${item.keys.size}") })
+                    FilterChip(
+                        list == item,
+                        { vm.show(v.browse.copy(list = item.id)) },
+                        { Text("${item.name} · ${item.keys.size}") },
+                    )
                 }
             }
         }
     }
     if (list == null) return
-    item {
-        var name by rememberSaveable(list.name) { mutableStateOf(list.name) }
-        var delete by rememberSaveable { mutableStateOf(false) }
-        Field("Nombre", name) { name = it.take(60) }
-        Row {
-            TextButton({ vm.change({ Change(Operation.RENAME, list = list.id, name = name, revision = rev) }) }) { Text("Renombrar") }
-            TextButton({
-                if (delete) vm.change({ Change(Operation.DELETE, list = list.id, revision = rev) }) else delete = true
-            }) { Text(if (delete) "Confirmar eliminación" else "Eliminar lista") }
+    item(key = "mixed-edit-${list.id}") {
+        var name by rememberSaveable(list.id, list.name) { mutableStateOf(list.name) }
+        var confirmDelete by rememberSaveable(list.id) { mutableStateOf(false) }
+        Column(verticalArrangement = gap) {
+            Field(stringResource(R.string.media_name_label), name) { name = it.take(60) }
+            Row(horizontalArrangement = gap) {
+                TextButton(
+                    onClick = { vm.change({ Change(Operation.RENAME, list = list.id, name = name, revision = rev) }) },
+                    enabled = name.isNotBlank() && !vm.busy,
+                ) { Text(stringResource(R.string.media_rename)) }
+                TextButton(onClick = { confirmDelete = true }, enabled = !vm.busy) {
+                    Text(stringResource(R.string.media_delete_list), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        if (confirmDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text(stringResource(R.string.media_delete_list_title)) },
+                text = { Text(stringResource(R.string.media_delete_list_message, list.name)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmDelete = false
+                            vm.change({ Change(Operation.DELETE, list = list.id, revision = rev) })
+                        },
+                    ) { Text(stringResource(R.string.lists_delete), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton({ confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
         }
     }
-    items(list.keys.size) { i ->
+    items(list.keys.size, key = { i -> "mixed-item-${list.id}-${list.keys[i]}" }) { i ->
         val key = list.keys[i]
         val entry = v.library.entries[key]
         fun move(op: Operation) = vm.change({ Change(op, key, list = list.id, revision = rev) })
         Card(Modifier.fillMaxWidth()) {
-            TextButton({ onOpen(key) }, enabled = entry != null) { Text("${i + 1}. ${entry?.work?.title ?: "Obra no disponible"}") }
+            TextButton({ onOpen(key) }, enabled = entry != null) {
+                Text("${i + 1}. ${entry?.work?.title ?: stringResource(R.string.media_unavailable_work)}")
+            }
             Row {
-                TextButton({ move(Operation.UP) }, enabled = i > 0) { Text("Subir") }
-                TextButton({ move(Operation.DOWN) }, enabled = i < list.keys.lastIndex) { Text("Bajar") }
-                TextButton({ move(Operation.UNLINK) }) { Text("Quitar") }
+                TextButton({ move(Operation.UP) }, enabled = i > 0 && !vm.busy) {
+                    Text(stringResource(R.string.media_move_up))
+                }
+                TextButton({ move(Operation.DOWN) }, enabled = i < list.keys.lastIndex && !vm.busy) {
+                    Text(stringResource(R.string.media_move_down))
+                }
+                TextButton({ move(Operation.UNLINK) }, enabled = !vm.busy) {
+                    Text(stringResource(R.string.media_remove))
+                }
             }
         }
     }

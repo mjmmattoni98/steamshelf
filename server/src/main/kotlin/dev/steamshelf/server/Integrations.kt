@@ -67,6 +67,8 @@ class Integrations(
     private val server: ServerSettings, private val settings: SettingsStore, config: ServerConfig,
     private val http: OkHttpClient, private val clock: () -> Long,
     private val catalog: CatalogCache? = null,
+    private val storeCountry: () -> String = { "US" },
+    private val storeLanguage: () -> String = { "english" },
 ) : MediaProvider {
     private val base = config.sources
     private val cipher = IntegrationCipher(File(config.dataDir, "integrations.key"))
@@ -78,7 +80,7 @@ class Integrations(
     }
     private val empty = SavedIntegrations("", 0, emptyMap(), emptySet())
     private var saved = empty
-    @Volatile private var current = Sources(http, base, clock, catalog)
+    @Volatile private var current = Sources(http, base, clock, catalog, storeCountry, storeLanguage)
     @Volatile private var unreadable = false
 
     init {
@@ -100,7 +102,7 @@ class Integrations(
                 aiKey = router, aiSources = data.summaries, reasoning = "")
         }
         // Swap the whole provider set. An in-flight lookup can only populate its old cache.
-        current = Sources(http, config, clock, catalog)
+        current = Sources(http, config, clock, catalog, storeCountry, storeLanguage)
         saved = data
     }
 

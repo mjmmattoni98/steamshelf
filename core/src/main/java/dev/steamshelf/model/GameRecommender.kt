@@ -146,11 +146,43 @@ object GameRecommender {
         "fall", "black", "white", "red", "blue", "iron", "metal", "space", "cyber", "neo",
     )
 
+    private class ResultCacheEntry(
+        val items: List<GameItem>,
+        val tagNames: Map<Int, String>,
+        val lists: List<GameList>,
+        val options: RecommendationOptions,
+        val result: RecommendationResult,
+    )
+
+    private val cacheLock = Any()
+    private val resultCache = ArrayDeque<ResultCacheEntry>(MAX_RESULT_CACHE)
+    private const val MAX_RESULT_CACHE = 16
+    private const val MAX_SIGNALED_NEIGHBORS = 160
+
     fun recommend(
         items: List<GameItem>,
         tagNames: Map<Int, String> = emptyMap(),
         lists: List<GameList> = emptyList(),
         options: RecommendationOptions = RecommendationOptions(),
+    ): RecommendationResult {
+        synchronized(cacheLock) {
+            resultCache.firstOrNull {
+                it.items === items && it.tagNames === tagNames && it.lists === lists && it.options == options
+            }?.let { return it.result }
+        }
+        val computed = computeRecommendations(items, tagNames, lists, options)
+        synchronized(cacheLock) {
+            if (resultCache.size >= MAX_RESULT_CACHE) resultCache.removeFirst()
+            resultCache.addLast(ResultCacheEntry(items, tagNames, lists, options, computed))
+        }
+        return computed
+    }
+
+    private fun computeRecommendations(
+        items: List<GameItem>,
+        tagNames: Map<Int, String>,
+        lists: List<GameList>,
+        options: RecommendationOptions,
     ): RecommendationResult {
         val visible = items.filterNot { it.hidden }
         if (visible.isEmpty()) {
@@ -309,13 +341,22 @@ object GameRecommender {
             )
         }
 
-        val signaledGames = canonicalGroups.filter { abs(signals.getValue(it).weight) >= 0.05 }
+        val allSignaled = canonicalGroups.filter { abs(signals.getValue(it).weight) >= 0.05 }
         val signaledBySeries = HashMap<String, MutableList<CanonicalGame>>()
-        for (group in signaledGames) {
+        for (group in allSignaled) {
             val key = group.seriesKey ?: continue
             if (abs(signals.getValue(group).weight) >= 0.10) {
                 signaledBySeries.getOrPut(key) { mutableListOf() } += group
             }
+        }
+        // Bound k-NN neighbor scan to the strongest preference signals so large libraries avoid O(N^2) blowups.
+        val signaledGames = if (allSignaled.size <= MAX_SIGNALED_NEIGHBORS) {
+            allSignaled
+        } else {
+            allSignaled.sortedByDescending { group ->
+                val s = signals.getValue(group)
+                abs(s.weight) * s.confidence
+            }.take(MAX_SIGNALED_NEIGHBORS)
         }
 
         val scored = candidates.map { (group, chosen) ->

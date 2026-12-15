@@ -60,9 +60,15 @@ object HltbMatcher {
             .map { candidate ->
                 val names = listOfNotNull(candidate.name, candidate.alias?.takeIf { it.isNotBlank() })
                     .map { TextNormalizer.normalize(it) }
-                var similarity = names.maxOf { max(nameScore(full, it), nameScore(stripped, it)) }
+                var similarity = names.maxOf { candidateName ->
+                    val fullScore = if (sequelsConflict(full, candidateName)) 0.0 else nameScore(full, candidateName)
+                    val strippedScore = if (sequelsConflict(stripped, candidateName)) 0.0 else nameScore(stripped, candidateName)
+                    max(fullScore, strippedScore)
+                }
                 // "Disco Elysium - The Final Cut" when HLTB only lists "Disco Elysium".
-                if (base.length >= 3 && base != stripped && base in names) similarity = max(similarity, SUBTITLE_MATCH)
+                if (base.length >= 3 && base != stripped && base in names && !sequelsConflict(stripped, base)) {
+                    similarity = max(similarity, SUBTITLE_MATCH)
+                }
                 var rank = similarity
                 if (releaseYear != null && candidate.releaseYear > 0) {
                     when (abs(candidate.releaseYear - releaseYear)) {
@@ -77,6 +83,39 @@ object HltbMatcher {
             .filter { it.second >= MIN_SIMILARITY }
             .maxByOrNull { it.third }
             ?.let { (candidate, similarity, _) -> candidate to min(similarity, 1.0) }
+    }
+
+    private val romanValues = mapOf(
+        "i" to 1, "ii" to 2, "iii" to 3, "iv" to 4, "v" to 5,
+        "vi" to 6, "vii" to 7, "viii" to 8, "ix" to 9, "x" to 10,
+        "xi" to 11, "xii" to 12, "xiii" to 13, "xiv" to 14, "xv" to 15,
+        "xvi" to 16, "xvii" to 17, "xviii" to 18, "xix" to 19, "xx" to 20,
+    )
+
+    /** Extracts trailing/installment numbers (Arabic 1..25 or Roman I..XX) so sequels like II vs III don't cross-match. */
+    internal fun sequelNumbers(normalized: String): Set<Int> {
+        val tokens = normalized.split(' ').filter { it.isNotEmpty() }
+        if (tokens.size < 2) return emptySet()
+        val result = mutableSetOf<Int>()
+        for (i in 1 until tokens.size) {
+            val token = tokens[i]
+            val arabic = token.toIntOrNull()
+            if (arabic != null && arabic in 1..25) {
+                result += arabic
+            } else {
+                romanValues[token]?.let { value ->
+                    // Ignore standalone "i" unless it is the last token (avoids English pronoun "I" in titles).
+                    if (value > 1 || i == tokens.lastIndex) result += value
+                }
+            }
+        }
+        return result
+    }
+
+    private fun sequelsConflict(a: String, b: String): Boolean {
+        val numsA = sequelNumbers(a)
+        val numsB = sequelNumbers(b)
+        return (numsA.isNotEmpty() || numsB.isNotEmpty()) && numsA != numsB
     }
 
     /** Blend of character edit distance and word overlap; either alone is easy to fool. */

@@ -142,7 +142,7 @@ fun GameDetailScreen(
         topBar = {
             TopAppBar(
                 title = { Text(item?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                actions = { TextButton(onClick = onOpinions) { Text("Opiniones") } },
+                actions = { TextButton(onClick = onOpinions) { Text(stringResource(R.string.detail_opinions)) } },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                 },

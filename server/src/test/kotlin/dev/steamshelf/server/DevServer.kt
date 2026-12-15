@@ -40,7 +40,8 @@ fun main(args: Array<String>) {
             get("/dev/sign-in") {
                 val base = call.baseUrl(config)
                 val steamId = call.request.queryParameters["as"] ?: SampleLibrary.STEAM_ID
-                call.respondRedirect(FakeOpenId.callbackUrl("$base/auth/steam/callback", steamId))
+                val state = call.issueOpenIdState(config.allowHttp)
+                call.respondRedirect(FakeOpenId.callbackUrl("$base/auth/steam/callback?state=$state", steamId))
             }
         }
     }.start(wait = true)

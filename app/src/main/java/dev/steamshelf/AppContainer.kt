@@ -21,9 +21,25 @@ import kotlinx.serialization.json.Json
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
+
+private fun deviceStoreCountry(): String =
+    Locale.getDefault().country.takeIf { it.length == 2 }?.uppercase(Locale.ROOT) ?: "US"
+
+private fun deviceStoreLanguage(): String = when (Locale.getDefault().language.lowercase(Locale.ROOT)) {
+    "es" -> if (Locale.getDefault().country.uppercase(Locale.ROOT) == "ES") "spanish" else "latam"
+    "fr" -> "french"
+    "de" -> "german"
+    "it" -> "italian"
+    "pt" -> if (Locale.getDefault().country.uppercase(Locale.ROOT) == "BR") "brazilian" else "portuguese"
+    "ja" -> "japanese"
+    "ko" -> "koreana"
+    "zh" -> "schinese"
+    else -> "english"
+}
 
 /** Hand-rolled dependency graph; the app is small enough not to need a DI framework. */
 class AppContainer(context: Context) {
@@ -36,6 +52,7 @@ class AppContainer(context: Context) {
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .cache(Cache(File(context.cacheDir, "http"), 20L * 1024 * 1024))
         .build()
 
@@ -62,5 +79,15 @@ class AppContainer(context: Context) {
         launcher = WorkManagerSyncLauncher(context.applicationContext),
         serverApi = serverApi,
     )
-    val media = MediaHub(repository, settings, Sources(httpClient, catalog = repository.catalog), serverApi)
+    val media = MediaHub(
+        repository,
+        settings,
+        Sources(
+            httpClient,
+            catalog = repository.catalog,
+            storeCountry = ::deviceStoreCountry,
+            storeLanguage = ::deviceStoreLanguage,
+        ),
+        serverApi,
+    )
 }

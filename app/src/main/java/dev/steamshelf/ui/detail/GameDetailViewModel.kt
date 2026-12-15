@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -63,8 +64,15 @@ class GameDetailViewModel(
     private val repository: LibraryRepository,
 ) : ViewModel() {
 
-    val loadState: StateFlow<GameLoadState> = combine(repository.items, repository.loaded) { items, loaded ->
-        val found = items.firstOrNull { it.appId == appId }
+    private val targetItem = repository.items
+        .map { items -> items.firstOrNull { it.appId == appId } }
+        .distinctUntilChanged()
+
+    private val knownIds = repository.items
+        .map { items -> items.mapTo(HashSet(items.size)) { it.appId } }
+        .distinctUntilChanged()
+
+    val loadState: StateFlow<GameLoadState> = combine(targetItem, repository.loaded) { found, loaded ->
         when {
             found != null -> GameLoadState.Ready(found)
             !loaded -> GameLoadState.Loading
@@ -75,14 +83,13 @@ class GameDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, GameLoadState.Loading)
 
     val tagNames: StateFlow<Map<Int, String>> = repository.tagNames
-    val lists: StateFlow<List<ListMembershipUi>> = combine(repository.lists, repository.items) { lists, items ->
-        val knownIds = items.mapTo(HashSet()) { it.appId }
+    val lists: StateFlow<List<ListMembershipUi>> = combine(repository.lists, knownIds) { lists, known ->
         lists.map { list ->
-            val visible = list.appIds.filter { it in knownIds }
+            val visible = list.appIds.filter { it in known }
             val idx = visible.indexOf(appId)
             ListMembershipUi(list = list, member = idx >= 0, position = idx, total = visible.size)
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()

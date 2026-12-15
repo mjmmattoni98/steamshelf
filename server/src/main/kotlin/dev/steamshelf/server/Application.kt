@@ -1,6 +1,7 @@
 package dev.steamshelf.server
 
 import dev.steamshelf.media.Artwork
+import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.server.routes.apiRoutes
 import dev.steamshelf.server.routes.mediaRoutes
 import dev.steamshelf.server.routes.gameRoutes
@@ -15,6 +16,7 @@ import dev.steamshelf.server.views.errorPage
 import dev.steamshelf.server.views.respondHtmlPage
 import io.ktor.http.CacheControl
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
@@ -25,8 +27,8 @@ import io.ktor.server.http.content.staticResources
 import io.ktor.server.plugins.autohead.AutoHeadResponse
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.excludeContentType
 import io.ktor.server.plugins.compression.gzip
-import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.header
 import io.ktor.server.request.path
@@ -66,9 +68,13 @@ object BuildInfo {
 
 /** The web app. [sessionKey] signs the session cookies. */
 fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
-    install(XForwardedHeaders)
     install(AutoHeadResponse)
-    install(Compression) { gzip() }
+    install(Compression) {
+        gzip {
+            excludeContentType(ContentType.Image.Any)
+            excludeContentType(ContentType.Text.EventStream)
+        }
+    }
     install(SSE)
     install(CallLogging) {
         level = Level.INFO
@@ -121,7 +127,7 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
         get("/favicon.ico") { call.respondRedirect("/static/icon.svg", permanent = true) }
         get("/health") { call.respondText("ok") }
 
-        authRoutes(container) { PageChrome(assetVersion = BuildInfo.assetVersion) }
+        authRoutes(container) { call -> PageChrome(assetVersion = BuildInfo.assetVersion, locale = call.uiLocale()) }
 
         authenticate(SETUP_AUTH) { setupRoutes(container, chrome) }
 
@@ -146,14 +152,55 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
 private suspend fun ApplicationCall.artwork(container: ServerContainer) {
     val url = Artwork.parse(parameters["reference"].orEmpty()) ?: return respond(HttpStatusCode.BadRequest)
     container.repository.awaitLoaded()
-    val file = container.artwork.get(url)
+    var file = container.artwork.get(url)
     if (file == null) {
         response.header("Cache-Control", "no-store")
         return respond(HttpStatusCode.BadGateway)
     }
     response.header("Cache-Control", "private, max-age=2592000, immutable")
     response.header("X-Content-Type-Options", "nosniff")
-    respondFile(file)
+    try {
+        respondFile(file)
+    } catch (_: java.io.FileNotFoundException) {
+        // Guard against a narrow TOCTOU window if trim() evicted a transient file just before respondFile.
+        file = container.artwork.get(url)
+        if (file == null) {
+            response.header("Cache-Control", "no-store")
+            return respond(HttpStatusCode.BadGateway)
+        }
+        respondFile(file)
+    } catch (_: java.nio.file.NoSuchFileException) {
+        file = container.artwork.get(url)
+        if (file == null) {
+            response.header("Cache-Control", "no-store")
+            return respond(HttpStatusCode.BadGateway)
+        }
+        respondFile(file)
+    }
+}
+
+fun ApplicationCall.uiLocale(): MediaLocale {
+    val accept = request.header(HttpHeaders.AcceptLanguage).orEmpty()
+    var bestEs = -1.0
+    var bestEn = -1.0
+    for (part in accept.split(',')) {
+        val segments = part.split(';')
+        val tag = segments.firstOrNull()?.trim()?.lowercase().orEmpty()
+        if (tag.isEmpty()) continue
+        val q = segments.drop(1)
+            .map { it.trim().lowercase() }
+            .firstOrNull { it.startsWith("q=") }
+            ?.removePrefix("q=")
+            ?.toDoubleOrNull()
+            ?.coerceIn(0.0, 1.0)
+            ?: 1.0
+        if (q <= 0.0) continue
+        when {
+            tag == "es" || tag.startsWith("es-") -> if (q > bestEs) bestEs = q
+            tag == "en" || tag.startsWith("en-") -> if (q > bestEn) bestEn = q
+        }
+    }
+    return if (bestEs > bestEn) MediaLocale.ES else MediaLocale.EN
 }
 
 /** The top bar shows the account and sync status only to the signed-in owner. */
@@ -163,6 +210,8 @@ private suspend fun ApplicationCall.pageChrome(container: ServerContainer): Page
         account = owner?.let { container.settings.account.first() ?: it.account },
         sync = if (owner != null) container.repository.sync.value else null,
         assetVersion = BuildInfo.assetVersion,
+        locale = uiLocale(),
+        persistenceWarning = if (owner != null) container.repository.persistenceWarning.value else null,
     )
 }
 

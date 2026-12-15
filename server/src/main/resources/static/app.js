@@ -6,12 +6,20 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   document.addEventListener('submit', event => {
     const form = event.target;
-    if (!form.matches('.om-connection form, .page-media form[action^="/media/analyze"]')) return;
     const button = event.submitter;
+    const isAiGuide = Boolean(button && (button.hasAttribute('data-ai-submit') || button.getAttribute('formaction')?.startsWith('/media/guide')));
+    if (!isAiGuide && !form.matches('.om-connection form, .page-media form[action^="/media/analyze"]')) return;
     if (!button) return;
+    const es = document.documentElement.lang === 'es';
     button.dataset.idleLabel = button.textContent;
     button.disabled = true;
-    button.textContent = form.elements.namedItem('secret') ? 'Comprobando…' : 'Procesando…';
+    button.setAttribute('aria-busy', 'true');
+    button.textContent = form.elements.namedItem('secret')
+      ? (es ? 'Comprobando…' : 'Verifying…')
+      : (isAiGuide ? (es ? 'Consultando a la IA…' : 'Asking AI…') : (es ? 'Procesando…' : 'Processing…'));
+    form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(el => {
+      if (el !== button) el.disabled = true;
+    });
   });
   window.addEventListener('pagehide', () => {
     document.querySelectorAll('.om-connection [name=secret]').forEach(field => { field.value = ''; });
@@ -19,8 +27,12 @@
   window.addEventListener('pageshow', () => {
     document.querySelectorAll('[data-idle-label]').forEach(button => {
       button.disabled = false;
+      button.removeAttribute('aria-busy');
       button.textContent = button.dataset.idleLabel;
       delete button.dataset.idleLabel;
+      button.form?.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(el => {
+        el.disabled = false;
+      });
     });
   });
   const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -193,9 +205,21 @@
     });
   }
 
+  function isEditingGameForm(gameEl) {
+    const active = document.activeElement;
+    return Boolean(gameEl && active && gameEl.contains(active) && active.matches('input, textarea, select'));
+  }
+
   document.body.addEventListener('htmx:beforeRequest', (e) => {
-    if (e.detail.elt?.id === 'game' && e.detail.elt.dataset.pollStopped === '1') {
-      e.preventDefault();
+    if (e.detail.elt?.id === 'game') {
+      if (e.detail.elt.dataset.pollStopped === '1') {
+        e.preventDefault();
+        return;
+      }
+      if (activeGameWrites.size > 0 || isEditingGameForm(e.detail.elt)) {
+        e.preventDefault();
+        scheduleGamePollRetry(e.detail.elt, 2000);
+      }
     }
   });
   document.body.addEventListener('htmx:beforeSend', (e) => {
@@ -256,9 +280,33 @@
 
   let filtersTrigger = null;
 
+  function focusableIn(root) {
+    return Array.from(root.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((el) => el.offsetParent !== null);
+  }
+
+  function setSheetBackgroundInert(inert) {
+    ['.topbar', '.toolbar', '#results', '#back-to-top'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.inert = inert;
+    });
+  }
+
   function setFiltersOpen(open) {
+    const panel = $('#filters');
     document.body.classList.toggle('filters-open', open);
     document.querySelectorAll('[data-filters-open]').forEach((b) => b.setAttribute('aria-expanded', String(open)));
+    if (panel) {
+      if (open) {
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-modal', 'true');
+      } else {
+        panel.removeAttribute('role');
+        panel.removeAttribute('aria-modal');
+      }
+    }
+    setSheetBackgroundInert(open);
     if (open) {
       $('#filters .filters-head button')?.focus();
     } else if (filtersTrigger?.isConnected) {
@@ -266,6 +314,29 @@
       filtersTrigger = null;
     }
   }
+
+  document.addEventListener('keydown', (e) => {
+    if (!document.body.classList.contains('filters-open')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setFiltersOpen(false);
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const panel = $('#filters');
+    if (!panel) return;
+    const focusables = focusableIn(panel);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
 
   async function copyText(text) {
     if (navigator.clipboard?.writeText) {
@@ -338,6 +409,8 @@
           }
         }
         dialog.showModal();
+        const searchInput = dialog.querySelector('input[type="search"]');
+        if (searchInput) searchInput.focus();
         // The dialog runs its automatic search each time it opens, like the app.
         const results = dialog.querySelector('[hx-trigger="dialog-open"]');
         if (results) htmx.trigger(results, 'dialog-open');
@@ -1181,8 +1254,15 @@
     bar.dataset.running = String(s.running);
     $('.sync-label', bar).textContent = s.label;
     const track = $('.bar', bar);
-    track.classList.toggle('indeterminate', !(s.total > 0));
-    $('span', track).style.width = s.total > 0 ? `${Math.round((s.done * 100) / s.total)}%` : '0%';
+    const hasTotal = s.total > 0;
+    const pct = hasTotal ? Math.round((s.done * 100) / s.total) : 0;
+    track.classList.toggle('indeterminate', !hasTotal);
+    if (hasTotal) {
+      track.setAttribute('aria-valuenow', String(pct));
+    } else {
+      track.removeAttribute('aria-valuenow');
+    }
+    $('span', track).style.width = hasTotal ? `${pct}%` : '0%';
     const syncNow = $('#sync-now');
     if (syncNow) {
       syncNow.disabled = s.running;

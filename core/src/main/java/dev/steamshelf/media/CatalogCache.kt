@@ -1,12 +1,14 @@
 package dev.steamshelf.media
 
 import dev.steamshelf.data.CacheStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** Only public Open Library and Wikidata fields. Never serialize a lookup, a user's Work or reviews. */
 @Serializable
@@ -18,6 +20,7 @@ internal data class CatalogFacts(
 
 class CatalogCache(private val disk: CacheStore, private val clock: () -> Long = System::currentTimeMillis) {
     private val lock = Mutex()
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<CatalogFacts>>()
     private val serializer = MapSerializer(String.serializer(), CatalogFacts.serializer())
     private var data: Map<String, CatalogFacts>? = null
     private var generation = 0L
@@ -39,16 +42,33 @@ class CatalogCache(private val disk: CacheStore, private val clock: () -> Long =
             read()[key]?.takeIf { it.expires > clock() }?.let { return it }
             generation
         }
-        val fresh = load()
-        save(mapOf(key to fresh), start)
-        return fresh
+        val created = CompletableDeferred<CatalogFacts>()
+        val existing = inFlight.putIfAbsent(key, created)
+        if (existing != null) return existing.await()
+        return try {
+            val fresh = load()
+            save(mapOf(key to fresh), start)
+            created.complete(fresh)
+            fresh
+        } catch (t: Throwable) {
+            created.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlight.remove(key, created)
+        }
     }
 
     private suspend fun save(facts: Map<String, CatalogFacts>, start: Long) = lock.withLock {
         if (generation != start || facts.isEmpty()) return@withLock
         val now = clock()
-        val updated = read().filterValues { it.expires > now } +
-            facts.mapValues { it.value.copy(expires = now + DAY) }
+        val current = read().filterValues { it.expires > now }
+        // Avoid rewriting the entire JSON file when incoming facts match unexpired cached entries.
+        val changed = facts.filter { (k, v) ->
+            val old = current[k]
+            old == null || old.copy(expires = 0) != v.copy(expires = 0)
+        }
+        if (changed.isEmpty()) return@withLock
+        val updated = current + changed.mapValues { it.value.copy(expires = now + DAY) }
         val bounded = if (updated.size <= 512) updated else
             updated.entries.sortedByDescending { it.value.expires }.take(512).associate { it.toPair() }
         data = bounded

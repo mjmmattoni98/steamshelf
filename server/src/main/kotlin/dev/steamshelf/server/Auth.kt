@@ -7,6 +7,7 @@ import dev.steamshelf.server.views.PageChrome
 import dev.steamshelf.server.views.loginPage
 import dev.steamshelf.server.views.notOwnerPage
 import dev.steamshelf.server.views.respondHtmlPage
+import io.ktor.http.Cookie
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -19,7 +20,6 @@ import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.bearer
 import io.ktor.server.auth.principal
 import io.ktor.server.auth.session
-import io.ktor.server.plugins.origin
 import io.ktor.server.request.header
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.uri
@@ -40,7 +40,10 @@ import io.ktor.server.sessions.set
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import org.slf4j.LoggerFactory
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
 /** The signed session cookie: who signed in through Steam, and when. */
@@ -56,7 +59,11 @@ const val OWNER_AUTH = "owner"
 const val SETUP_AUTH = "setup"
 const val API_AUTH = "api"
 private const val SESSION_COOKIE = "steamshelf_session"
+internal const val OAUTH_STATE_COOKIE = "steamshelf_oauth_state"
 private const val SESSION_MAX_AGE_MS = 90L * 24 * 60 * 60 * 1000
+private val LOOPBACK_PEERS = setOf("127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "localhost")
+private val SAFE_HOST = Regex("^[A-Za-z0-9.-]+(:[0-9]{1,5})?$|^\\[[0-9A-Fa-f:]+\\](:[0-9]{1,5})?$")
+private val STATE_RANDOM = SecureRandom()
 
 private object WebSessionSerializer : SessionSerializer<WebSession> {
     override fun serialize(session: WebSession): String = "${session.steamId}.${session.issuedAt}"
@@ -139,7 +146,7 @@ private fun Application.installSameOriginCheck(config: ServerConfig) {
         if (method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Options) return@intercept
         val origin = call.request.header(HttpHeaders.Origin)
         val fetchSite = call.request.header("Sec-Fetch-Site")
-        val allowed = setOfNotNull(call.baseUrl(null), config.publicUrl)
+        val allowed = setOfNotNull(call.baseUrl(config.copy(publicUrl = null)), config.publicUrl)
         val crossSite = (origin != null && origin !in allowed) || fetchSite == "cross-site"
         if (crossSite) {
             call.respondText("Cross-site request refused.", status = HttpStatusCode.Forbidden)
@@ -148,17 +155,45 @@ private fun Application.installSameOriginCheck(config: ServerConfig) {
     }
 }
 
+private fun isLoopbackPeer(peer: String?): Boolean {
+    val clean = peer?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]") ?: return false
+    val unmapped = clean.removePrefix("::ffff:")
+    return clean in LOOPBACK_PEERS ||
+        unmapped in LOOPBACK_PEERS ||
+        unmapped.startsWith("127.") ||
+        clean == "::ffff:7f00:1"
+}
+
 /**
  * Where the browser reaches this server, e.g. https://raspberrypi.tailnet.ts.net. [config]'s public URL wins;
- * otherwise it comes from the request, which behind `tailscale serve` carries the original host and
- * X-Forwarded-Proto: https (the XForwardedHeaders plugin applies them).
+ * otherwise X-Forwarded-Proto / X-Forwarded-Host are honored only when [ServerConfig.trustProxy] is set or
+ * the direct socket peer address is loopback (e.g. local `tailscale serve`), preventing LAN header spoofing
+ * and avoiding reverse-DNS lookups on `remoteHost`.
  */
 fun ApplicationCall.baseUrl(config: ServerConfig?): String {
     config?.publicUrl?.let { return it }
-    val origin = request.origin
-    val defaultPort = if (origin.scheme == "https") 443 else 80
-    val port = origin.serverPort
-    return "${origin.scheme}://${origin.serverHost}${if (port == defaultPort || port <= 0) "" else ":$port"}"
+    val local = request.local
+    val trustForwarded = config?.trustProxy == true || isLoopbackPeer(local.remoteAddress)
+    val forwardedProto = if (trustForwarded) {
+        request.header("X-Forwarded-Proto")?.substringBefore(',')?.trim()?.lowercase()
+            ?.takeIf { it == "http" || it == "https" }
+    } else {
+        null
+    }
+    val forwardedHost = if (trustForwarded) {
+        request.header("X-Forwarded-Host")?.substringBefore(',')?.trim()
+            ?.takeIf { SAFE_HOST.matches(it) }
+    } else {
+        null
+    }
+    val scheme = forwardedProto ?: local.scheme
+    if (forwardedHost != null) {
+        val defaultSuffix = if (scheme == "https") ":443" else ":80"
+        return "$scheme://${forwardedHost.removeSuffix(defaultSuffix)}"
+    }
+    val defaultPort = if (scheme == "https") 443 else 80
+    val port = local.serverPort
+    return "$scheme://${local.serverHost}${if (port == defaultPort || port <= 0) "" else ":$port"}"
 }
 
 /**
@@ -184,7 +219,29 @@ class NonceGuard(private val clock: () -> Long) {
 
 private val log = LoggerFactory.getLogger("dev.steamshelf.server.Auth")
 
-fun Route.authRoutes(container: ServerContainer, chrome: () -> PageChrome) {
+private fun newLoginState(): String {
+    val bytes = ByteArray(16)
+    STATE_RANDOM.nextBytes(bytes)
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+}
+
+internal fun ApplicationCall.issueOpenIdState(allowHttp: Boolean): String {
+    val state = newLoginState()
+    response.cookies.append(
+        Cookie(
+            name = OAUTH_STATE_COOKIE,
+            value = state,
+            maxAge = 300,
+            path = "/auth/steam/callback",
+            secure = !allowHttp,
+            httpOnly = true,
+            extensions = mapOf("SameSite" to "Lax"),
+        ),
+    )
+    return state
+}
+
+fun Route.authRoutes(container: ServerContainer, chrome: (ApplicationCall) -> PageChrome) {
     val nonces = NonceGuard(container.clock)
 
     get("/login") {
@@ -193,40 +250,80 @@ fun Route.authRoutes(container: ServerContainer, chrome: () -> PageChrome) {
         if (session != null && account != null && session.steamId == account.steamId && container.sessionIsCurrent(session)) {
             return@get call.respondRedirect("/")
         }
+        val layout = chrome(call)
+        val es = layout.locale == dev.steamshelf.media.MediaLocale.ES
         val error = when (call.request.queryParameters["error"]) {
-            "insecure" -> "Open SteamShelf through its HTTPS address (https://…ts.net) to sign in, or set STEAMSHELF_ALLOW_HTTP=true for plain HTTP."
-            else -> call.request.queryParameters["message"]?.take(300)
+            "insecure" -> if (es) {
+                "Abre SteamShelf desde su dirección HTTPS (https://…ts.net) para iniciar sesión, o activa STEAMSHELF_ALLOW_HTTP=true para HTTP."
+            } else {
+                "Open SteamShelf through its HTTPS address (https://…ts.net) to sign in, or set STEAMSHELF_ALLOW_HTTP=true for plain HTTP."
+            }
+            "cancelled" -> if (es) "Inicio de sesión cancelado." else "Sign-in was cancelled."
+            "state" -> if (es) "La sesión de inicio caducó o no empezó en este navegador. Inténtalo de nuevo." else "Sign-in session expired or did not start in this browser. Please try again."
+            "replay" -> if (es) "Respuesta de inicio de sesión caducada o repetida. Vuelve a iniciar sesión." else "Stale or replayed sign-in response. Please sign in again."
+            "verify" -> if (es) "Steam no pudo verificar el inicio de sesión. Inténtalo de nuevo." else "Steam couldn't verify the sign-in. Please try again."
+            "failed" -> if (es) "Error al iniciar sesión. Inténtalo de nuevo." else "Sign-in failed. Please try again."
+            else -> null
         }
-        call.respondHtmlPage { loginPage(chrome(), error) }
+        call.respondHtmlPage { loginPage(layout, error) }
     }
 
     get("/auth/steam") {
         val base = call.baseUrl(container.config)
         if (!container.config.allowHttp && !base.startsWith("https://")) return@get call.respondRedirect("/login?error=insecure")
-        call.respondRedirect(SteamOpenId.loginUrl(returnTo = "$base/auth/steam/callback", realm = "$base/"))
+        val state = call.issueOpenIdState(container.config.allowHttp)
+        call.respondRedirect(SteamOpenId.loginUrl(returnTo = "$base/auth/steam/callback?state=$state", realm = "$base/"))
     }
 
     get("/auth/steam/callback") {
         val base = call.baseUrl(container.config)
-        val returnTo = "$base/auth/steam/callback"
         val params = call.request.queryParameters
+        val cookieState = call.request.cookies[OAUTH_STATE_COOKIE]
+        val queryState = params["state"]
+        call.response.cookies.append(
+            Cookie(
+                name = OAUTH_STATE_COOKIE,
+                value = "",
+                maxAge = 0,
+                path = "/auth/steam/callback",
+                secure = !container.config.allowHttp,
+                httpOnly = true,
+                extensions = mapOf("SameSite" to "Lax"),
+            ),
+        )
+        val validState = !cookieState.isNullOrBlank() &&
+            !queryState.isNullOrBlank() &&
+            MessageDigest.isEqual(cookieState.toByteArray(Charsets.UTF_8), queryState.toByteArray(Charsets.UTF_8))
+        if (!validState) {
+            log.info("Steam sign-in rejected: missing or mismatched login state cookie")
+            return@get call.respondRedirect("/login?error=state")
+        }
+        val returnTo = "$base/auth/steam/callback?state=$queryState"
         val steamId = try {
             if (params["openid.mode"] != "cancel" && !nonces.accept(params["openid.response_nonce"])) {
-                throw SteamApiException(SteamApiException.Reason.SIGN_IN_UNEXPECTED, "Stale or replayed sign-in response.")
+                return@get call.respondRedirect("/login?error=replay")
             }
             SteamOpenId.verify(container.http, base + call.request.uri, returnTo)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SteamApiException) {
+            log.info("Steam sign-in failed: {}", e.message)
+            val code = when (e.reason) {
+                SteamApiException.Reason.SIGN_IN_CANCELLED -> "cancelled"
+                SteamApiException.Reason.SIGN_IN_NOT_VERIFIED -> "verify"
+                else -> "failed"
+            }
+            return@get call.respondRedirect("/login?error=$code")
         } catch (e: Exception) {
             log.info("Steam sign-in failed: {}", e.message)
-            return@get call.respondRedirect("/login?message=" + java.net.URLEncoder.encode(e.userMessage(), Charsets.UTF_8))
+            return@get call.respondRedirect("/login?error=failed")
         }
 
         val account = container.settings.account.first()
         if (account != null && account.steamId != steamId) {
             log.warn("Refused sign-in by {}: this server belongs to another account", steamId)
             call.sessions.clear<WebSession>()
-            return@get call.respondHtmlPage(HttpStatusCode.Forbidden) { notOwnerPage(chrome()) }
+            return@get call.respondHtmlPage(HttpStatusCode.Forbidden) { notOwnerPage(chrome(call)) }
         }
         call.sessions.set(WebSession(steamId, container.clock()))
         call.respondRedirect(if (account == null) "/setup" else "/")

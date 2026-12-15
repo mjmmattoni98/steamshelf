@@ -62,6 +62,30 @@ internal data class ImportedLibraries(val lastId: Int = 0, val games: List<Owned
         }
         return ImportedLibraries(nextId, games.filterNot { it.source == source } + replacement)
     }
+
+    /** Adds non-Steam games not already present (preserving existing server entries and IDs). */
+    fun merge(incoming: List<OwnedGame>): ImportedLibraries {
+        if (incoming.isEmpty()) return this
+        val existingKeys = games.mapTo(HashSet()) { it.source to titleKey(it.name) }
+        var nextId = lastId
+        val added = mutableListOf<OwnedGame>()
+        for (game in incoming) {
+            if (game.source == LibrarySource.STEAM) continue
+            val cleanName = game.name.trim()
+            if (cleanName.isEmpty() || cleanName.length > 300 || cleanName.any { it.isISOControl() }) continue
+            val key = game.source to titleKey(cleanName)
+            if (key in existingKeys) continue
+            existingKeys += key
+            added += OwnedGame(
+                appId = --nextId,
+                name = cleanName,
+                playtimeForever = if (game.playtimeKnown && game.playtimeForever >= 0) game.playtimeForever else 0,
+                source = game.source,
+                playtimeKnown = game.playtimeKnown && game.playtimeForever >= 0,
+            )
+        }
+        return if (added.isEmpty()) this else ImportedLibraries(nextId, games + added)
+    }
 }
 
 private fun titleKey(name: String): String = name.lowercase(Locale.ROOT)

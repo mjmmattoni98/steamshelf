@@ -10,6 +10,7 @@ import dev.steamshelf.data.server.RemoteAccount
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibraryPrefs
 import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.ServerConnection
 import dev.steamshelf.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -99,6 +100,18 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
                 libraries.replace(source, titles, keepKnownPlaytime)
             }
             prefs[Keys.IMPORTED_LIBRARIES] = json.encodeToString(libraries)
+        }
+    }
+
+    internal suspend fun mergeImportedLibraries(incoming: List<OwnedGame>) {
+        if (incoming.isEmpty()) return
+        store.edit { prefs ->
+            if (prefs[Keys.STEAM_ID].isNullOrBlank() || prefs[Keys.API_KEY].isNullOrBlank()) return@edit
+            val current = decodeImportedLibraries(prefs[Keys.IMPORTED_LIBRARIES])
+            val merged = current.merge(incoming)
+            if (merged != current) {
+                prefs[Keys.IMPORTED_LIBRARIES] = json.encodeToString(merged)
+            }
         }
     }
 

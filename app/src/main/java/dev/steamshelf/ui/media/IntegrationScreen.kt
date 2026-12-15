@@ -11,7 +11,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -20,9 +22,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dev.steamshelf.AppContainer
+import dev.steamshelf.R
 import dev.steamshelf.data.server.ServerApiException
 import dev.steamshelf.media.*
 import dev.steamshelf.model.ServerConnection
+import dev.steamshelf.ui.common.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -33,7 +37,7 @@ class IntegrationViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var busy by mutableStateOf(false)
         private set
-    var notice by mutableStateOf<String?>(null)
+    var notice by mutableStateOf<UiText?>(null)
         private set
 
     init {
@@ -50,6 +54,10 @@ class IntegrationViewModel(private val container: AppContainer) : ViewModel() {
         if (!busy) viewModelScope.launch { perform(server, edit) }
     }
 
+    fun noticeShown() {
+        notice = null
+    }
+
     private suspend fun perform(server: ServerConnection, edit: IntegrationEdit?) {
         busy = true
         notice = null
@@ -57,23 +65,27 @@ class IntegrationViewModel(private val container: AppContainer) : ViewModel() {
             val result = container.serverApi.integrations(server, edit)
             if (server != connection.value) return
             state = result
+            if (edit != null) container.media.invalidateProviderStatus()
             notice = when {
                 edit == null -> null
-                edit.remove -> "Credencial eliminada."
-                edit.provider == null -> "Permisos guardados."
-                else -> "Conexión comprobada y guardada en el servidor."
+                edit.remove -> UiText.Res(R.string.integrations_notice_removed)
+                edit.provider == null -> UiText.Res(R.string.integrations_notice_permissions_saved)
+                else -> UiText.Res(R.string.integrations_notice_saved)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ServerApiException) {
             notice = when (e.reason) {
-                ServerApiException.Reason.NOT_FOUND -> "Actualiza el servidor para gestionar las conexiones."
-                ServerApiException.Reason.INVALID_INPUT -> e.detail ?: "Comprueba la credencial."
-                else -> "No se pudo acceder al servidor. Comprueba la conexión y el token."
+                ServerApiException.Reason.NOT_FOUND -> UiText.Res(R.string.integrations_error_update_server)
+                ServerApiException.Reason.INVALID_INPUT -> e.detail?.takeIf { it.isNotBlank() }?.let(UiText::Plain)
+                    ?: UiText.Res(R.string.integrations_error_check_credential)
+                else -> UiText.Res(R.string.integrations_error_server_access)
             }
         } catch (_: Exception) {
-            notice = "No se pudo contactar con el servidor."
-        } finally { busy = false }
+            notice = UiText.Res(R.string.integrations_error_network)
+        } finally {
+            busy = false
+        }
     }
 }
 
@@ -82,42 +94,62 @@ class IntegrationViewModel(private val container: AppContainer) : ViewModel() {
 fun IntegrationScreen(vm: IntegrationViewModel, onBack: () -> Unit, onConnect: () -> Unit) {
     val server by vm.connection.collectAsStateWithLifecycle()
     val state = vm.state
+    val res = LocalResources.current
+    val locale = deviceMediaLocale()
     val notifications = remember { SnackbarHostState() }
     LaunchedEffect(vm.notice) {
-        vm.notice?.let { notifications.showSnackbar(it) }
+        vm.notice?.let {
+            notifications.showSnackbar(it.resolve(res))
+            vm.noticeShown()
+        }
     }
     Scaffold(
         snackbarHost = { SnackbarHost(notifications) },
         topBar = {
             TopAppBar(
-                title = { Text("IA y opiniones") },
-                navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
+                title = { Text(stringResource(R.string.integrations_title)) },
+                navigationIcon = {
+                    IconButton(onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                    }
+                },
                 actions = {
-                    if (server != null) TextButton({ vm.submit() }, enabled = !vm.busy) { Text("Actualizar") }
+                    if (server != null) {
+                        TextButton({ vm.submit() }, enabled = !vm.busy) {
+                            Text(stringResource(R.string.integrations_refresh))
+                        }
+                    }
                 },
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             if (server == null) {
-                Text("Conecta la app a tu servidor OmniShelf para gestionar OpenRouter, TMDB y Trakt desde el móvil.")
-                Button(onConnect) { Text("Conectar servidor") }
+                Text(stringResource(R.string.integrations_connect_prompt))
+                Button(onConnect) { Text(stringResource(R.string.integrations_connect_button)) }
                 return@Column
             }
-            Text("Las credenciales se guardan cifradas en tu servidor y se comparten con la web.")
+            Text(stringResource(R.string.integrations_encrypted_hint))
             if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (state == null) {
-                if (!vm.busy) Text(vm.notice ?: "Cargando ajustes…")
+                if (!vm.busy) Text(vm.notice?.resolve(res) ?: stringResource(R.string.integrations_loading))
                 return@Column
             }
             if (state.unreadable) {
-                Text("Restaura integrations.key en el servidor para recuperar tus credenciales.")
+                Text(stringResource(R.string.integrations_unreadable))
                 return@Column
             }
             Integration.entries.forEach { provider ->
                 key(provider, server, state.revision) {
-                    ProviderCard(provider, state, vm)
+                    ProviderCard(provider, state, vm, locale)
                 }
             }
         }
@@ -125,7 +157,7 @@ fun IntegrationScreen(vm: IntegrationViewModel, onBack: () -> Unit, onConnect: (
 }
 
 @Composable
-private fun ProviderCard(provider: Integration, state: IntegrationState, vm: IntegrationViewModel) {
+private fun ProviderCard(provider: Integration, state: IntegrationState, vm: IntegrationViewModel, locale: MediaLocale) {
     val handler = LocalUriHandler.current
     val saved = provider in state.saved
     var secret by remember { mutableStateOf("") }
@@ -134,50 +166,78 @@ private fun ProviderCard(provider: Integration, state: IntegrationState, vm: Int
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(provider.label, style = MaterialTheme.typography.titleLarge)
-            Text(state.status(provider), color = MaterialTheme.colorScheme.primary)
-            Text(provider.description, style = MaterialTheme.typography.bodyMedium)
-            if (router && state.customModel) Text("Al desconectar OpenRouter se usará el modelo del servidor.")
-            TextButton({ runCatching { handler.openUri(provider.url) } }) { Text("Obtener ${provider.credential}") }
+            Text(state.status(provider, locale), color = MaterialTheme.colorScheme.primary)
+            Text(provider.description(locale), style = MaterialTheme.typography.bodyMedium)
+            if (router && state.customModel) Text(stringResource(R.string.integrations_custom_model_hint))
+            TextButton({ runCatching { handler.openUri(provider.url) } }) {
+                Text(stringResource(R.string.integrations_get_credential, provider.credential))
+            }
             OutlinedTextField(
-                value = secret, onValueChange = { secret = it.take(2048) }, modifier = Modifier.fillMaxWidth(),
-                label = { Text(provider.credential) }, singleLine = true,
+                value = secret,
+                onValueChange = { secret = it.take(2048) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(provider.credential) },
+                singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
             )
-            Button({
-                vm.submit(IntegrationEdit(state.revision, provider, secret))
-                secret = ""
-            }, enabled = secret.isNotBlank() && !vm.busy) { Text("Comprobar y guardar") }
-            if (saved) TextButton({ remove = true }, enabled = !vm.busy) { Text("Eliminar clave") }
+            Button(
+                onClick = {
+                    vm.submit(IntegrationEdit(state.revision, provider, secret))
+                    secret = ""
+                },
+                enabled = secret.isNotBlank() && !vm.busy,
+            ) { Text(stringResource(R.string.integrations_verify_save)) }
+            if (saved) {
+                TextButton({ remove = true }, enabled = !vm.busy) {
+                    Text(stringResource(R.string.integrations_remove_key))
+                }
+            }
             if (router) {
-                Text("Solo al consultarlo se enviarán la petición, tus temas y los candidatos a OpenRouter y al proveedor del modelo. Tus notas privadas quedan fuera.",
-                    style = MaterialTheme.typography.bodySmall)
+                Text(
+                    stringResource(R.string.integrations_openrouter_privacy),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 if (saved) {
                     var choices by remember { mutableStateOf(state.summaries) }
                     HorizontalDivider()
-                    Text("Análisis de opiniones", style = MaterialTheme.typography.titleMedium)
-                    Text("Activa solo las fuentes cuyos extractos puedas compartir al pulsar «Analizar».")
+                    Text(stringResource(R.string.integrations_review_analysis), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.integrations_review_analysis_hint))
                     summarySources.forEach { (id, label) ->
-                        Row(Modifier.fillMaxWidth().toggleable(id in choices, enabled = !vm.busy, role = Role.Checkbox) {
-                            choices = if (it) choices + id else choices - id
-                        }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .toggleable(id in choices, enabled = !vm.busy, role = Role.Checkbox) {
+                                    choices = if (it) choices + id else choices - id
+                                }
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Checkbox(id in choices, null, Modifier.padding(end = 12.dp), enabled = !vm.busy)
                             Text(label)
                         }
                     }
-                    OutlinedButton({ vm.submit(IntegrationEdit(state.revision, summaries = choices)) },
-                        enabled = choices != state.summaries && !vm.busy) { Text("Guardar permisos") }
+                    OutlinedButton(
+                        onClick = { vm.submit(IntegrationEdit(state.revision, summaries = choices)) },
+                        enabled = choices != state.summaries && !vm.busy,
+                    ) { Text(stringResource(R.string.integrations_save_permissions)) }
                 }
             }
         }
     }
-    if (remove) AlertDialog(
-        onDismissRequest = { remove = false },
-        title = { Text("¿Eliminar la clave de ${provider.label}?") },
-        text = { Text("Este cambio afecta a todos los dispositivos vinculados al servidor.") },
-        confirmButton = {
-            TextButton({ remove = false; vm.submit(IntegrationEdit(state.revision, provider, remove = true)) }) { Text("Eliminar") }
-        },
-        dismissButton = { TextButton({ remove = false }) { Text("Cancelar") } },
-    )
+    if (remove) {
+        AlertDialog(
+            onDismissRequest = { remove = false },
+            title = { Text(stringResource(R.string.integrations_remove_title, provider.label)) },
+            text = { Text(stringResource(R.string.integrations_remove_message)) },
+            confirmButton = {
+                TextButton({ remove = false; vm.submit(IntegrationEdit(state.revision, provider, remove = true)) }) {
+                    Text(stringResource(R.string.lists_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton({ remove = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
 }

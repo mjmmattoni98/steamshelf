@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockWebServer
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.util.concurrent.CopyOnWriteArrayList
@@ -150,9 +151,16 @@ class ServerTest {
         followRedirects = false
     }
 
-    private suspend fun HttpClient.signIn(steamId: String = SampleLibrary.STEAM_ID): HttpResponse {
-        val callback = FakeOpenId.callbackUrl("http://localhost/auth/steam/callback", steamId)
-        return get(callback.removePrefix("http://localhost"))
+    private suspend fun HttpClient.signIn(
+        steamId: String = SampleLibrary.STEAM_ID,
+        block: io.ktor.client.request.HttpRequestBuilder.() -> Unit = {},
+    ): HttpResponse {
+        val start = get("/auth/steam", block)
+        val location = requireNotNull(start.headers[HttpHeaders.Location]) { "Expected redirect from /auth/steam" }
+        val returnTo = requireNotNull(location.toHttpUrl().queryParameter("openid.return_to")) { "Missing return_to in $location" }
+        val callback = FakeOpenId.callbackUrl(returnTo, steamId).toHttpUrl()
+        val pathAndQuery = callback.encodedPath + callback.encodedQuery?.let { "?$it" }.orEmpty()
+        return get(pathAndQuery, block)
     }
 
     /** Signs in as the owner, enters the API key and waits for the first sync to finish. */
@@ -244,11 +252,13 @@ class ServerTest {
         val series = Work("maze-44933", Kind.SERIES, "Severance", imdb = "tt11280740")
         container.repository.changeShelf(Change(Operation.SAVE, series.key, Entry(series, notes = "PRIVATE-NOTES"), revision = 0))
         val detail = "/media?key=maze-44933"
-        val empty = web.get(detail).bodyAsText()
+        val empty = web.get(detail) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(empty.contains("Conectar TMDB o Trakt"))
         assertTrue(empty.contains("https://www.imdb.com/title/tt11280740/reviews/"))
-        assertTrue(web.get("$route?work=ol-OL893414W").bodyAsText().contains("/media?key=ol-OL893414W"))
-        assertTrue(web.get("$route?work=maze-44933").bodyAsText().contains("Volver a la ficha"))
+        assertTrue(web.get("$route?work=ol-OL893414W") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("/media?key=ol-OL893414W"))
+        assertTrue(web.get("$route?work=maze-44933") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Volver a la ficha"))
+        // Verify English locale renders consistent English UI on the same media route too.
+        assertTrue(web.get(detail).bodyAsText().contains("Connect TMDB or Trakt"))
         assertEquals(HttpStatusCode.Forbidden, web.submitForm(route, parameters {
             append("action", "key"); append("provider", "OPENROUTER"); append("secret", "test-router-private"); append("revision", "0")
         }) { header(HttpHeaders.Origin, "https://example.org") }.status)
@@ -263,15 +273,18 @@ class ServerTest {
         assertFalse(rejected.bodyAsText().contains("bad-private-key"))
         assertEquals(1L, state().revision)
         assertEquals(HttpStatusCode.OK, save(IntegrationEdit(1, Integration.TMDB, "test-tmdb-private")).status)
-        val fast = web.get(detail).bodyAsText()
+        val fast = web.get(detail) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(fast.contains("Severance") && fast.contains("hx-trigger=\"load\""))
-        val html = web.get("$detail&opinions=1") { header("HX-Request", "true") }.bodyAsText()
+        val html = web.get("$detail&opinions=1") {
+            header("HX-Request", "true")
+            header(HttpHeaders.AcceptLanguage, "es")
+        }.bodyAsText()
         assertFalse(html.contains("om-hero"))
         assertTrue(html.contains("Una serie excelente"))
         assertTrue(html.contains("Beautiful shots"))
-        assertTrue(web.get(detail).bodyAsText().contains("Beautiful shots"))
+        assertTrue(web.get(detail) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Beautiful shots"))
         assertTrue(html.contains("Español (1)") && html.contains("Inglés (1)"))
-        val english = web.get("$detail&language=en").bodyAsText()
+        val english = web.get("$detail&language=en") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(english.contains("Beautiful shots"))
         assertFalse(english.contains("Una serie excelente"))
         assertFalse(html.contains("Analizar opiniones con IA"))
@@ -279,7 +292,12 @@ class ServerTest {
         assertEquals(HttpStatusCode.UnprocessableEntity, save(IntegrationEdit(1, Integration.TMDB, remove = true)).status)
         assertEquals(HttpStatusCode.OK, save(IntegrationEdit(2, summaries = setOf("tmdb"))).status)
         assertEquals(HttpStatusCode.UnprocessableEntity, save(IntegrationEdit(3, summaries = setOf("unknown"))).status)
-        val summarized = web.submitForm("/media/analyze", parameters { append("key", series.key) }).bodyAsText()
+        val analyzePost = web.submitForm("/media/analyze", parameters { append("key", series.key) }) {
+            header(HttpHeaders.AcceptLanguage, "es")
+        }
+        assertEquals(HttpStatusCode.SeeOther, analyzePost.status)
+        val redirectLocation = requireNotNull(analyzePost.headers[HttpHeaders.Location])
+        val summarized = web.get(redirectLocation.substringBefore('#')) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(summarized.contains("Buen ritmo [1]"))
         val completion = providerCalls.single { it.url.encodedPath.endsWith("completions") }
         val body = okio.Buffer().apply { completion.body!!.writeTo(this) }.readUtf8()
@@ -361,8 +379,9 @@ class ServerTest {
             contentType(ContentType.Application.Json)
             setBody(container.json.encodeToString(Change.serializer(), change))
         }
-        assertTrue(web.get("/media").bodyAsText().contains("Qué te apetece"))
-        assertTrue(web.get("/media?tab=SEARCH&kind=GAME&q=Portal").bodyAsText().contains("owned-620"))
+        assertTrue(web.get("/media") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Qué te apetece"))
+        assertTrue(web.get("/media").bodyAsText().contains("What are you in the mood for"))
+        assertTrue(web.get("/media?tab=SEARCH&kind=GAME&q=Portal") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("owned-620"))
         val add = web.submitForm("/media/change", parameters {
             append("revision", "0"); append("op", "SAVE"); append("kind", "BOOK"); append("manual", "1")
             append("title", "Dune <script>alert(1)</script>"); append("genres", "Ciencia ficción")
@@ -373,7 +392,7 @@ class ServerTest {
         val changed = Change(Operation.SAVE, key, book.copy(progress = 200, stage = Stage.ACTIVE, rating = 9.5), revision = 1)
         assertEquals(HttpStatusCode.OK, save(changed).status)
         assertEquals(HttpStatusCode.UnprocessableEntity, save(changed).status)
-        val html = web.get("/media?key=$key").bodyAsText()
+        val html = web.get("/media?key=$key") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(html.contains("Página 200"))
         assertTrue(html.contains("9.5"))
         assertFalse(html.contains("<script>alert"))
@@ -382,11 +401,11 @@ class ServerTest {
         for ((i, id) in listOf(key, "owned-620").withIndex()) {
             assertEquals(HttpStatusCode.OK, save(Change(Operation.ADD, id, list = list, revision = i + 3L)).status)
         }
-        val mixed = web.get("/media?tab=LISTS&list=$list").bodyAsText()
+        val mixed = web.get("/media?tab=LISTS&list=$list") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(mixed.contains("Dune"))
         assertTrue(mixed.contains("Portal 2"))
-        assertTrue(web.get("/media?tab=STATS").bodyAsText().contains("Página 200"))
-        assertTrue(web.get("/media?tab=SHELF&kind=BOOK").bodyAsText().contains("Dune"))
+        assertTrue(web.get("/media?tab=STATS") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Página 200"))
+        assertTrue(web.get("/media?tab=SHELF&kind=BOOK") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Dune"))
         val snapshot = mobile.get("/api/v1/library") { header(HttpHeaders.Authorization, bearer) }
         assertEquals(state(), container.json.decodeFromString(LibrarySnapshot.serializer(), snapshot.bodyAsText()).shelf)
         assertEquals(HttpStatusCode.Forbidden, web.submitForm("/media/change", parameters {
@@ -452,15 +471,24 @@ class ServerTest {
     }
 
     @Test
-    fun `a sign-in response can't be replayed, and Steam has to confirm it`() = app {
-        val callback = FakeOpenId.callbackUrl("http://localhost/auth/steam/callback", SampleLibrary.STEAM_ID).removePrefix("http://localhost")
-        assertEquals("/setup", browser().get(callback).headers[HttpHeaders.Location])
-        val replay = browser().get(callback)
-        assertTrue(replay.headers[HttpHeaders.Location].orEmpty().startsWith("/login?message="))
+    fun `a sign-in response can't be replayed, requires browser state, and Steam has to confirm it`() = app {
+        // Direct callback without initiating /auth/steam in this browser is rejected (prevents login fixation).
+        val uninitiated = FakeOpenId.callbackUrl("http://localhost/auth/steam/callback", SampleLibrary.STEAM_ID).removePrefix("http://localhost")
+        assertEquals("/login?error=state", browser().get(uninitiated).headers[HttpHeaders.Location])
+
+        // Even with a valid state cookie, replaying the same Steam nonce is rejected.
+        val client = browser()
+        val start = client.get("/auth/steam")
+        val returnTo = start.headers[HttpHeaders.Location]!!.toHttpUrl().queryParameter("openid.return_to")!!
+        val callback = FakeOpenId.callbackUrl(returnTo, SampleLibrary.STEAM_ID).toHttpUrl()
+        val path = callback.encodedPath + "?" + callback.encodedQuery
+        assertEquals("/setup", client.get(path).headers[HttpHeaders.Location])
+        val replay = client.get(path)
+        assertTrue(replay.headers[HttpHeaders.Location].orEmpty().startsWith("/login?error="))
 
         backend.openIdValid = false
         val forged = browser().signIn()
-        assertTrue(forged.headers[HttpHeaders.Location].orEmpty().startsWith("/login?message="))
+        assertEquals("/login?error=verify", forged.headers[HttpHeaders.Location])
     }
 
     @Test
@@ -654,10 +682,25 @@ class ServerTest {
             // Plain HTTP is refused before going to Steam.
             assertEquals("/login?error=insecure", client.get("/auth/steam").headers[HttpHeaders.Location])
 
-            val returnTo = "https://raspberrypi.tail1234.ts.net/auth/steam/callback"
-            assertTrue(client.get("/auth/steam", proxied).headers[HttpHeaders.Location].orEmpty().contains(returnTo.encodeURLParameter()))
+            val returnToBase = "https://raspberrypi.tail1234.ts.net/auth/steam/callback"
+            val authStart = client.get("/auth/steam", proxied)
+            val stateSetCookie = authStart.headers[HttpHeaders.SetCookie].orEmpty()
+            assertTrue(
+                stateSetCookie,
+                stateSetCookie.contains("Secure") && stateSetCookie.contains("HttpOnly") && stateSetCookie.contains("SameSite=Lax"),
+            )
+            val stateCookieHeader = stateSetCookie.substringBefore(';')
+            val steamRedirect = authStart.headers[HttpHeaders.Location].orEmpty()
+            assertTrue(steamRedirect, steamRedirect.contains(returnToBase.encodeURLParameter()))
+            val returnTo = steamRedirect.toHttpUrl().queryParameter("openid.return_to")!!
+            assertTrue(returnTo.startsWith("$returnToBase?state="))
             val callback = FakeOpenId.callbackUrl(returnTo, SampleLibrary.STEAM_ID).removePrefix("https://raspberrypi.tail1234.ts.net")
-            val signedIn = client.get(callback, proxied)
+            val signedIn = client.get(callback) {
+                proxied()
+                // Ktor's test client connects over plain http://localhost so HttpCookies strips Secure cookies;
+                // behind tailscale serve the browser connects over HTTPS and sends the Secure state cookie.
+                header(HttpHeaders.Cookie, stateCookieHeader)
+            }
             assertEquals("/setup", signedIn.headers[HttpHeaders.Location])
             val cookie = signedIn.headers[HttpHeaders.SetCookie].orEmpty()
             assertTrue(cookie, cookie.contains("Secure") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"))
@@ -1366,5 +1409,101 @@ class ServerTest {
         assertTrue(finishedBody.contains("Hollow Knight"))
         assertFalse(finishedBody.contains("Portal 2"))
         assertFalse(finishedBody.contains("Hades"))
+    }
+
+    @Test
+    fun `library API supports ETag conditional GET, invalid game status returns 400, and media 422 preserves typed notes`() = app {
+        val web = browser()
+        web.setUpOwner()
+
+        // Invalid game status returns 400 Bad Request instead of silently resetting to automatic.
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            web.submitForm("/games/367520/status", parameters { append("status", "bogus") }).status,
+        )
+
+        // GET /api/v1/library returns ETag and honors If-None-Match with 304 Not Modified.
+        val token = runBlocking { container.serverSettings.generateApiToken() }
+        val api = createClient { followRedirects = false }
+        val first = api.get("/api/v1/library") { header(HttpHeaders.Authorization, "Bearer $token") }
+        assertEquals(HttpStatusCode.OK, first.status)
+        val etag = first.headers[HttpHeaders.ETag]
+        assertTrue(!etag.isNullOrBlank())
+
+        val notModified = api.get("/api/v1/library") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(HttpHeaders.IfNoneMatch, etag!!)
+        }
+        assertEquals(HttpStatusCode.NotModified, notModified.status)
+
+        // After an edit, ETag changes and 200 OK is returned.
+        assertEquals(
+            HttpStatusCode.OK,
+            web.submitForm("/games/367520/status", parameters { append("status", "finished") }).status,
+        )
+        val changed = api.get("/api/v1/library") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(HttpHeaders.IfNoneMatch, etag!!)
+        }
+        assertEquals(HttpStatusCode.OK, changed.status)
+        assertFalse(etag == changed.headers[HttpHeaders.ETag])
+
+        // Non-overlapping media edits succeed without false conflict, while stale edits to the same work
+        // return 422 and preserve the user's typed notes inline.
+        val baseRev = container.repository.shelf.value.revision
+        val saveA = web.submitForm(
+            "/media/change",
+            parameters {
+                append("op", Operation.SAVE.name)
+                append("manual", "1")
+                append("revision", baseRev.toString())
+                append("kind", Kind.BOOK.name)
+                append("title", "Dune")
+                append("year", "1965")
+                append("stage", Stage.ACTIVE.name)
+                append("notes", "First save")
+            },
+        )
+        assertEquals(HttpStatusCode.Found, saveA.status)
+        val keyA = container.repository.shelf.value.entries.keys.single()
+
+        // Edit a different work with the older baseRev -> allowed because targets do not overlap.
+        val saveB = web.submitForm(
+            "/media/change",
+            parameters {
+                append("op", Operation.SAVE.name)
+                append("manual", "1")
+                append("revision", baseRev.toString())
+                append("kind", Kind.BOOK.name)
+                append("title", "Foundation")
+                append("year", "1951")
+                append("stage", Stage.PENDING.name)
+                append("notes", "Unrelated work")
+            },
+        )
+        assertEquals(HttpStatusCode.Found, saveB.status)
+        assertEquals(2, container.repository.shelf.value.entries.size)
+
+        // Now submit a stale edit to keyA with baseRev -> 422 UnprocessableEntity preserving typed notes.
+        val staleA = web.submitForm(
+            "/media/change",
+            parameters {
+                append("op", Operation.SAVE.name)
+                append("revision", baseRev.toString())
+                append("key", keyA)
+                append("stage", Stage.DONE.name)
+                append("notes", "Do not lose my careful paragraph!")
+            },
+        )
+        assertEquals(HttpStatusCode.UnprocessableEntity, staleA.status)
+        val body = staleA.bodyAsText()
+        assertTrue(body, body.contains("Do not lose my careful paragraph!"))
+        assertTrue(body, body.contains("role=\"alert\""))
+
+        // Accept-Language q-weights negotiate Spanish over lower-priority English and vice versa.
+        val weightedEs = web.get("/media") { header(HttpHeaders.AcceptLanguage, "fr-FR,es;q=0.9,en;q=0.8") }.bodyAsText()
+        assertTrue(weightedEs.contains("<html lang=\"es\">"))
+        val weightedEn = web.get("/media") { header(HttpHeaders.AcceptLanguage, "es;q=0.1,en;q=0.9") }.bodyAsText()
+        assertTrue(weightedEn.contains("<html lang=\"en\">"))
     }
 }

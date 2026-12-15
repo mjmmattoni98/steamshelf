@@ -42,7 +42,14 @@ object SteamOpenId {
         .build()
         .toString()
 
-    fun isCallback(url: String?, returnTo: String = RETURN_TO): Boolean = url != null && url.startsWith(returnTo)
+    fun isCallback(url: String?, returnTo: String = RETURN_TO): Boolean {
+        val parsed = url?.toHttpUrlOrNull() ?: return false
+        val expected = returnTo.toHttpUrlOrNull() ?: return false
+        return parsed.scheme == expected.scheme &&
+            parsed.host == expected.host &&
+            parsed.port == expected.port &&
+            parsed.encodedPath == expected.encodedPath
+    }
 
     /** Verifies the callback with Steam (check_authentication) and returns the SteamID64. */
     suspend fun verify(client: OkHttpClient, callbackUrl: String, returnTo: String = RETURN_TO): String {
@@ -54,7 +61,7 @@ object SteamOpenId {
         if (params["openid.mode"] == "cancel") throw SteamApiException(SteamApiException.Reason.SIGN_IN_CANCELLED, "Sign-in was cancelled.")
         val signed = params["openid.signed"].orEmpty().split(',').toSet()
         if (params["openid.op_endpoint"] != ENDPOINT ||
-            params["openid.return_to"]?.startsWith(returnTo) != true ||
+            params["openid.return_to"] != returnTo ||
             !signed.containsAll(requiredSignedFields) ||
             params["openid.identity"] != params["openid.claimed_id"]
         ) {

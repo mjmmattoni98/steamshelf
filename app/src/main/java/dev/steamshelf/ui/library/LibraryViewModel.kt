@@ -86,6 +86,7 @@ data class LibraryUiState(
     val sync: SyncStatus = SyncStatus(),
     val account: Account? = null,
     val connectedToServer: Boolean = false,
+    val persistenceWarning: String? = null,
 )
 
 @OptIn(FlowPreview::class)
@@ -176,8 +177,9 @@ class LibraryViewModel(
         repository.sync,
         settings.account,
         settings.serverConnection,
-    ) { c, sync, account, server ->
-        LibraryUiState(c, sync, account, connectedToServer = server != null)
+        repository.persistenceWarning,
+    ) { c, sync, account, server, warning ->
+        LibraryUiState(c, sync, account, connectedToServer = server != null, persistenceWarning = warning)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
 
     init {
@@ -229,6 +231,8 @@ class LibraryViewModel(
     fun refresh() = repository.sync()
 
     fun cancelSync() = repository.cancelSync()
+
+    fun dismissPersistenceWarning() = repository.dismissPersistenceWarning()
 
     fun randomPick(): Int? = state.value.content.items.randomOrNull()?.appId
 

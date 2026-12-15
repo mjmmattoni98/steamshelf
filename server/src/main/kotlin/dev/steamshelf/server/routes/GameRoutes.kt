@@ -82,11 +82,13 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
 
         post("/status") {
             val item = game() ?: return@post
-            val status = when (call.receiveParameters()["status"]) {
+            val raw = call.receiveParameters()["status"]?.trim()?.lowercase()
+            val status = when (raw) {
                 "finished" -> PlayStatus.FINISHED
                 "dropped" -> PlayStatus.DROPPED
                 "hidden" -> PlayStatus.HIDDEN
-                else -> null
+                "", "auto", null -> null
+                else -> return@post call.respond(HttpStatusCode.BadRequest)
             }
             repository.setPlayStatus(item.appId, status)
             respondGame(item)

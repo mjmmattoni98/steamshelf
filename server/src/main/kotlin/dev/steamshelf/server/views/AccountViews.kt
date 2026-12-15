@@ -3,6 +3,7 @@ package dev.steamshelf.server.views
 import dev.steamshelf.data.LibraryImport
 import dev.steamshelf.data.SyncPrefs
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.SyncStatus
@@ -41,17 +42,23 @@ import kotlinx.html.textArea
 private const val API_KEY_PAGE = "https://steamcommunity.com/dev/apikey"
 
 fun HTML.loginPage(chrome: PageChrome, error: String?) {
-    page("Sign in", chrome, "page-auth") {
+    val es = chrome.locale == MediaLocale.ES
+    page(if (es) "Iniciar sesión" else "Sign in", chrome, "page-auth") {
         div("auth-card") {
             img(src = "/static/icon.svg", alt = "", classes = "auth-logo") { width = "64"; height = "64" }
             h1 { +"OmniShelf" }
             p("lead") {
-                +"Juegos, películas, series, anime y libros. Guarda tu progreso y descubre qué elegir después."
+                +(if (es) "Juegos, películas, series, anime y libros. Guarda tu progreso y descubre qué elegir después."
+                else "Games, movies, series, anime, and books. Track your progress and discover what to pick next.")
             }
-            if (error != null) p("error-text") { +error }
+            if (error != null) p("error-text") {
+                attributes["role"] = "alert"
+                +error
+            }
             a(href = "/auth/steam", classes = "btn primary steam-btn") { +"Sign in through Steam" }
             p("hint") {
-                +"You sign in on Steam's own page. Steam only tells OmniShelf which account signed in; your password never reaches it."
+                +(if (es) "Inicias sesión en la página oficial de Steam. Steam solo indica a OmniShelf qué cuenta ha accedido; tu contraseña nunca pasa por aquí."
+                else "You sign in on Steam's own page. Steam only tells OmniShelf which account signed in; your password never reaches it.")
             }
         }
     }
@@ -205,7 +212,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
         h1 { +"Settings" }
         a("/settings/integrations", classes = "btn primary") {
             icon("sparkles")
-            +"IA y opiniones · OpenRouter, TMDB y Trakt"
+            +"AI & reviews · OpenRouter, TMDB & Trakt"
         }
 
         section("card") {
@@ -559,12 +566,25 @@ private fun FlowContent.settingSwitch(title: String, hint: String, name: String,
     }
 }
 
-fun HTML.errorPage(chrome: PageChrome, title: String, message: String) {
-    page(title, chrome, "page-auth") {
+fun HTML.errorPage(
+    chrome: PageChrome,
+    title: String,
+    message: String,
+    backHref: String = "/",
+    backLabel: String? = null,
+    activeNav: NavSection = NavSection.OTHER,
+) {
+    val es = chrome.locale == MediaLocale.ES
+    val label = backLabel ?: if (backHref.startsWith("/media")) {
+        if (es) "Volver a Multimedia" else "Back to media"
+    } else {
+        if (es) "Volver a la biblioteca" else "Back to the library"
+    }
+    page(title, chrome, "page-auth", activeNav) {
         div("auth-card") {
             h1 { +title }
             p("lead") { +message }
-            a(href = "/", classes = "btn primary") { +"Back to the library" }
+            a(href = backHref, classes = "btn primary") { +label }
         }
     }
 }

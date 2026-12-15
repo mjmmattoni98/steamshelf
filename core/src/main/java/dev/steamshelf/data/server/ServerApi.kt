@@ -36,6 +36,7 @@ class ServerApiException(
         NOT_FOUND,
         ACCOUNT_MISMATCH,
         INVALID_INPUT,
+        PAYLOAD_TOO_LARGE,
         HTTP_ERROR,
         INVALID_RESPONSE,
     }
@@ -154,6 +155,13 @@ data class ImportedGameOverride(
 )
 
 @Serializable
+data class ImportedGameEntry(
+    val source: LibrarySource,
+    val name: String,
+    val minutesPlayed: Int? = null,
+)
+
+@Serializable
 data class UserOverridesImport(
     val statuses: Map<Int, PlayStatus> = emptyMap(),
     val manualHltb: List<HltbInfo> = emptyList(),
@@ -162,6 +170,12 @@ data class UserOverridesImport(
     val ratings: Map<Int, Double> = emptyMap(),
     val shelf: Shelf? = null,
     val importedKeys: Map<String, ListEntryOverride> = emptyMap(),
+    val importedGames: List<ImportedGameEntry> = emptyList(),
+)
+
+data class LibraryFetch(
+    val snapshot: LibrarySnapshot?,
+    val etag: String?,
 )
 
 object ServerUrl {
@@ -221,13 +235,30 @@ class ServerApi(
     suspend fun media(connection: ServerConnection, query: Lookup): Results {
         val body = json.encodeToString(Lookup.serializer(), query).toRequestBody(JSON_MEDIA_TYPE)
         val request = request(connection, "api/v1/media/lookup").post(body).build()
-        val client = if (query.analyze) http.newBuilder().readTimeout(95, java.util.concurrent.TimeUnit.SECONDS).build() else http
+        val client = if (query.analyze) {
+            http.newBuilder()
+                .readTimeout(95, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(105, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        } else {
+            http
+        }
         return executeJson(request, Results.serializer(), client = client)
     }
 
-    suspend fun getLibrary(connection: ServerConnection): LibrarySnapshot {
-        val request = request(connection, "api/v1/library").get().build()
-        return executeJson(request, LibrarySnapshot.serializer())
+    suspend fun getLibrary(connection: ServerConnection): LibrarySnapshot =
+        requireNotNull(getLibraryConditional(connection, ifNoneMatch = null).snapshot)
+
+    suspend fun getLibraryConditional(connection: ServerConnection, ifNoneMatch: String?): LibraryFetch {
+        val builder = request(connection, "api/v1/library")
+        if (!ifNoneMatch.isNullOrBlank()) builder.header("If-None-Match", ifNoneMatch)
+        val client = http.newBuilder()
+            .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val result = client.fetch(builder.get().build())
+        if (result.code == 304) return LibraryFetch(snapshot = null, etag = result.etag ?: ifNoneMatch)
+        return LibraryFetch(decode(result, LibrarySnapshot.serializer()), result.etag)
     }
 
     suspend fun setPlayStatus(connection: ServerConnection, appId: Int, status: PlayStatus?) {
@@ -285,23 +316,40 @@ class ServerApi(
         return executeJson(request, GameDetailsResponse.serializer())
     }
 
-    suspend fun triggerSync(connection: ServerConnection, force: Boolean = false) {
+    suspend fun triggerSync(connection: ServerConnection, force: Boolean = false, wait: Boolean = false) {
         val url = endpoint(connection, "api/v1/sync").newBuilder()
-            .apply { if (force) addQueryParameter("force", "true") }
+            .apply {
+                if (force) addQueryParameter("force", "true")
+                if (wait) addQueryParameter("wait", "true")
+            }
             .build()
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer ${connection.token}")
             .post(EMPTY_BODY)
             .build()
-        executeEmpty(request)
+        val client = if (wait) {
+            http.newBuilder()
+                .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(50, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        } else {
+            http
+        }
+        val result = client.fetch(request)
+        checkStatus(result.code, result.body)
     }
 
     suspend fun mergeOverrides(connection: ServerConnection, overrides: UserOverridesImport): LibrarySnapshot {
         val body = json.encodeToString(UserOverridesImport.serializer(), overrides)
             .toRequestBody(JSON_MEDIA_TYPE)
         val request = request(connection, "api/v1/overrides/merge").post(body).build()
-        return executeJson(request, LibrarySnapshot.serializer())
+        val client = http.newBuilder()
+            .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        return executeJson(request, LibrarySnapshot.serializer(), client = client)
     }
 
     suspend fun importFamily(connection: ServerConnection, accessToken: String): LibrarySnapshot {
@@ -431,6 +479,10 @@ class ServerApi(
             400, 422 -> throw ServerApiException(ServerApiException.Reason.INVALID_INPUT, body.trim().take(200).ifEmpty { null })
             401, 403 -> throw ServerApiException(ServerApiException.Reason.UNAUTHORIZED, code.toString())
             404 -> throw ServerApiException(ServerApiException.Reason.NOT_FOUND, code.toString())
+            413 -> throw ServerApiException(
+                ServerApiException.Reason.PAYLOAD_TOO_LARGE,
+                "Your local library data exceeds the server's migration size limit.",
+            )
             429 -> throw rateLimitError()
             else -> throw ServerApiException(ServerApiException.Reason.HTTP_ERROR, code.toString())
         }

@@ -130,9 +130,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrati
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (serverConnection != null) SectionCard("IA y opiniones") {
-                Text("OpenRouter, TMDB y Trakt", style = MaterialTheme.typography.bodyMedium)
-                OutlinedButton(onClick = onIntegrations) { Text("Gestionar conexiones") }
+            if (serverConnection != null) SectionCard(stringResource(R.string.settings_integrations_title)) {
+                Text(stringResource(R.string.settings_integrations_subtitle), style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = onIntegrations) { Text(stringResource(R.string.settings_integrations_action)) }
             }
             account?.let { acc ->
                 SectionCard(stringResource(R.string.settings_account)) {
@@ -322,7 +322,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrati
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = viewModel::refreshEverything, enabled = !sync.running) { Text(stringResource(R.string.settings_refresh_everything)) }
+                        OutlinedButton(onClick = viewModel::refreshEverything) { Text(stringResource(R.string.settings_refresh_everything)) }
                         OutlinedButton(onClick = { confirmClearCache = true }) { Text(stringResource(R.string.settings_clear_cache)) }
                     }
                     Text(

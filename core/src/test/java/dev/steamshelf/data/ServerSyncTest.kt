@@ -693,6 +693,43 @@ class ServerSyncTest {
         assertFalse(cacheDir.resolve("media.json").exists())
     }
 
+    @Test
+    fun `export and merge migrate standalone imported platform libraries`() = runTest {
+        val account = Account("76561198000000001", "local-key", "LocalUser", null, null)
+        settings.saveAccount(account)
+        val phoneRepo = newRepository()
+        phoneRepo.importLibrary(LibrarySource.GOG, "Hollow Knight\t120\nCeleste\t30")
+        val exported = phoneRepo.exportUserOverrides()
+        assertEquals(2, exported.importedGames.size)
+
+        // Fresh server with one existing GOG game merges the phone's standalone imported games without losing existing ones.
+        val serverSettings = SettingsStore(
+            PreferenceDataStoreFactory.create(scope = dataStoreScope) { tmp.root.resolve("server-settings.preferences_pb") },
+            testJson,
+        )
+        serverSettings.saveAccount(account)
+        val serverRepo = LibraryRepository(
+            steam = SteamApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+            protonDb = ProtonDbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+            hltb = HltbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
+            cache = CacheStore(tmp.newFolder(), testJson),
+            settings = serverSettings,
+            scope = backgroundScope,
+            clock = { now },
+            launcher = object : SyncLauncher {
+                override fun start(force: Boolean) {}
+                override fun stop() {}
+            },
+            serverApi = ServerApi(http, testJson),
+        )
+        serverRepo.importLibrary(LibrarySource.GOG, "Hollow Knight\t240\nHades\t60")
+        assertTrue(serverRepo.mergeUserOverrides(exported))
+        val mergedNames = serverSettings.importedGames.first().associate { it.name to it.playtimeForever }
+        assertEquals(240, mergedNames["Hollow Knight"]) // existing server entry kept
+        assertEquals(60, mergedNames["Hades"])
+        assertEquals(30, mergedNames["Celeste"]) // newly migrated from phone
+    }
+
     private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(
         steam = SteamApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
         protonDb = ProtonDbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),

@@ -7,6 +7,7 @@ import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbUpdate
+import dev.steamshelf.data.server.ImportedGameEntry
 import dev.steamshelf.data.server.ImportedGameOverride
 import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.ListEntryOverride
@@ -43,13 +44,16 @@ import dev.steamshelf.model.SyncPhase
 import dev.steamshelf.model.SyncProblem
 import dev.steamshelf.model.SyncStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +81,14 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+enum class SyncRequestResult { STARTED, QUEUED, ALREADY_RUNNING }
+
+data class SyncRequestHandle(
+    val result: SyncRequestResult,
+    val libraryPhase: Deferred<Unit>,
+)
 
 /**
  * Starts and stops the library sync. The app runs it through WorkManager so it outlives the UI and the
@@ -110,12 +122,47 @@ class LibraryRepository(
     val shelf: StateFlow<Shelf> = _shelf.asStateFlow()
     val catalog = CatalogCache(cache, clock)
 
+    private val corruptUserFiles = ConcurrentHashMap.newKeySet<String>()
+    private val _persistenceWarning = MutableStateFlow<String?>(null)
+    val persistenceWarning: StateFlow<String?> = _persistenceWarning.asStateFlow()
+
+    fun dismissPersistenceWarning() {
+        // Keep the warning visible while user files remain quarantined read-only; recovery notices are dismissable.
+        if (corruptUserFiles.isEmpty()) _persistenceWarning.value = null
+    }
+
+    private fun requireWritable(file: String) {
+        if (file in corruptUserFiles) {
+            throw IllegalStateException("$file failed to load and was quarantined; refusing to overwrite until restored or cleared.")
+        }
+    }
+    private val instanceEpoch = UUID.randomUUID().toString().take(8)
+    private val libraryRevision = AtomicLong(0L)
+    private val loadGeneration = AtomicLong(0L)
+    private val inFlightDetails = ConcurrentHashMap<Int, Deferred<Unit>>()
+    @Volatile private var lastLibraryEtag: String? = null
+    @Volatile private var lastShelfRefresh: Long = 0L
+
+    private fun bumpRevision() {
+        libraryRevision.incrementAndGet()
+    }
+
     // All media writes share the sync lock with incoming snapshots and sign-out.
     private suspend fun storeShelf(value: Shelf) {
         if (value == _shelf.value) return
+        if (MEDIA_FILE in corruptUserFiles) {
+            throw IllegalStateException("media.json failed to load and was quarantined; refusing to overwrite until restored or cleared.")
+        }
         withContext(NonCancellable) {
-            cache.write("media.json", Shelf.serializer(), value)
+            try {
+                cache.write(MEDIA_FILE, Shelf.serializer(), value)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _persistenceWarning.value = "Failed to save $MEDIA_FILE: ${e.message ?: "disk write error"}"
+                throw e
+            }
             _shelf.value = value
+            bumpRevision()
             artwork?.pin(value)
         }
     }
@@ -131,14 +178,20 @@ class LibraryRepository(
                 _shelf.value.apply(change, keys, clock())
             }
             storeShelf(next)
+            lastShelfRefresh = clock()
         }
     }
 
-    suspend fun refreshShelf() {
+    fun shouldRefreshShelf(minIntervalMs: Long = SHELF_AUTO_REFRESH_INTERVAL_MS): Boolean =
+        liveServerConnection.value != null && (lastShelfRefresh == 0L || clock() - lastShelfRefresh >= minIntervalMs)
+
+    suspend fun refreshShelf(force: Boolean = true) {
         awaitLoaded()
+        if (!force && !shouldRefreshShelf()) return
         remoteSyncLock.withLock {
             val connection = settings.serverConnection.first() ?: return@withLock
             storeShelf(requireNotNull(serverApi).getShelf(connection, _shelf.value))
+            lastShelfRefresh = clock()
         }
     }
 
@@ -314,14 +367,18 @@ class LibraryRepository(
 
     private val launcher: SyncLauncher = launcher ?: InProcessLauncher()
 
-    // Guards [syncing] and [followUp] together, so a change can't slip in while a sync is deciding to end.
+    // Guards [syncing], [followUp], [pendingForce], and phase deferreds together, so a change can't slip in while a sync is deciding to end.
     private val syncLock = Any()
     private var syncing = false
     private var followUp = false
+    private var pendingForce = false
     @Volatile private var activeSync: Job? = null
+    private var currentPhaseDone: CompletableDeferred<Unit> = CompletableDeferred<Unit>().apply { complete(Unit) }
+    private var queuedPhaseDone: CompletableDeferred<Unit>? = null
 
     /** Completes once the current run has reset the status, which is later than [activeSync] ending. */
     @Volatile private var currentRun: Job? = null
+    @Volatile private var initialLoadJob: Job? = null
 
     /** The sync options as they are now; a running sync checks them to stop a source the user turned off. */
     private val livePrefs = MutableStateFlow<SyncPrefs?>(null)
@@ -353,13 +410,27 @@ class LibraryRepository(
     private val enrichmentLock = Any()
 
     init {
-        scope.launch {
-            loadFromDisk()
-            liveServerConnection.value = settings.serverConnection.first()
-            persisted.forEach { it.markWritten() }
+        initialLoadJob = scope.launch {
+            val gen = loadGeneration.get()
+            loadFromDisk(gen)
+            if (loadGeneration.get() == gen) {
+                liveServerConnection.value = settings.serverConnection.first()
+                persisted.forEach { it.markWritten() }
+                bumpRevision()
+            }
             _loaded.value = true
-            launch { writeChangesPeriodically() }
-            launch { settings.serverConnection.collect { liveServerConnection.value = it } }
+        }
+        // Long-lived watchers run directly on [scope] so clearAll() cancelling initialLoadJob never stops them.
+        scope.launch {
+            awaitLoaded()
+            writeChangesPeriodically()
+        }
+        scope.launch {
+            awaitLoaded()
+            settings.serverConnection.collect { liveServerConnection.value = it }
+        }
+        scope.launch {
+            awaitLoaded()
             watchSyncPrefs()
         }
     }
@@ -367,6 +438,22 @@ class LibraryRepository(
     suspend fun awaitLoaded() {
         _loaded.first { it }
     }
+
+    /** Computes a lightweight strong ETag for the current library snapshot so clients can avoid full re-downloads. */
+    suspend fun libraryEtag(): String {
+        awaitLoaded()
+        val imported = settings.importedGames.first()
+        val lastSync = settings.syncPrefs.first().lastLibrarySync
+        val ids = persisted.fold(17L) { acc, p -> acc * 31L + System.identityHashCode(p.flow.value) }
+        val impHash = imported.hashCode()
+        return "\"lib-$instanceEpoch-${libraryRevision.get()}-${shelf.value.revision}-$lastSync-$impHash-${java.lang.Long.toHexString(ids)}\""
+    }
+
+    /** Waits up to [timeoutMs] for [phase] (or the current sync's Steam owned-games fetch phase) to finish. */
+    suspend fun waitForLibraryPhase(
+        phase: Deferred<Unit> = synchronized(syncLock) { queuedPhaseDone ?: currentPhaseDone },
+        timeoutMs: Long = 20_000L,
+    ): Boolean = withTimeoutOrNull(timeoutMs) { phase.await(); true } ?: false
 
     /** Checked whenever the app comes to the foreground. */
     suspend fun shouldAutoSync(): Boolean {
@@ -381,24 +468,71 @@ class LibraryRepository(
         return games.value.isEmpty() || clock() - last > AUTO_SYNC_INTERVAL_MS || languageChanged || importedNeedsEnrichment
     }
 
-    /** Reloads the library from Steam (or the connected server), then fills in anything missing or stale. No-op if already running. */
+    /** Reloads the library from Steam (or the connected server), then fills in anything missing or stale. */
     fun sync(force: Boolean = false) {
+        requestSync(force)
+    }
+
+    /** Starts a sync or queues a forced follow-up pass when a sync is already running. */
+    fun requestSync(force: Boolean = false): SyncRequestResult = requestSyncHandle(force).result
+
+    /** Starts or queues a sync and returns a handle whose [SyncRequestHandle.libraryPhase] completes after its library fetch. */
+    fun requestSyncHandle(force: Boolean = false): SyncRequestHandle = startSync(force, reusePhase = null)
+
+    private fun startSync(force: Boolean, reusePhase: CompletableDeferred<Unit>?): SyncRequestHandle {
         // Shown as running straight away, so the UI doesn't flicker while the work is being scheduled.
+        var targetPhase: CompletableDeferred<Unit>
         while (true) {
             val current = _sync.value
-            if (current.running) return
-            if (_sync.compareAndSet(current, current.copy(running = true, phase = null, done = 0, total = 0))) break
+            if (current.running) {
+                val phase = synchronized(syncLock) {
+                    if (force) {
+                        followUp = true
+                        pendingForce = true
+                        if (!syncing) currentPhaseDone
+                        else (queuedPhaseDone ?: (reusePhase ?: CompletableDeferred<Unit>()).also { queuedPhaseDone = it })
+                    } else {
+                        currentPhaseDone
+                    }
+                }
+                if (reusePhase != null && phase !== reusePhase) {
+                    phase.invokeOnCompletion { reusePhase.complete(Unit) }
+                }
+                return SyncRequestHandle(
+                    if (force) SyncRequestResult.QUEUED else SyncRequestResult.ALREADY_RUNNING,
+                    phase,
+                )
+            }
+            val next = reusePhase ?: CompletableDeferred()
+            val started = synchronized(syncLock) {
+                if (_sync.compareAndSet(current, current.copy(running = true, phase = null, done = 0, total = 0))) {
+                    currentPhaseDone = next
+                    queuedPhaseDone = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (started) {
+                targetPhase = next
+                break
+            }
         }
         if (liveServerConnection.value != null) {
             scope.launch { runSync(force) }
         } else {
             launcher.start(force)
         }
+        return SyncRequestHandle(SyncRequestResult.STARTED, targetPhase)
     }
 
     fun cancelSync() {
         val wasSyncing = synchronized(syncLock) {
             followUp = false
+            pendingForce = false
+            currentPhaseDone.complete(Unit)
+            queuedPhaseDone?.complete(Unit)
+            queuedPhaseDone = null
             syncing
         }
         launcher.stop()
@@ -428,18 +562,29 @@ class LibraryRepository(
      * the process died, say) carries on where it stopped instead of starting over.
      */
     suspend fun runSync(refreshBefore: Long?) {
-        val run = synchronized(syncLock) {
-            if (syncing) return
+        val (run, effectiveRefreshBefore) = synchronized(syncLock) {
+            if (syncing) {
+                if (refreshBefore != null) {
+                    followUp = true
+                    pendingForce = true
+                    if (queuedPhaseDone == null) queuedPhaseDone = CompletableDeferred()
+                }
+                return
+            }
             syncing = true
+            // Preserve any forced request queued between scheduling and acquiring syncLock by folding it into this pass.
+            val foldedForce = pendingForce
             followUp = false
-            Job().also { currentRun = it }
+            pendingForce = false
+            val effective = refreshBefore ?: if (foldedForce) clock() else null
+            Job().also { currentRun = it } to effective
         }
         var outcome: SyncProblem? = null
         var completed = false
         try {
             coroutineScope {
                 val job = launch {
-                    outcome = syncPasses(refreshBefore)
+                    outcome = syncPasses(effectiveRefreshBefore)
                     completed = true
                 }
                 activeSync = job
@@ -447,15 +592,20 @@ class LibraryRepository(
             }
         } finally {
             activeSync = null
-            val again = synchronized(syncLock) {
+            val (again, againForce, carriedPhase) = synchronized(syncLock) {
                 syncing = false
                 finish(outcome)
-                followUp.also { followUp = false }
+                val f = followUp.also { followUp = false }
+                val pf = pendingForce.also { pendingForce = false }
+                val q = queuedPhaseDone.also { queuedPhaseDone = null }
+                currentPhaseDone.complete(Unit)
+                if (!(f && completed)) q?.complete(Unit)
+                Triple(f, pf, if (f && completed) q else null)
             }
             run.complete()
             withContext(NonCancellable) { flush() }
-            // A setting changed right as the last pass ended.
-            if (again && completed) sync()
+            // A setting or forced refresh was requested right as the last pass ended.
+            if (again && completed) startSync(force = againForce, reusePhase = carriedPhase)
         }
     }
 
@@ -466,10 +616,17 @@ class LibraryRepository(
         return try {
             awaitLoaded()
             while (runPass(refreshBefore, problems)) {
-                refreshBefore = null
-                // A setting changed during this pass: go round again (only missing data is fetched).
-                val again = synchronized(syncLock) { followUp.also { followUp = false } }
+                val (again, nextForce) = synchronized(syncLock) {
+                    val f = followUp.also { followUp = false }
+                    val pf = pendingForce.also { pendingForce = false }
+                    if (f) {
+                        currentPhaseDone = queuedPhaseDone ?: CompletableDeferred()
+                        queuedPhaseDone = null
+                    }
+                    f to pf
+                }
                 if (!again) break
+                refreshBefore = if (nextForce) clock() else null
             }
             problems.firstOrNull()
         } catch (e: CancellationException) {
@@ -479,12 +636,19 @@ class LibraryRepository(
         }
     }
 
+    private fun completeCurrentLibraryPhase() {
+        synchronized(syncLock) { currentPhaseDone.complete(Unit) }
+    }
+
     /** One sync pass; false if there's no account to sync. */
     private suspend fun runPass(refreshBefore: Long?, problems: MutableList<SyncProblem>): Boolean {
         val server = settings.serverConnection.first()
         if (server != null) return runRemotePass(server, force = refreshBefore != null, problems)
 
-        val account = settings.account.first()?.takeIf { it.apiKey.isNotBlank() } ?: return false
+        val account = settings.account.first()?.takeIf { it.apiKey.isNotBlank() } ?: run {
+            completeCurrentLibraryPhase()
+            return false
+        }
         val prefs = settings.syncPrefs.first()
         val imported = settings.importedGames.first()
         setPhase(SyncPhase.LIBRARY, 0, 0)
@@ -492,6 +656,7 @@ class LibraryRepository(
             val fresh = steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames)
             withFamily(fresh, familyGames.value).also { merged ->
                 games.value = merged
+                bumpRevision()
                 // Persist the owned-games cache before recording lastLibrarySync so a power loss
                 // can't leave a positive sync timestamp with an empty library on restart.
                 flush()
@@ -504,6 +669,8 @@ class LibraryRepository(
             if (games.value.isEmpty() && imported.isEmpty()) throw e
             problems += SyncProblem.LibraryNotRefreshed(e)
             games.value
+        } finally {
+            completeCurrentLibraryPhase()
         }
 
         val language = storeLanguage()
@@ -511,6 +678,7 @@ class LibraryRepository(
             attempt { steam.getTagNames(language) }?.let {
                 _tagNames.value = it
                 tagLanguage.value = language
+                bumpRevision()
             }
         }
         syncStore(owned, imported, refreshBefore, language)?.let(problems::add)
@@ -527,16 +695,32 @@ class LibraryRepository(
         val api = requireNotNull(serverApi) { "ServerApi is required when connected to a server" }
         setPhase(SyncPhase.LIBRARY, 0, 0)
         try {
-            if (force) api.triggerSync(server, force = true)
+            val triggerAt = if (force) {
+                val now = clock()
+                api.triggerSync(server, force = true, wait = true)
+                lastLibraryEtag = null
+                now
+            } else {
+                null
+            }
             remoteSyncLock.withLock {
                 val current = settings.serverConnection.first() ?: return@withLock
-                applyRemoteSnapshot(api.getLibrary(current), updateProfile = true)
+                val fetch = api.getLibraryConditional(current, ifNoneMatch = if (force) null else lastLibraryEtag)
+                if (fetch.snapshot != null) {
+                    val fresh = triggerAt == null || fetch.snapshot.lastLibrarySync >= triggerAt
+                    applyRemoteSnapshot(fetch.snapshot, updateProfile = true, markPulled = fresh)
+                    lastLibraryEtag = fetch.etag
+                } else {
+                    lastRemotePull = clock()
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (games.value.isEmpty()) throw e
             problems += SyncProblem.LibraryNotRefreshed(e)
+        } finally {
+            completeCurrentLibraryPhase()
         }
         return true
     }
@@ -571,28 +755,33 @@ class LibraryRepository(
     suspend fun mergeUserOverrides(overrides: UserOverridesImport): Boolean {
         awaitLoaded()
         val ownedGames = games.value
-        // Books, films and manual entries have no dependency on a completed Steam import.
-        // Keep the original guard whenever game IDs must be resolved.
-        val mediaOnly = overrides.shelf != null && overrides.statuses.isEmpty() && overrides.ratings.isEmpty() &&
-            overrides.manualHltb.isEmpty() && overrides.imported.isEmpty() && overrides.lists.isEmpty() &&
-            overrides.shelf.lists.none { list -> list.keys.any { it.startsWith("owned-") } }
-        if (!mediaOnly && (settings.syncPrefs.first().lastLibrarySync <= 0L || ownedGames.isEmpty())) return false
+        // Books, films, manual entries and imported non-Steam libraries have no dependency on a completed Steam import.
+        // Keep the original guard whenever Steam game IDs must be resolved.
+        val needsSteamIds = overrides.statuses.isNotEmpty() || overrides.ratings.isNotEmpty() ||
+            overrides.manualHltb.isNotEmpty() ||
+            overrides.lists.any { list -> list.entries.any { it.appId != null } } ||
+            overrides.shelf?.lists.orEmpty().any { list -> list.keys.any { it.startsWith("owned-") && !it.startsWith("owned--") } } ||
+            (overrides.shelf == null && overrides.importedGames.isEmpty() && overrides.imported.isEmpty() && overrides.lists.isEmpty())
+        if (needsSteamIds && (settings.syncPrefs.first().lastLibrarySync <= 0L || ownedGames.isEmpty())) return false
+        if (overrides.importedGames.isNotEmpty()) {
+            settings.mergeImportedLibraries(
+                overrides.importedGames.map { entry ->
+                    OwnedGame(
+                        appId = 0,
+                        name = entry.name,
+                        playtimeForever = entry.minutesPlayed ?: 0,
+                        source = entry.source,
+                        playtimeKnown = entry.minutesPlayed != null,
+                    )
+                },
+            )
+            bumpRevision()
+        }
         val steamIds = ownedGames.mapTo(HashSet()) { it.appId }
         val importedByKey = settings.importedGames.first().associateBy {
             it.source to it.name.lowercase(Locale.ROOT)
         }
 
-        overrides.shelf?.let { other ->
-            remoteSyncLock.withLock {
-                storeShelf(shelf.value.merge(other) { key ->
-                    val id = key.removePrefix("owned-").toIntOrNull()
-                    if (id != null && id in steamIds) "owned-$id"
-                    else overrides.importedKeys[key]?.let { ref ->
-                        importedByKey[ref.source to ref.name?.lowercase(Locale.ROOT)]?.let { "owned-${it.appId}" }
-                    }
-                })
-            }
-        }
         val incomingStatuses = HashMap<Int, PlayStatus>()
         for ((appId, status) in overrides.statuses) {
             if (appId > 0 && appId in steamIds) incomingStatuses[appId] = status
@@ -628,6 +817,27 @@ class LibraryRepository(
                 } else {
                     StoreInfo(appId = target.appId, fetchedAt = s.fetchedAt, found = false, manual = true)
                 }
+            }
+        }
+
+        // Fail atomically before mutating any state if any target user-data file is quarantined read-only.
+        if (overrides.shelf != null) requireWritable(MEDIA_FILE)
+        if (incomingStatuses.isNotEmpty()) requireWritable(STATUS_FILE)
+        if (incomingRatings.isNotEmpty()) requireWritable(RATINGS_FILE)
+        if (incomingHltb.isNotEmpty()) requireWritable(HLTB_FILE)
+        if (incomingStore.isNotEmpty()) requireWritable(STORE_FILE)
+        if (incomingTitles.isNotEmpty()) requireWritable(TITLES_FILE)
+        if (overrides.lists.isNotEmpty()) requireWritable(LISTS_FILE)
+
+        overrides.shelf?.let { other ->
+            remoteSyncLock.withLock {
+                storeShelf(shelf.value.merge(other) { key ->
+                    val id = key.removePrefix("owned-").toIntOrNull()
+                    if (id != null && id in steamIds) "owned-$id"
+                    else overrides.importedKeys[key]?.let { ref ->
+                        importedByKey[ref.source to ref.name?.lowercase(Locale.ROOT)]?.let { "owned-${it.appId}" }
+                    }
+                })
             }
         }
 
@@ -748,7 +958,10 @@ class LibraryRepository(
                 key to ListEntryOverride(source = it.source, name = it.name)
             }
         }.toMap()
-        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides, steamRatings, media, refs)
+        val importedGamesList = importedById.values.map { game ->
+            ImportedGameEntry(game.source, game.name, if (game.playtimeKnown) game.playtimeForever else null)
+        }
+        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides, steamRatings, media, refs, importedGamesList)
     }
 
     /**
@@ -766,7 +979,8 @@ class LibraryRepository(
         awaitLoaded()
         stopSync()
         remoteSyncLock.withLock {
-            val initial = api.getLibrary(connection)
+            val initialFetch = api.getLibraryConditional(connection, ifNoneMatch = null)
+            val initial = requireNotNull(initialFetch.snapshot)
             val existingServer = settings.serverConnection.first()
             val localAccount = settings.account.first()
             if (localAccount != null && localAccount.steamId != initial.account.steamId) {
@@ -778,12 +992,18 @@ class LibraryRepository(
                 if (overrides.shelf != null && initial.shelf == null) {
                     throw ServerApiException(ServerApiException.Reason.NOT_FOUND, "Update the server before merging media.")
                 }
-                if (overrides.shelf != null || overrides.statuses.isNotEmpty() || overrides.ratings.isNotEmpty() || overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() || overrides.lists.isNotEmpty()) {
+                if (overrides.shelf != null || overrides.statuses.isNotEmpty() || overrides.ratings.isNotEmpty() ||
+                    overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() ||
+                    overrides.importedGames.isNotEmpty() || overrides.lists.isNotEmpty()
+                ) {
+                    lastLibraryEtag = null
                     api.mergeOverrides(connection, overrides)
                 } else {
+                    lastLibraryEtag = initialFetch.etag
                     initial
                 }
             } else {
+                lastLibraryEtag = initialFetch.etag
                 initial
             }
 
@@ -796,44 +1016,106 @@ class LibraryRepository(
 
     /** Triggers a Steam/ProtonDB/HLTB sync on the connected server and pulls the latest library. */
     suspend fun triggerServerSync(force: Boolean = false) {
+        awaitLoaded()
         val server = settings.serverConnection.first() ?: return
         val api = requireNotNull(serverApi)
-        api.triggerSync(server, force)
+        val triggerAt = clock()
+        api.triggerSync(server, force, wait = true)
+        lastLibraryEtag = null
         remoteSyncLock.withLock {
             val current = settings.serverConnection.first() ?: return@withLock
-            applyRemoteSnapshot(api.getLibrary(current), updateProfile = true)
+            val fetch = api.getLibraryConditional(current, ifNoneMatch = null)
+            fetch.snapshot?.let { snap ->
+                val fresh = !force || snap.lastLibrarySync >= triggerAt
+                applyRemoteSnapshot(snap, updateProfile = true, markPulled = fresh)
+                lastLibraryEtag = fetch.etag
+            }
         }
         flush()
     }
 
     /** Disconnects from the server; returns to standalone mode if a local API key exists, otherwise signs out. */
     suspend fun disconnectFromServer() {
+        awaitLoaded()
         stopSync()
         if (settings.hasLocalApiKey()) {
             remoteSyncLock.withLock {
                 listLock.withLock {
-                    val localIds = settings.importedGames.first().associateBy { it.source to it.name.lowercase(Locale.ROOT) }
+                    val localBySourceTitle = settings.importedGames.first().associateBy { it.source to it.name.lowercase(Locale.ROOT) }
+                    val remoteById = games.value.associateBy { it.appId }
+                    val remoteIdToLocalId: Map<Int, Int> = remoteById.values
+                        .filter { it.appId < 0 }
+                        .mapNotNull { remote ->
+                            localBySourceTitle[remote.source to remote.name.lowercase(Locale.ROOT)]?.let { local ->
+                                remote.appId to local.appId
+                            }
+                        }.toMap()
                     val remoteIds = games.value.associateBy { "owned-${it.appId}" }
                     storeShelf(shelf.value.copy(lists = shelf.value.lists.map { list ->
                         list.copy(keys = list.keys.mapNotNull { key ->
                             if (!key.startsWith("owned--")) key else remoteIds[key]?.let {
-                                localIds[it.source to it.name.lowercase(Locale.ROOT)]?.let { game -> "owned-${game.appId}" }
+                                localBySourceTitle[it.source to it.name.lowercase(Locale.ROOT)]?.let { game -> "owned-${game.appId}" }
                             }
                         })
                     }))
                     settings.clearServerConnection()
                     liveServerConnection.value = null
                     lastRemotePull = 0L
+                    lastLibraryEtag = null
+                    lastShelfRefresh = 0L
                     games.update { list -> list.filter { it.source.isSteam } }
                     synchronized(enrichmentLock) {
-                        store.value = store.value.filterKeys { it > 0 }
-                        proton.value = proton.value.filterKeys { it > 0 }
+                        store.value = buildMap {
+                            for ((id, info) in store.value) {
+                                if (id > 0) put(id, info)
+                                else remoteIdToLocalId[id]?.let { localId -> put(localId, info.copy(appId = localId)) }
+                            }
+                        }
+                        proton.value = buildMap {
+                            for ((id, info) in proton.value) {
+                                if (id > 0) put(id, info)
+                                else remoteIdToLocalId[id]?.let { localId -> put(localId, info.copy(appId = localId)) }
+                            }
+                        }
                     }
-                    statuses.update { map -> map.filterKeys { it > 0 } }
-                    customTitles.update { map -> map.filterKeys { it > 0 } }
-                    ratings.update { map -> map.filterKeys { it > 0 } }
-                    hltbTimes.update { map -> map.filterKeys { it > 0 } }
-                    _lists.update { all -> all.map { it.copy(appIds = it.appIds.filter { id -> id > 0 }) } }
+                    statuses.update { map ->
+                        buildMap {
+                            for ((id, v) in map) {
+                                if (id > 0) put(id, v)
+                                else remoteIdToLocalId[id]?.let { localId -> put(localId, v) }
+                            }
+                        }
+                    }
+                    customTitles.update { map ->
+                        buildMap {
+                            for ((id, v) in map) {
+                                if (id > 0) put(id, v)
+                                else remoteIdToLocalId[id]?.let { localId -> put(localId, v) }
+                            }
+                        }
+                    }
+                    ratings.update { map ->
+                        buildMap {
+                            for ((id, v) in map) {
+                                if (id > 0) put(id, v)
+                                else remoteIdToLocalId[id]?.let { localId -> put(localId, v) }
+                            }
+                        }
+                    }
+                    hltbTimes.update { map ->
+                        buildMap {
+                            for ((id, v) in map) {
+                                if (id > 0) put(id, v)
+                                else remoteIdToLocalId[id]?.let { localId -> put(localId, v.copy(appId = localId)) }
+                            }
+                        }
+                    }
+                    _lists.update { all ->
+                        all.map { list ->
+                            list.copy(appIds = list.appIds.mapNotNull { id -> if (id > 0) id else remoteIdToLocalId[id] }.distinct())
+                        }
+                    }
+                    bumpRevision()
                 }
             }
             flush()
@@ -844,7 +1126,16 @@ class LibraryRepository(
         }
     }
 
-    private suspend fun applyRemoteSnapshot(snapshot: LibrarySnapshot, updateProfile: Boolean) {
+    private suspend fun applyRemoteSnapshot(
+        snapshot: LibrarySnapshot,
+        updateProfile: Boolean,
+        markPulled: Boolean = true,
+    ) {
+        // In server-connected mode the server is the source of truth and any corrupt local copy was already quarantined.
+        if (corruptUserFiles.isNotEmpty()) {
+            corruptUserFiles.clear()
+            _persistenceWarning.value = null
+        }
         snapshot.shelf?.let { storeShelf(it) }
         games.value = snapshot.games.sortedBy { it.name.lowercase(Locale.ROOT) }
         synchronized(enrichmentLock) {
@@ -859,8 +1150,9 @@ class LibraryRepository(
         }.toMap()
         listLock.withLock { _lists.value = snapshot.lists }
         _tagNames.value = snapshot.tagNames
+        bumpRevision()
         if (updateProfile) settings.updateRemoteProfile(snapshot.account, snapshot.lastLibrarySync)
-        lastRemotePull = clock()
+        if (markPulled) lastRemotePull = clock()
     }
 
     /**
@@ -910,27 +1202,57 @@ class LibraryRepository(
         return (owned + family.filter { it.appId !in ownedIds }).sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
-    /** Fetches whatever is missing for one game right away (used by the detail screen). */
-    suspend fun ensureDetails(appId: Int) = coroutineScope {
+    /** Fetches whatever is missing for one game right away (used by the detail screen), coalescing duplicate calls. */
+    suspend fun ensureDetails(appId: Int) {
+        awaitLoaded()
+        val deferred = inFlightDetails.compute(appId) { _, existing ->
+            if (existing != null && existing.isActive) existing
+            else scope.async { ensureDetailsOnce(appId) }.also { created ->
+                created.invokeOnCompletion { inFlightDetails.remove(appId, created) }
+            }
+        }!!
+        deferred.await()
+    }
+
+    private suspend fun ensureDetailsOnce(appId: Int) = coroutineScope {
         val game = findGame(appId) ?: return@coroutineScope
-        if (settings.serverConnection.first() != null) {
+        val server = settings.serverConnection.first()
+        if (server != null) {
+            val currentStore = store.value[appId]
+            val currentProton = proton.value[appId]
+            val currentHltb = hltbTimes.value[appId]
+            val missing = currentHltb == null ||
+                currentStore == null ||
+                (resolvedSteamAppId(game, currentStore) != null && currentProton == null) ||
+                needsHltbImageBackfill(game, currentStore, currentHltb)
+            if (!missing) return@coroutineScope
+            val api = requireNotNull(serverApi)
+            // Keep remoteSyncLock unheld during network I/O so shelf/status edits don't stall.
+            val details = attempt { api.ensureDetails(server, appId) } ?: return@coroutineScope
             remoteSyncLock.withLock {
-                val server = settings.serverConnection.first() ?: return@withLock
-                val currentStore = store.value[appId]
-                val currentHltb = hltbTimes.value[appId]
-                val missing = currentHltb == null ||
-                    currentStore == null ||
-                    (resolvedSteamAppId(game, currentStore) != null && proton.value[appId] == null) ||
-                    needsHltbImageBackfill(game, currentStore, currentHltb)
-                if (!missing) return@withLock
-                val api = requireNotNull(serverApi)
-                attempt { api.ensureDetails(server, appId) }?.let { details ->
-                    synchronized(enrichmentLock) {
-                        details.store?.let { info -> store.value = store.value + (appId to info) }
-                        details.proton?.let { info -> proton.value = proton.value + (appId to info) }
+                if (settings.serverConnection.first() != server) return@withLock
+                synchronized(enrichmentLock) {
+                    details.store?.let { info ->
+                        val cur = store.value[appId]
+                        if (cur === currentStore && cur?.manual != true) {
+                            store.value = store.value + (appId to info)
+                        }
                     }
-                    details.hltb?.let { info -> hltbTimes.update { it + (appId to info) } }
+                    details.proton?.let { info ->
+                        val cur = proton.value[appId]
+                        val expectedSteamId = resolvedSteamAppId(game, details.store ?: currentStore)
+                        if (cur === currentProton && resolvedSteamAppId(game, store.value[appId]) == expectedSteamId) {
+                            proton.value = proton.value + (appId to info)
+                        }
+                    }
                 }
+                details.hltb?.let { info ->
+                    hltbTimes.update { current ->
+                        val cur = current[appId]
+                        if (cur === currentHltb && canUpdateHltb(cur, info)) current + (appId to info) else current
+                    }
+                }
+                bumpRevision()
             }
             return@coroutineScope
         }
@@ -1017,58 +1339,81 @@ class LibraryRepository(
     }
 
     suspend fun setHltbMatch(appId: Int, match: HltbGame) {
+        awaitLoaded()
         remoteSyncLock.withLock {
             val server = settings.serverConnection.first()
             if (server != null) {
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.PICK, match))
-                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                if (updated != null) {
+                    hltbTimes.update { it + (appId to updated) }
+                    bumpRevision()
+                }
                 return
             }
+            requireWritable(HLTB_FILE)
             hltbTimes.update { it + (appId to match.toInfo(appId, clock(), similarity = 1.0, manual = true)) }
+            bumpRevision()
         }
     }
 
     suspend fun setNoHltbMatch(appId: Int) {
+        awaitLoaded()
         remoteSyncLock.withLock {
             val server = settings.serverConnection.first()
             if (server != null) {
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.NONE))
-                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                if (updated != null) {
+                    hltbTimes.update { it + (appId to updated) }
+                    bumpRevision()
+                }
                 return
             }
+            requireWritable(HLTB_FILE)
             hltbTimes.update { it + (appId to HltbInfo(appId = appId, fetchedAt = clock(), manual = true)) }
+            bumpRevision()
         }
     }
 
     /** Accepts the current automatic match as correct, so it's no longer flagged and never replaced. */
     suspend fun confirmHltbMatch(appId: Int) {
+        awaitLoaded()
         remoteSyncLock.withLock {
             val server = settings.serverConnection.first()
             if (server != null) {
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.CONFIRM))
-                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                if (updated != null) {
+                    hltbTimes.update { it + (appId to updated) }
+                    bumpRevision()
+                }
                 return
             }
+            requireWritable(HLTB_FILE)
             hltbTimes.update { current ->
                 val info = current[appId]?.takeIf { it.found } ?: return@update current
                 current + (appId to info.copy(manual = true))
             }
+            bumpRevision()
         }
     }
 
     /** Throws away the cached match (manual or not) and runs automatic matching again. */
     suspend fun rematchHltb(appId: Int) {
+        awaitLoaded()
         if (settings.serverConnection.first() != null) {
             remoteSyncLock.withLock {
                 val server = settings.serverConnection.first() ?: return@withLock
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.AUTO))
-                if (updated != null) hltbTimes.update { it + (appId to updated) }
+                if (updated != null) {
+                    hltbTimes.update { it + (appId to updated) }
+                    bumpRevision()
+                }
                 return
             }
         }
         val game = findGame(appId) ?: return
         val info = lookupHltb(game)
         hltbTimes.update { it + (appId to info) }
+        bumpRevision()
     }
 
     /** Searches the Steam store for matching games, falling back to English when a localized search finds nothing. */
@@ -1087,6 +1432,7 @@ class LibraryRepository(
     /** Saves a hand-picked Steam store match for an imported game and fetches its ProtonDB rating. */
     suspend fun setSteamMatch(appId: Int, match: SteamStoreMatch) {
         require(match.appId > 0) { "Invalid Steam AppID." }
+        awaitLoaded()
         remoteSyncLock.withLock {
             val game = findGame(appId) ?: return
             require(!game.source.isSteam) { "Steam games already have a fixed Steam AppID." }
@@ -1096,6 +1442,7 @@ class LibraryRepository(
                 applySteamDetailsUpdate(appId, updated.store, updated.proton)
                 return
             }
+            requireWritable(STORE_FILE)
             val now = clock()
             val language = storeLanguage()
             val localized = if (match.store.language != language) {
@@ -1124,6 +1471,7 @@ class LibraryRepository(
 
     /** Marks an imported game as not on Steam so auto-sync won't match it; clears any Steam ProtonDB rating. */
     suspend fun setNoSteamMatch(appId: Int) {
+        awaitLoaded()
         remoteSyncLock.withLock {
             val game = findGame(appId) ?: return
             require(!game.source.isSteam) { "Steam games already have a fixed Steam AppID." }
@@ -1133,6 +1481,7 @@ class LibraryRepository(
                 applySteamDetailsUpdate(appId, updated.store, updated.proton)
                 return
             }
+            requireWritable(STORE_FILE)
             synchronized(enrichmentLock) {
                 store.value = store.value + (appId to StoreInfo(appId = appId, fetchedAt = clock(), found = false, manual = true))
                 proton.value = proton.value - appId
@@ -1142,6 +1491,7 @@ class LibraryRepository(
 
     /** Throws away the cached Steam match (manual or not) for an imported game and runs automatic matching again. */
     suspend fun rematchSteam(appId: Int) {
+        awaitLoaded()
         remoteSyncLock.withLock {
             val game = findGame(appId) ?: return
             require(!game.source.isSteam) { "Steam games already have a fixed Steam AppID." }
@@ -1172,6 +1522,7 @@ class LibraryRepository(
      */
     suspend fun setCustomTitle(appId: Int, rawTitle: String?): String? {
         val normalized = CustomTitle.normalize(rawTitle)
+        awaitLoaded()
         return remoteSyncLock.withLock {
             val game = findGame(appId) ?: throw NoSuchElementException("Game not found.")
             require(!game.source.isSteam) { "Alternative titles are only supported for imported games." }
@@ -1191,6 +1542,7 @@ class LibraryRepository(
                 return@withLock res.customTitle
             }
 
+            requireWritable(TITLES_FILE)
             customTitles.update { current ->
                 if (effective == null) current - appId else current + (appId to effective)
             }
@@ -1265,24 +1617,32 @@ class LibraryRepository(
 
     /** Sets the user's status for a game; null goes back to automatic. */
     suspend fun setPlayStatus(appId: Int, status: PlayStatus?) {
+        awaitLoaded()
         remoteSyncLock.withLock {
             val server = settings.serverConnection.first()
             if (server != null) {
                 requireNotNull(serverApi).setPlayStatus(server, appId, status)
+            } else {
+                requireWritable(STATUS_FILE)
             }
             statuses.update { if (status == null) it - appId else it + (appId to status) }
+            bumpRevision()
         }
     }
 
     /** Sets the user's rating (1.0–10.0 in 0.5 steps) for a game; null clears the rating. */
     suspend fun setRating(appId: Int, rating: Double?) {
         val validated = rating?.let(GameRating::validate)
+        awaitLoaded()
         remoteSyncLock.withLock {
             val server = settings.serverConnection.first()
             if (server != null) {
                 requireNotNull(serverApi).setRating(server, appId, validated)
+            } else {
+                requireWritable(RATINGS_FILE)
             }
             ratings.update { if (validated == null) it - appId else it + (appId to validated) }
+            bumpRevision()
         }
     }
 
@@ -1297,6 +1657,7 @@ class LibraryRepository(
                 listLock.withLock { _lists.update { current -> current.filterNot { it.id == created.id } + created } }
                 return@withLock created
             }
+            requireWritable(LISTS_FILE)
             listLock.withLock {
                 val current = _lists.value
                 require(current.size < GameList.MAX_LISTS) { "You can create up to ${GameList.MAX_LISTS} lists." }
@@ -1319,6 +1680,7 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
+            requireWritable(LISTS_FILE)
             listLock.withLock {
                 val current = _lists.value
                 val index = current.indexOfFirst { it.id == listId }
@@ -1343,6 +1705,7 @@ class LibraryRepository(
                 listLock.withLock { _lists.update { current -> current.filterNot { it.id == listId } } }
                 return@withLock true
             }
+            requireWritable(LISTS_FILE)
             listLock.withLock {
                 val current = _lists.value
                 val remaining = current.filterNot { it.id == listId }
@@ -1364,6 +1727,7 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
+            requireWritable(LISTS_FILE)
             val knownIds = knownAppIds()
             listLock.withLock {
                 val current = _lists.value
@@ -1388,6 +1752,7 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
+            requireWritable(LISTS_FILE)
             if (findGame(appId) == null) throw NoSuchElementException("Game not found.")
             listLock.withLock {
                 val current = _lists.value
@@ -1411,6 +1776,7 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
+            requireWritable(LISTS_FILE)
             listLock.withLock {
                 val current = _lists.value
                 val index = current.indexOfFirst { it.id == listId }
@@ -1434,6 +1800,7 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
+            requireWritable(LISTS_FILE)
             val knownIds = knownAppIds()
             listLock.withLock {
                 val existing = _lists.value.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
@@ -1472,6 +1839,7 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
+            requireWritable(LISTS_FILE)
             listLock.withLock {
                 val existing = _lists.value.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
                 val merged = mergeListOrder(existing.appIds, distinct)
@@ -1500,6 +1868,7 @@ class LibraryRepository(
 
     /** Clears ratings, times and store data (keeping the user's own matches, titles and statuses) and re-syncs. */
     suspend fun clearEnrichment() {
+        awaitLoaded()
         stopSync()
         remoteSyncLock.withLock {
             catalog.clear()
@@ -1515,16 +1884,22 @@ class LibraryRepository(
             proton.value = emptyMap()
         }
         hltbTimes.update { current -> current.filterValues { it.manual } }
+        bumpRevision()
         sync()
     }
 
     /** Sign-out: stop syncing and forget everything about the account, including hand-made matches and statuses. */
     suspend fun clearAll() {
+        loadGeneration.incrementAndGet()
+        initialLoadJob?.cancel()
+        initialLoadJob?.join()
         stopSync()
         remoteSyncLock.withLock {
             listLock.withLock {
                 liveServerConnection.value = null
                 lastRemotePull = 0L
+                lastLibraryEtag = null
+                lastShelfRefresh = 0L
                 persistLock.withLock {
                     games.value = emptyList()
                     familyGames.value = emptyList()
@@ -1540,23 +1915,41 @@ class LibraryRepository(
                     _tagNames.value = emptyMap()
                     tagLanguage.value = null
                     synchronized(itemsCacheLock) { itemsCache = ItemsSnapshot.EMPTY }
+                    corruptUserFiles.clear()
+                    _persistenceWarning.value = null
                     // Marking the empty state as written keeps the periodic writer from recreating the files.
                     persisted.forEach { it.markWritten() }
                     _shelf.value = Shelf()
+                    bumpRevision()
                     catalog.clear()
                     artwork?.clear()
                     cache.clear()
                 }
             }
         }
+        _loaded.value = true
         _sync.value = SyncStatus()
     }
 
     /** Writes every cache file whose data changed since it was last written. Called when the app goes to the background. */
-    suspend fun flush() {
+    suspend fun flush() = flushFiles(persisted)
+
+    private suspend fun flushFiles(targets: List<Persisted<*, *>>) {
         // Before the cache is loaded the flows are still empty, and writing them would wipe the files.
         if (!_loaded.value) return
-        persistLock.withLock { persisted.forEach { it.writeIfChanged(cache) } }
+        persistLock.withLock {
+            var writeError: String? = null
+            targets.forEach { p ->
+                if (p.name in corruptUserFiles) return@forEach
+                val err = p.writeIfChanged(cache)
+                if (err != null) writeError = err
+            }
+            if (writeError != null) {
+                _persistenceWarning.value = writeError
+            } else if (corruptUserFiles.isEmpty() && _persistenceWarning.value?.startsWith("Failed to save ") == true) {
+                _persistenceWarning.value = null
+            }
+        }
     }
 
     // region sync phases
@@ -1768,7 +2161,7 @@ class LibraryRepository(
             runBatched(
                 phase = SyncPhase.PROTONDB,
                 ids = todo.map { it.first },
-                concurrency = 6,
+                concurrency = 4,
                 target = proton,
                 commitLock = enrichmentLock,
                 replace = { id, _, _ ->
@@ -1810,7 +2203,7 @@ class LibraryRepository(
             runBatched(
                 phase = SyncPhase.HLTB,
                 ids = todo.map { it.appId },
-                concurrency = 2,
+                concurrency = 1,
                 target = hltbTimes,
                 replace = { id, old, incoming ->
                     val input = lookupInputs[id]
@@ -1825,20 +2218,28 @@ class LibraryRepository(
                 val existing = hltbTimes.value[id]
                 val title = effectiveTitle(game)
                 lookupInputs[id] = LookupInput(title, existing)
-                val info = if (existing?.manual == true && needsHltbImageBackfill(game, store.value[id], existing)) {
+                val outcome = if (existing?.manual == true && needsHltbImageBackfill(game, store.value[id], existing)) {
                     withHltbRetry { backfillHltbImage(existing) }
                 } else if (existing?.manual == true) {
                     return@runBatched null
                 } else {
                     withHltbRetry { lookupHltb(game, title) }
                 }
-                if (info == null) {
-                    if (consecutiveFailures.incrementAndGet() >= HLTB_MAX_CONSECUTIVE_FAILURES) throw HltbUnavailable()
-                } else {
-                    consecutiveFailures.set(0)
+                when (outcome) {
+                    is HltbOutcome.Ok -> {
+                        consecutiveFailures.set(0)
+                        outcome.info
+                    }
+                    HltbOutcome.RateLimited -> {
+                        // Pause and resume instead of burning through the unavailable-service counter.
+                        delay(HLTB_RATE_LIMIT_BACKOFF_MS)
+                        null
+                    }
+                    HltbOutcome.Failed -> {
+                        if (consecutiveFailures.incrementAndGet() >= HLTB_MAX_CONSECUTIVE_FAILURES) throw HltbUnavailable()
+                        null
+                    }
                 }
-                delay(HLTB_REQUEST_SPACING_MS)
-                info
             }
             null
         } catch (_: HltbUnavailable) {
@@ -1877,19 +2278,26 @@ class LibraryRepository(
     private fun canUpdateHltb(old: HltbInfo?, incoming: HltbInfo): Boolean =
         old?.manual != true || (incoming.manual && old.hltbId == incoming.hltbId && old.imageUrl == null)
 
-    private suspend fun withHltbRetry(block: suspend () -> HltbInfo): HltbInfo? {
+    private sealed interface HltbOutcome {
+        data class Ok(val info: HltbInfo) : HltbOutcome
+        data object RateLimited : HltbOutcome
+        data object Failed : HltbOutcome
+    }
+
+    private suspend fun withHltbRetry(block: suspend () -> HltbInfo): HltbOutcome {
         repeat(3) { attemptNo ->
             try {
-                return block()
+                return HltbOutcome.Ok(block())
             } catch (_: HltbRateLimitedException) {
+                if (attemptNo == 2) return HltbOutcome.RateLimited
                 delay(HLTB_RATE_LIMIT_BACKOFF_MS * (attemptNo + 1))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                return null
+                return HltbOutcome.Failed
             }
         }
-        return null
+        return HltbOutcome.RateLimited
     }
 
     private suspend fun backfillHltbImage(existing: HltbInfo): HltbInfo {
@@ -2021,51 +2429,98 @@ class LibraryRepository(
         if (problem == null) SyncStatus(errorId = it.errorId) else SyncStatus(error = problem, errorId = it.errorId + 1)
     }
 
-    private suspend fun loadFromDisk() = coroutineScope {
-        val loadedGames = async { cache.read(GAMES_FILE, ListSerializer(OwnedGame.serializer())) }
-        val loadedFamily = async { cache.read(FAMILY_FILE, ListSerializer(OwnedGame.serializer())) }
-        val loadedStore = async { cache.read(STORE_FILE, ListSerializer(StoreInfo.serializer())) }
-        val loadedProton = async { cache.read(PROTON_FILE, ListSerializer(ProtonInfo.serializer())) }
-        val loadedHltb = async { cache.read(HLTB_FILE, ListSerializer(HltbInfo.serializer())) }
-        val loadedStatuses = async { cache.read(STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer())) }
-        val loadedTitles = async { cache.read(TITLES_FILE, MapSerializer(Int.serializer(), String.serializer())) }
-        val loadedRatings = async { cache.read(RATINGS_FILE, MapSerializer(Int.serializer(), Double.serializer())) }
-        val loadedLists = async { cache.read(LISTS_FILE, ListSerializer(GameList.serializer())) }
-        val loadedTags = async { cache.read(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer())) }
-        val loadedTagLang = async { cache.read(TAG_LANGUAGE_FILE, String.serializer()) }
+    private suspend fun loadFromDisk(generation: Long) = coroutineScope {
+        fun <T> readAsync(name: String, serializer: KSerializer<T>) = async {
+            name to cache.readResult(name, serializer, quarantine = true)
+        }
+        val loadedGames = readAsync(GAMES_FILE, ListSerializer(OwnedGame.serializer()))
+        val loadedFamily = readAsync(FAMILY_FILE, ListSerializer(OwnedGame.serializer()))
+        val loadedStore = readAsync(STORE_FILE, ListSerializer(StoreInfo.serializer()))
+        val loadedProton = readAsync(PROTON_FILE, ListSerializer(ProtonInfo.serializer()))
+        val loadedHltb = readAsync(HLTB_FILE, ListSerializer(HltbInfo.serializer()))
+        val loadedStatuses = readAsync(STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer()))
+        val loadedTitles = readAsync(TITLES_FILE, MapSerializer(Int.serializer(), String.serializer()))
+        val loadedRatings = readAsync(RATINGS_FILE, MapSerializer(Int.serializer(), Double.serializer()))
+        val loadedLists = readAsync(LISTS_FILE, ListSerializer(GameList.serializer()))
+        val loadedTags = readAsync(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer()))
+        val loadedTagLang = readAsync(TAG_LANGUAGE_FILE, String.serializer())
+        val loadedMedia = readAsync(MEDIA_FILE, Shelf.serializer())
 
-        cache.read("media.json", Shelf.serializer())?.let { _shelf.value = it }
+        fun <T> unwrap(pair: Pair<String, CacheReadResult<T>>): T? {
+            val (name, result) = pair
+            return when (result) {
+                is CacheReadResult.Ok -> {
+                    if (result.recoveredFromBackup && name in USER_DATA_FILES && corruptUserFiles.isEmpty()) {
+                        _persistenceWarning.value = "Recovered $name from backup after detecting a corrupt file (corrupt copy saved)."
+                    }
+                    result.value
+                }
+                CacheReadResult.Missing -> null
+                is CacheReadResult.Corrupt -> {
+                    if (name in USER_DATA_FILES) {
+                        corruptUserFiles += name
+                        val backupHint = result.quarantineFile?.name?.let { " (quarantined as $it)" }.orEmpty()
+                        _persistenceWarning.value = "Could not read $name$backupHint. Automatic overwrites are paused to protect your data."
+                    }
+                    null
+                }
+            }
+        }
+
+        val mediaVal = unwrap(loadedMedia.await())
+        val gamesVal = unwrap(loadedGames.await())
+        val familyVal = unwrap(loadedFamily.await())
+        val initialStore = unwrap(loadedStore.await())
+        val initialProton = unwrap(loadedProton.await())
+        val hltbVal = unwrap(loadedHltb.await())
+        val statusesVal = unwrap(loadedStatuses.await())
+        val titlesVal = unwrap(loadedTitles.await())
+        val ratingsVal = unwrap(loadedRatings.await())
+        val listsVal = unwrap(loadedLists.await())
+        val tagsVal = unwrap(loadedTags.await())
+        val tagLangVal = unwrap(loadedTagLang.await())
+
+        if (loadGeneration.get() != generation) return@coroutineScope
+
+        mediaVal?.let { _shelf.value = it }
         artwork?.pin(_shelf.value)
-        loadedGames.await()?.let { games.value = it }
-        loadedFamily.await()?.let { familyGames.value = it }
-        val initialStore = loadedStore.await()
-        val initialProton = loadedProton.await()
+        gamesVal?.let { games.value = it }
+        familyVal?.let { familyGames.value = it }
         synchronized(enrichmentLock) {
             initialStore?.let { list -> store.value = list.associateBy { it.appId } }
             initialProton?.let { list -> proton.value = list.associateBy { it.appId } }
         }
-        loadedHltb.await()?.let { list -> hltbTimes.value = list.associateBy { it.appId } }
-        loadedStatuses.await()?.let { statuses.value = it }
-        loadedTitles.await()?.let { customTitles.value = it }
-        loadedRatings.await()?.let { map ->
+        hltbVal?.let { list -> hltbTimes.value = list.associateBy { it.appId } }
+        statusesVal?.let { statuses.value = it }
+        titlesVal?.let { customTitles.value = it }
+        ratingsVal?.let { map ->
             ratings.value = map.mapNotNull { (id, v) ->
                 runCatching { id to GameRating.validate(v) }.getOrNull()
             }.toMap()
         }
-        loadedLists.await()?.let { _lists.value = it }
-        loadedTags.await()?.let { _tagNames.value = it }
-        loadedTagLang.await()?.let { tagLanguage.value = it }
+        listsVal?.let { _lists.value = it }
+        tagsVal?.let { _tagNames.value = it }
+        tagLangVal?.let { tagLanguage.value = it }
     }
 
     /**
-     * Writes changed data at most every [PERSIST_INTERVAL_MS]. Unlike a debounce, a steady stream of
-     * updates (a long sync publishes every [FLUSH_INTERVAL_MS]) can't postpone the write indefinitely, and
-     * the last change is always written once the interval is over.
+     * Writes changed lightweight files at most every [PERSIST_INTERVAL_MS], and multi-MB enrichment files
+     * (`store.json`, `protondb.json`, `hltb.json`) at most every [ENRICHMENT_PERSIST_INTERVAL_MS] during sync
+     * (all files are also written immediately on [flush] and sync completion).
      */
-    private suspend fun writeChangesPeriodically() {
-        merge(*persisted.map { it.flow }.toTypedArray()).conflate().collect {
-            flush()
-            delay(PERSIST_INTERVAL_MS)
+    private suspend fun writeChangesPeriodically() = coroutineScope {
+        val (enrichment, regular) = persisted.partition { it.name in ENRICHMENT_FILES }
+        launch {
+            merge(*regular.map { it.flow }.toTypedArray()).conflate().collect {
+                flushFiles(regular)
+                delay(PERSIST_INTERVAL_MS)
+            }
+        }
+        launch {
+            merge(*enrichment.map { it.flow }.toTypedArray()).conflate().collect {
+                flushFiles(enrichment)
+                delay(ENRICHMENT_PERSIST_INTERVAL_MS)
+            }
         }
     }
 
@@ -2083,16 +2538,17 @@ class LibraryRepository(
             written = flow.value
         }
 
-        suspend fun writeIfChanged(cache: CacheStore) {
+        suspend fun writeIfChanged(cache: CacheStore): String? {
             val value = flow.value
-            if (value === written) return
-            try {
+            if (value === written) return null
+            return try {
                 cache.write(name, serializer, transform(value))
                 written = value
+                null
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Disk full or similar: try again on the next write.
+            } catch (e: Exception) {
+                "Failed to save $name: ${e.message ?: "disk write error"}"
             }
         }
     }
@@ -2150,10 +2606,14 @@ class LibraryRepository(
         private const val TAGS_FILE = "tags.json"
         private const val TAG_LANGUAGE_FILE = "tags-language.json"
         private const val FAMILY_FILE = "family.json"
+        private const val MEDIA_FILE = "media.json"
+        private val USER_DATA_FILES = setOf(MEDIA_FILE, STATUS_FILE, TITLES_FILE, RATINGS_FILE, LISTS_FILE, HLTB_FILE, STORE_FILE)
+        private val ENRICHMENT_FILES = setOf(STORE_FILE, PROTON_FILE, HLTB_FILE)
 
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         const val AUTO_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000L
-        const val REMOTE_AUTO_SYNC_INTERVAL_MS = 30 * 1000L
+        const val REMOTE_AUTO_SYNC_INTERVAL_MS = 3 * 60 * 1000L
+        const val SHELF_AUTO_REFRESH_INTERVAL_MS = 60 * 1000L
         const val STORE_TTL_MS = 14 * DAY_MS
         const val STORE_MISS_TTL_MS = 7 * DAY_MS
         const val PROTON_TTL_MS = 7 * DAY_MS
@@ -2166,7 +2626,7 @@ class LibraryRepository(
         private const val STEAM_SEARCH_MAX_RATE_LIMITS = 3
         const val FLUSH_INTERVAL_MS = 750L
         const val PERSIST_INTERVAL_MS = 3_000L
-        private const val HLTB_REQUEST_SPACING_MS = 350L
+        const val ENRICHMENT_PERSIST_INTERVAL_MS = 30_000L
         private const val HLTB_RATE_LIMIT_BACKOFF_MS = 30_000L
         const val HLTB_MAX_CONSECUTIVE_FAILURES = 8
 

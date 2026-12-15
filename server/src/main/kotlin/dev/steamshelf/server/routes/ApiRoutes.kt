@@ -47,7 +47,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 private const val SMALL_BODY_LIMIT = 16 * 1024L
-private const val OVERRIDES_BODY_LIMIT = 4 * 1024 * 1024L
+private const val OVERRIDES_BODY_LIMIT = 16 * 1024 * 1024L
 
 /** JSON API for the Android app and other tailnet clients using the server as their shared source of truth. */
 fun Route.apiRoutes(container: ServerContainer) {
@@ -63,6 +63,7 @@ fun Route.apiRoutes(container: ServerContainer) {
             val edit = call.receiveJson(json, IntegrationEdit.serializer(), SMALL_BODY_LIMIT) ?: return@post
             try {
                 val result = container.integrations.update(call.owner().account.steamId, edit)
+                container.media.invalidateProviderStatus()
                 call.respondJson(json, IntegrationState.serializer(), result)
             } catch (e: IllegalArgumentException) {
                 call.respondText(e.message.orEmpty(), status = HttpStatusCode.UnprocessableEntity)
@@ -94,6 +95,11 @@ fun Route.apiRoutes(container: ServerContainer) {
         }
 
         get("/library") {
+            val etag = repository.libraryEtag()
+            call.response.header("ETag", etag)
+            if (call.request.headers["If-None-Match"] == etag) {
+                return@get call.respond(HttpStatusCode.NotModified)
+            }
             val snapshot = repository.snapshot() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable)
             call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
         }
@@ -239,7 +245,9 @@ fun Route.apiRoutes(container: ServerContainer) {
 
         post("/sync") {
             val force = call.request.queryParameters["force"] == "true"
-            repository.sync(force = force)
+            val wait = call.request.queryParameters["wait"] == "true"
+            val handle = repository.requestSyncHandle(force = force)
+            if (wait) repository.waitForLibraryPhase(handle.libraryPhase, 20_000L)
             call.respond(HttpStatusCode.Accepted)
         }
 

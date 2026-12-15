@@ -1,5 +1,6 @@
 package dev.steamshelf.server.views
 
+import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.SyncStatus
 import dev.steamshelf.server.label
@@ -39,11 +40,13 @@ import kotlinx.html.unsafe
 
 enum class NavSection { MEDIA, LIBRARY, RECOMMENDATIONS, LISTS, SETTINGS, OTHER }
 
-/** Shared by every page: who is signed in, the sync status for the top bar, and the asset version for cache busting. */
+/** Shared by every page: who is signed in, sync status, UI locale, persistence warnings, and asset version. */
 data class PageChrome(
     val account: Account? = null,
     val sync: SyncStatus? = null,
     val assetVersion: String,
+    val locale: MediaLocale = MediaLocale.EN,
+    val persistenceWarning: String? = null,
 )
 
 /** A whole page; [title] goes before " · OmniShelf" in the browser tab. */
@@ -54,7 +57,9 @@ fun HTML.page(
     activeNav: NavSection = NavSection.OTHER,
     content: MAIN.() -> Unit,
 ) {
-    lang = if (activeNav == NavSection.MEDIA) "es" else "en"
+    val localizedPage = bodyClass.contains("page-media") || bodyClass.contains("page-integrations") || bodyClass.contains("page-auth")
+    val es = localizedPage && chrome.locale == MediaLocale.ES
+    lang = if (es) "es" else "en"
     head {
         meta(charset = "utf-8")
         meta(name = "viewport", content = "width=device-width, initial-scale=1, viewport-fit=cover")
@@ -78,10 +83,17 @@ fun HTML.page(
     }
     body(classes = bodyClass) {
         unsafe { +ICON_SPRITE }
-        a(href = "#main", classes = "skip-link") { +if (activeNav == NavSection.MEDIA) "Saltar al contenido" else "Skip to content" }
-        topBar(chrome, activeNav)
+        a(href = "#main", classes = "skip-link") { +(if (es) "Saltar al contenido" else "Skip to content") }
+        topBar(chrome, activeNav, es)
         main {
             id = "main"
+            chrome.persistenceWarning?.let { warning ->
+                div("om-feedback error") {
+                    attributes["role"] = "alert"
+                    icon("warning")
+                    span { +warning }
+                }
+            }
             content()
         }
         div("toasts") {
@@ -92,7 +104,7 @@ fun HTML.page(
     }
 }
 
-private fun BODY.topBar(chrome: PageChrome, activeNav: NavSection) {
+private fun BODY.topBar(chrome: PageChrome, activeNav: NavSection, es: Boolean) {
     header("topbar") {
         a(href = "/media", classes = "brand") {
             if (activeNav == NavSection.MEDIA) attributes["aria-current"] = "page"
@@ -101,54 +113,62 @@ private fun BODY.topBar(chrome: PageChrome, activeNav: NavSection) {
         }
         chrome.account?.let { account ->
             val sync = chrome.sync ?: SyncStatus()
-            syncBar(sync)
+            syncBar(sync, es)
             nav("top-actions") {
-                attributes["aria-label"] = "Account"
-                if (activeNav == NavSection.MEDIA) a(href = "/settings/integrations", classes = "icon-btn") {
-                    attributes["aria-label"] = "IA y opiniones"
-                    attributes["title"] = "IA y opiniones"
-                    icon("sparkles")
-                    span("nav-label") { +"IA y opiniones" }
+                attributes["aria-label"] = if (es) "Navegación principal" else "Primary navigation"
+                val mediaLabel = if (es) "Multimedia" else "Media"
+                a(href = "/media", classes = if (activeNav == NavSection.MEDIA) "icon-btn nav-switch active" else "icon-btn nav-switch") {
+                    if (activeNav == NavSection.MEDIA) attributes["aria-current"] = "page"
+                    attributes["aria-label"] = mediaLabel
+                    attributes["title"] = mediaLabel
+                    icon("grid")
+                    span("nav-label") { +mediaLabel }
                 }
-                a(href = if (activeNav == NavSection.MEDIA) "/" else "/media", classes = "icon-btn") {
-                    val label = if (activeNav == NavSection.MEDIA) "Juegos" else "Multimedia"
-                    attributes["aria-label"] = label
-                    attributes["title"] = label
-                    icon(if (activeNav == NavSection.MEDIA) "gamepad" else "grid")
-                    span("nav-label") { +label }
+                val gamesLabel = if (es) "Juegos" else "Games"
+                a(href = "/", classes = if (activeNav == NavSection.LIBRARY) "icon-btn nav-switch active" else "icon-btn nav-switch") {
+                    if (activeNav == NavSection.LIBRARY) attributes["aria-current"] = "page"
+                    attributes["aria-label"] = gamesLabel
+                    attributes["title"] = gamesLabel
+                    icon("gamepad")
+                    span("nav-label") { +gamesLabel }
                 }
-                if (activeNav != NavSection.MEDIA) a(href = "/recommendations", classes = if (activeNav == NavSection.RECOMMENDATIONS) "icon-btn active" else "icon-btn") {
+                val recLabel = if (es) "Para ti" else "For you"
+                val recTitle = if (es) "Recomendaciones de juegos" else "Game recommendations"
+                a(href = "/recommendations", classes = if (activeNav == NavSection.RECOMMENDATIONS) "icon-btn active" else "icon-btn") {
                     if (activeNav == NavSection.RECOMMENDATIONS) attributes["aria-current"] = "page"
-                    attributes["title"] = "Recommendations"
-                    attributes["aria-label"] = "Recommendations"
+                    attributes["title"] = recTitle
+                    attributes["aria-label"] = recTitle
                     icon("sparkles")
-                    span("nav-label") { +"For you" }
+                    span("nav-label") { +recLabel }
                 }
-                if (activeNav != NavSection.MEDIA) a(href = "/lists", classes = if (activeNav == NavSection.LISTS) "icon-btn active" else "icon-btn") {
+                val listsLabel = if (es) "Listas de juegos" else "Game lists"
+                a(href = "/lists", classes = if (activeNav == NavSection.LISTS) "icon-btn active" else "icon-btn") {
                     if (activeNav == NavSection.LISTS) attributes["aria-current"] = "page"
-                    attributes["title"] = "Lists"
-                    attributes["aria-label"] = "Lists"
+                    attributes["title"] = listsLabel
+                    attributes["aria-label"] = listsLabel
                     icon("bookmark")
-                    span("nav-label") { +"Lists" }
+                    span("nav-label") { +listsLabel }
                 }
+                val syncLabel = if (es) "Sincronizar ahora" else "Sync now"
                 button(type = ButtonType.button, classes = if (sync.running) "icon-btn spinning" else "icon-btn") {
                     id = "sync-now"
                     attributes["hx-post"] = "/sync"
                     attributes["hx-swap"] = "none"
-                    attributes["title"] = "Sync now"
-                    attributes["aria-label"] = "Sync now"
+                    attributes["title"] = syncLabel
+                    attributes["aria-label"] = syncLabel
                     if (sync.running) attributes["disabled"] = "disabled"
                     icon("refresh")
                 }
+                val settingsLabel = if (es) "Ajustes" else "Settings"
                 a(href = "/settings", classes = if (activeNav == NavSection.SETTINGS) "avatar-link active" else "avatar-link") {
                     if (activeNav == NavSection.SETTINGS) attributes["aria-current"] = "page"
-                    attributes["title"] = "Settings"
+                    attributes["title"] = settingsLabel
                     val avatar = account.avatarUrl
                     if (avatar != null) {
-                        img(src = avatar, alt = "Settings", classes = "avatar") { width = "32"; height = "32" }
+                        img(src = avatar, alt = settingsLabel, classes = "avatar") { width = "32"; height = "32" }
                     } else {
                         icon("settings")
-                        span("sr-only") { +"Settings" }
+                        span("sr-only") { +settingsLabel }
                     }
                 }
             }
@@ -157,9 +177,13 @@ private fun BODY.topBar(chrome: PageChrome, activeNav: NavSection) {
 }
 
 /** Filled in by app.js from /events; rendered here so the first paint is already right. */
-private fun FlowContent.syncBar(sync: SyncStatus) {
+private fun FlowContent.syncBar(sync: SyncStatus, es: Boolean) {
+    val pct = if (sync.total > 0) (sync.done * 100 / sync.total).coerceIn(0, 100) else 0
+    val stopLabel = if (es) "Detener sincronización" else "Stop syncing"
     div("sync") {
         id = "sync"
+        attributes["role"] = "status"
+        attributes["aria-live"] = "polite"
         attributes["data-error-id"] = sync.errorId.toString()
         attributes["data-running"] = sync.running.toString()
         attributes["data-phase"] = sync.phase?.name.orEmpty()
@@ -169,13 +193,18 @@ private fun FlowContent.syncBar(sync: SyncStatus) {
             span("sync-label") { +sync.label() }
         }
         div(if (sync.total > 0) "bar" else "bar indeterminate") {
-            span { attributes["style"] = "width:${if (sync.total > 0) sync.done * 100 / sync.total else 0}%" }
+            attributes["role"] = "progressbar"
+            attributes["aria-label"] = if (es) "Progreso de sincronización" else "Sync progress"
+            attributes["aria-valuemin"] = "0"
+            attributes["aria-valuemax"] = "100"
+            if (sync.total > 0) attributes["aria-valuenow"] = pct.toString()
+            span { attributes["style"] = "width:${pct}%" }
         }
         button(type = ButtonType.button, classes = "icon-btn small") {
             attributes["hx-post"] = "/sync/stop"
             attributes["hx-swap"] = "none"
-            attributes["title"] = "Stop syncing"
-            attributes["aria-label"] = "Stop syncing"
+            attributes["title"] = stopLabel
+            attributes["aria-label"] = stopLabel
             icon("stop")
         }
     }

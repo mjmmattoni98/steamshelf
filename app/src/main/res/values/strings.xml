@@ -321,7 +321,11 @@
     <string name="settings_clear_cache_message">Clear all cached ratings, times and store data and fetch them again? Your game statuses and hand-picked HowLongToBeat matches are kept.</string>
     <string name="settings_sync_hint">Refresh re-downloads ratings and times even if they\'re cached. Your hand-picked HowLongToBeat matches and game statuses are kept.</string>
     <string name="settings_refreshing">Refreshing your library and all ratings in the background.</string>
+    <string name="settings_refresh_queued">A sync is already running; a full refresh will run right after.</string>
     <string name="settings_cleared">Cleared. Ratings and times are being fetched again.</string>
+    <string name="settings_integrations_title">AI &amp; reviews</string>
+    <string name="settings_integrations_subtitle">OpenRouter, TMDB &amp; Trakt</string>
+    <string name="settings_integrations_action">Manage connections</string>
     <string name="settings_about">About</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_appearance_hint">Choose how OmniShelf looks on this device.</string>
@@ -341,7 +345,7 @@
     <string name="settings_sign_out_message">This removes your API key, library, media progress, ratings, notes and lists from this device. Standalone changes will be lost.</string>
 
     <!-- Login -->
-    <string name="login_tagline">Juegos, películas, series, anime y libros. Guarda tu progreso y descubre qué elegir después.</string>
+    <string name="login_tagline">Games, movies, series, anime, and books. Track your progress and discover what to pick next.</string>
     <string name="login_step">STEP %1$d</string>
     <string name="login_step_account">Your Steam account</string>
     <string name="login_signed_in_via_steam">Signed in through Steam</string>
@@ -382,6 +386,7 @@
     <string name="error_server_unauthorized">The server rejected the access token. Create a new one in OmniShelf’s web settings.</string>
     <string name="error_server_not_found">Couldn’t find the OmniShelf API at this address. Check the URL and make sure the server is up to date.</string>
     <string name="error_server_account_mismatch">This server belongs to a different Steam account. Sign out first before connecting to it.</string>
+    <string name="error_server_payload_too_large">The data payload is too large for the server to accept.</string>
     <string name="error_server_invalid_response">Unexpected response from the OmniShelf server. Check the server address.</string>
     <string name="error_server_http">OmniShelf server error (HTTP %1$s).</string>
     <string name="login_mode_steam">Steam</string>
@@ -553,4 +558,143 @@
     <string name="rec_reason_compat_fallback">Runs great on Linux / Deck</string>
     <string name="rec_reason_progress">%1$d%% complete</string>
     <string name="rec_reason_progress_left">%1$d%% complete · ~%2$s left</string>
+
+    <!-- OmniShelf Media & Integrations -->
+    <string name="library_back_to_omnishelf">‹ Back to OmniShelf</string>
+    <string name="detail_opinions">Reviews</string>
+    <string name="persistence_warning_title">Local data warning</string>
+    <string name="persistence_warning_dismiss">Dismiss</string>
+
+    <string name="media_games_action">Games</string>
+    <string name="media_refresh">Refresh</string>
+    <string name="media_tab_home">Home</string>
+    <string name="media_tab_search">Explore</string>
+    <string name="media_tab_shelf">My library</string>
+    <string name="media_tab_lists">Lists</string>
+    <string name="media_tab_stats">Stats</string>
+
+    <string name="media_error_offline">Couldn\'t refresh right now. Showing your last downloaded library.</string>
+    <string name="media_error_expired">This title expired. Search for it again in Explore.</string>
+    <string name="media_error_open">Couldn\'t open this view. Please try again.</string>
+    <string name="media_error_invalid_data">Invalid input.</string>
+    <string name="media_error_conflict">Refresh your library and try again.</string>
+    <string name="media_error_save">Couldn\'t save changes. Check your connection and refresh.</string>
+
+    <string name="media_home_heading">What are you in the mood for today?</string>
+    <string name="media_home_placeholder">e.g. sci-fi under two hours</string>
+    <string name="media_search_placeholder">Title or author</string>
+    <string name="media_summary_counts">%1$d saved · %2$d games · %3$s</string>
+    <plurals name="media_mixed_list_count">
+        <item quantity="one">%1$d mixed list</item>
+        <item quantity="other">%1$d mixed lists</item>
+    </plurals>
+    <string name="media_all_kinds">All</string>
+    <string name="media_all_stages">Status</string>
+    <string name="media_recommend">Recommend</string>
+    <string name="media_search">Search</string>
+    <string name="media_ai_privacy_home">Your prompt, favorite themes, and up to 16 candidates will be sent to %1$s.</string>
+    <string name="media_ai_ask">Ask AI</string>
+    <string name="media_ai_enable_free">Enable free AI · OpenRouter</string>
+    <string name="media_discover_topic">Discover · %1$s</string>
+    <string name="media_add_manual">Add manually</string>
+    <string name="media_manual_title">Title</string>
+    <string name="media_manual_year">Year</string>
+    <string name="media_manual_genres">Genres separated by commas</string>
+    <string name="media_save_work">Save title</string>
+    <string name="media_search_empty_prompt">Search by title, author, or ISBN.</string>
+    <string name="media_no_results">No results. Try other filters or search in Explore.</string>
+    <string name="media_explore">Explore</string>
+    <string name="media_previous">Previous</string>
+    <string name="media_next">Next</string>
+    <string name="media_critic_score">Critics · %1$s · %2$s</string>
+
+    <string name="media_manage_game">Manage game</string>
+    <string name="media_watched_episode">Watched episode %1$d</string>
+    <string name="media_edit_tracking">%1$s · Edit</string>
+    <string name="media_save_to_library">Save to my library</string>
+    <string name="media_no_rating">No rating</string>
+    <string name="media_season">Season</string>
+    <string name="media_book_page">Page</string>
+    <string name="media_book_percent">Percentage</string>
+    <string name="media_percent_read">Percentage read</string>
+    <string name="media_private_notes">Private notes</string>
+    <string name="media_remove">Remove</string>
+    <string name="media_remove_title">Remove from library?</string>
+    <string name="media_remove_message">Remove “%1$s” from your library? Your status, rating, and notes for it will be cleared.</string>
+    <string name="media_critics_heading">Critics</string>
+    <string name="media_community_heading">Community</string>
+    <string name="media_read_more">Read more</string>
+    <string name="media_show_less">Show less</string>
+    <string name="media_data_via_mdblist">Data via MDBList</string>
+
+    <string name="media_opinions_loading">Updating ratings and reviews…</string>
+    <string name="media_opinions_heading">Reviews · %1$d</string>
+    <string name="media_connect_tmdb_trakt">Connect TMDB or Trakt</string>
+    <string name="media_check_connections">Check connections</string>
+    <string name="media_read_imdb">Read reviews on IMDb</string>
+    <string name="media_ai_privacy_reviews">Enabled review excerpts and your favorite themes will be sent to %1$s.</string>
+    <string name="media_ai_analyze">Analyze reviews with AI</string>
+    <string name="media_ai_check_permissions">Review analysis permissions</string>
+    <string name="media_ai_configure">Set up AI summaries</string>
+    <string name="media_filter_sources">Sources</string>
+    <string name="media_filter_languages">Languages</string>
+    <string name="media_filter_sentiment">Sentiment</string>
+    <string name="media_sentiment_good">Positive</string>
+    <string name="media_sentiment_mixed">Mixed</string>
+    <string name="media_sentiment_bad">Negative</string>
+    <string name="media_sort_featured">Featured</string>
+    <string name="media_sort_helpful">Most helpful</string>
+    <string name="media_sort_recent">Newest</string>
+    <string name="media_sort_rating">Highest rated</string>
+    <string name="media_show_spoilers">Show spoilers</string>
+    <string name="media_reviews_shown">%1$d of %2$d · Only marked spoilers are hidden</string>
+    <string name="media_clear_filters">Clear filters</string>
+    <string name="media_spoiler_tag">Spoiler</string>
+    <string name="media_original">Original</string>
+    <string name="media_show_all_reviews">Show all %1$d reviews</string>
+
+    <string name="media_lists_heading">Mixed lists</string>
+    <string name="media_lists_caption">Combine games, movies, series, anime, and books from their detail pages.</string>
+    <string name="media_list_name_label">List name</string>
+    <string name="media_create_list">Create list</string>
+    <string name="media_name_label">Name</string>
+    <string name="media_rename">Rename</string>
+    <string name="media_delete_list">Delete list</string>
+    <string name="media_delete_list_title">Delete list?</string>
+    <string name="media_delete_list_message">Delete “%1$s”? Its items stay in your library.</string>
+    <string name="media_unavailable_work">Unavailable title</string>
+    <string name="media_move_up">Move up</string>
+    <string name="media_move_down">Move down</string>
+
+    <string name="media_stats_heading">Statistics</string>
+    <string name="media_history_heading">Tracking history</string>
+    <string name="media_history_capped">Showing the %1$d most recent of %2$d entries.</string>
+    <string name="media_sources_footer">Sources · %1$s</string>
+    <string name="media_tmdb_attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
+    <string name="media_cc_attribution">TVmaze and Wikipedia · CC BY-SA</string>
+
+    <string name="integrations_title">AI &amp; reviews</string>
+    <string name="integrations_refresh">Refresh</string>
+    <string name="integrations_connect_prompt">Connect the app to your OmniShelf server to manage OpenRouter, TMDB, and Trakt from mobile.</string>
+    <string name="integrations_connect_button">Connect server</string>
+    <string name="integrations_encrypted_hint">Credentials are stored encrypted on your server and shared with the web app.</string>
+    <string name="integrations_loading">Loading settings…</string>
+    <string name="integrations_unreadable">Restore integrations.key on the server to recover your credentials.</string>
+    <string name="integrations_custom_model_hint">When OpenRouter is disconnected, the server\'s configured model is used.</string>
+    <string name="integrations_get_credential">Get %1$s</string>
+    <string name="integrations_verify_save">Verify &amp; save</string>
+    <string name="integrations_remove_key">Remove key</string>
+    <string name="integrations_openrouter_privacy">Only when you request it are your prompt, themes, and candidates sent to OpenRouter and the model provider. Private notes are never sent.</string>
+    <string name="integrations_review_analysis">Review analysis</string>
+    <string name="integrations_review_analysis_hint">Enable only the sources whose excerpts you allow sharing when tapping Analyze.</string>
+    <string name="integrations_save_permissions">Save permissions</string>
+    <string name="integrations_remove_title">Remove %1$s key?</string>
+    <string name="integrations_remove_message">This change affects all devices connected to the server.</string>
+    <string name="integrations_notice_removed">Credential removed.</string>
+    <string name="integrations_notice_permissions_saved">Permissions saved.</string>
+    <string name="integrations_notice_saved">Connection verified and saved on the server.</string>
+    <string name="integrations_error_update_server">Update your server to manage connections.</string>
+    <string name="integrations_error_check_credential">Check the credential and try again.</string>
+    <string name="integrations_error_server_access">Couldn\'t reach the server. Check your connection and token.</string>
+    <string name="integrations_error_network">Couldn\'t contact the server.</string>
 </resources>

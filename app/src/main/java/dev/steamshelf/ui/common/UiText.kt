@@ -24,6 +24,10 @@ sealed interface UiText {
         override fun resolve(res: Resources): String = res.getQuantityString(id, count, *args)
     }
 
+    data class Plain(val text: String) : UiText {
+        override fun resolve(res: Resources): String = text
+    }
+
     data class Error(val cause: Throwable) : UiText {
         override fun resolve(res: Resources): String = cause.userMessage(res)
     }
@@ -52,6 +56,7 @@ fun Throwable.userMessage(res: Resources): String = when (this) {
         ServerApiException.Reason.UNAUTHORIZED -> res.getString(R.string.error_server_unauthorized)
         ServerApiException.Reason.NOT_FOUND -> res.getString(R.string.error_server_not_found)
         ServerApiException.Reason.ACCOUNT_MISMATCH -> res.getString(R.string.error_server_account_mismatch)
+        ServerApiException.Reason.PAYLOAD_TOO_LARGE -> res.getString(R.string.error_server_payload_too_large)
         ServerApiException.Reason.INVALID_INPUT -> detail?.takeIf { it.isNotBlank() } ?: res.getString(R.string.error_generic)
         ServerApiException.Reason.INVALID_RESPONSE -> res.getString(R.string.error_server_invalid_response)
         ServerApiException.Reason.HTTP_ERROR -> res.getString(R.string.error_server_http, detail.orEmpty())

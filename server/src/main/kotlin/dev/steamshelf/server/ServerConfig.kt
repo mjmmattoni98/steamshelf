@@ -19,6 +19,11 @@ data class ServerConfig(
      * Secure flag; leave it off when SteamShelf is reached through HTTPS.
      */
     val allowHttp: Boolean = false,
+    /**
+     * Trusts X-Forwarded-Proto / X-Forwarded-Host from non-loopback peers (loopback proxies such as
+     * local `tailscale serve` are always trusted). Keep false unless behind an external trusted proxy.
+     */
+    val trustProxy: Boolean = false,
     val heroicCache: File? = null,
     val sources: SourceConfig = SourceConfig(),
 ) {
@@ -30,6 +35,7 @@ data class ServerConfig(
             dataDir = File(env["STEAMSHELF_DATA_DIR"]?.takeIf { it.isNotBlank() } ?: "data"),
             publicUrl = env["STEAMSHELF_PUBLIC_URL"]?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() },
             allowHttp = env["STEAMSHELF_ALLOW_HTTP"]?.trim()?.lowercase() in setOf("1", "true", "yes"),
+            trustProxy = env["STEAMSHELF_TRUST_PROXY"]?.trim()?.lowercase() in setOf("1", "true", "yes"),
             heroicCache = env["STEAMSHELF_HEROIC_CACHE_DIR"]?.takeIf { it.isNotBlank() }?.let(::File)
                 ?: HeroicLibraries.findCache(env),
         )

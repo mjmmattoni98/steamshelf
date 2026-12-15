@@ -240,6 +240,59 @@ class MediaTest {
         assertEquals(audience, discovery.recommend("película bien valorada").single().work)
     }
 
+    @Test fun seriesDurationFilterChecksRemainingWatchTime() {
+        val shortMovie = movie.copy(key = "tmdbmovie-1", minutes = 95)
+        val longSeries = Work("maze-10", Kind.SERIES, "Long Show", 2020, minutes = 45, total = 10)
+        val almostDoneSeries = Work("maze-11", Kind.SERIES, "Almost Done", 2020, minutes = 45, total = 10)
+        var shelf = Shelf()
+        shelf = save(shelf, Entry(shortMovie))
+        shelf = save(shelf, Entry(longSeries, stage = Stage.PENDING, progress = 0))
+        shelf = save(shelf, Entry(almostDoneSeries, stage = Stage.ACTIVE, progress = 8)) // 2 * 45 = 90 min left
+        val discovery = Discovery(shelf, emptyList(), emptyMap())
+        val picks = discovery.recommend("ver algo en dos horas").map { it.work.key }.toSet()
+        assertTrue(shortMovie.key in picks)
+        assertTrue(almostDoneSeries.key in picks)
+        assertFalse(longSeries.key in picks)
+    }
+
+    @Test fun nonOverlappingShelfEditsSucceedWhileConflictingTargetEditsFail() {
+        val bookA = manual(Kind.BOOK, "Dune", "1965", "")
+        val bookB = manual(Kind.BOOK, "Foundation", "1951", "")
+        val initial = Shelf()
+        val afterA = initial.apply(Change(Operation.SAVE, bookA.key, Entry(bookA, notes = "first"), revision = 0), emptySet(), 100L)
+        // Different work edited against base revision 0 succeeds.
+        val afterB = afterA.apply(Change(Operation.SAVE, bookB.key, Entry(bookB, notes = "second"), revision = 0), emptySet(), 200L)
+        assertEquals(2, afterB.entries.size)
+        // Editing bookA again against stale revision 0 fails because bookA changed at revision 1.
+        val conflict = runCatching {
+            afterB.apply(Change(Operation.SAVE, bookA.key, Entry(bookA, notes = "stale"), revision = 0), emptySet(), 300L)
+        }.exceptionOrNull()
+        assertTrue(conflict is IllegalArgumentException)
+        // Content-fingerprinted etag distinguishes edits even if revision/timestamp were identical.
+        val modifiedCopy = afterB.copy(entries = afterB.entries + (bookA.key to Entry(bookA, notes = "different")))
+        assertFalse(afterB.etag == modifiedCopy.etag)
+    }
+
+    @Test fun wholeWordKindMatchingAvoidsFalseSubstringsAndIncludesOwnedGamesForPlayIntent() {
+        val yearbook = manual(Kind.MOVIE, "Yearbook Film", "2020", "Drama")
+        val hungerGames = manual(Kind.MOVIE, "The Hunger Games", "2012", "Action")
+        val ownedPortal = GameItem(
+            game = OwnedGame(appId = 620, name = "Portal 2", playtimeForever = 0),
+            store = StoreInfo(appId = 620, fetchedAt = 1L, found = true, tagIds = listOf(19)),
+            proton = null,
+            hltb = null,
+        )
+        val shelf = save(save(Shelf(), Entry(yearbook)), Entry(hungerGames))
+        val discovery = Discovery(shelf, listOf(ownedPortal), mapOf(19 to "Sci-Fi"))
+        // "yearbook" must NOT trigger BOOK kind filter, and "hunger games" must match the movie instead of forcing Kind.GAME.
+        assertTrue(discovery.recommend("yearbook").any { it.work.key == yearbook.key })
+        assertTrue(discovery.recommend("hunger games").any { it.work.key == hungerGames.key })
+        assertTrue(discovery.home("hunger games", null, MediaLocale.EN).flatMap { it.picks }.any { it.work.key == hungerGames.key })
+        // "play something" widens home() to include owned games even when saved media exists.
+        val playGroups = discovery.home("play something", null, MediaLocale.EN)
+        assertTrue(playGroups.flatMap { it.picks }.any { it.work.gameId == 620 })
+    }
+
     @Test fun bookAndGameCredentials() = runBlocking {
         val client = fake {
             when (it.url.host) {

@@ -7,6 +7,7 @@ import dev.steamshelf.R
 import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.SettingsStore
 import dev.steamshelf.data.SyncPrefs
+import dev.steamshelf.data.SyncRequestResult
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
@@ -131,8 +132,10 @@ class SettingsViewModel(
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settings.setThemeMode(mode) }
 
     fun refreshEverything() {
-        repository.sync(force = true)
-        _message.value = UiText.Res(R.string.settings_refreshing)
+        val result = repository.requestSync(force = true)
+        _message.value = UiText.Res(
+            if (result == SyncRequestResult.QUEUED) R.string.settings_refresh_queued else R.string.settings_refreshing,
+        )
     }
 
     fun clearCachedData() = viewModelScope.launch {

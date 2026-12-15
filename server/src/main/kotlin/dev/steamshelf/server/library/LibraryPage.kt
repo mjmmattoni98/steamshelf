@@ -36,6 +36,36 @@ data class LibraryPage(
     companion object {
         const val PAGE_SIZE = 60
 
+        private class SortedCacheEntry(
+            val all: List<GameItem>,
+            val lists: List<GameList>,
+            val view: LibraryView,
+            val items: List<GameItem>,
+        )
+
+        private val cacheLock = Any()
+        private val sortedCache = ArrayDeque<SortedCacheEntry>(16)
+
+        private suspend fun sortedItems(
+            all: List<GameItem>,
+            lists: List<GameList>,
+            effectiveView: LibraryView,
+        ): List<GameItem> {
+            synchronized(cacheLock) {
+                sortedCache.firstOrNull {
+                    it.all === all && it.lists === lists && it.view == effectiveView
+                }?.let { return it.items }
+            }
+            val computed = withContext(Dispatchers.Default) {
+                LibraryQuery.apply(all, effectiveView.filter, effectiveView.query, effectiveView.prefs.sort, lists)
+            }
+            synchronized(cacheLock) {
+                if (sortedCache.size >= 16) sortedCache.removeFirst()
+                sortedCache.addLast(SortedCacheEntry(all, lists, effectiveView, computed))
+            }
+            return computed
+        }
+
         suspend fun build(
             repository: LibraryRepository,
             view: LibraryView,
@@ -45,8 +75,8 @@ data class LibraryPage(
             val tagNames = if (includeTags) repository.tagNames.value else emptyMap()
             val lists = repository.lists.value
             val effectiveView = normalizeView(view, lists)
+            val visible = sortedItems(all, lists, effectiveView)
             return withContext(Dispatchers.Default) {
-                val visible = LibraryQuery.apply(all, effectiveView.filter, effectiveView.query, effectiveView.prefs.sort, lists)
                 val (shownTotal, reviewCount) = countShownAndReview(all, effectiveView.filter.showHidden)
                 LibraryPage(
                     view = effectiveView,
@@ -61,14 +91,12 @@ data class LibraryPage(
             }
         }
 
-        /** Sorted items only, skipping stats and tag histograms (for infinite-scroll pages). */
+        /** Sorted items only, reusing the cached query result across infinite-scroll pages for the same snapshot. */
         suspend fun itemsPage(repository: LibraryRepository, view: LibraryView): Pair<LibraryView, List<GameItem>> {
             val all = repository.currentItems()
             val lists = repository.lists.value
             val effectiveView = normalizeView(view, lists)
-            val items = withContext(Dispatchers.Default) {
-                LibraryQuery.apply(all, effectiveView.filter, effectiveView.query, effectiveView.prefs.sort, lists)
-            }
+            val items = sortedItems(all, lists, effectiveView)
             return effectiveView to items
         }
 

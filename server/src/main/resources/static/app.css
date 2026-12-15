@@ -383,12 +383,15 @@ a.list-game-link:hover .list-game-name { color: var(--primary); }
 .btn .icon { width: 1.05em; height: 1.05em; }
 
 .icon-btn {
-  display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none;
+  display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; width: 44px; height: 44px; flex: none;
   border: 0; border-radius: 50%; background: transparent; color: var(--text);
 }
 .icon-btn:hover { background: var(--surface-high); }
 .icon-btn:disabled { opacity: 0.4; cursor: default; background: transparent; }
-.icon-btn.small { width: 32px; height: 32px; }
+.icon-btn.small { min-width: 36px; min-height: 36px; width: 36px; height: 36px; }
+@media (pointer: coarse) {
+  .icon-btn.small { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
+}
 
 .link-btn {
   border: 0; background: none; padding: 4px 0; color: var(--primary); font-weight: 600; font-size: 0.85rem;
@@ -454,11 +457,14 @@ input.switch:checked::after { transform: translateX(18px); background: var(--on-
 .chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {
   position: relative; display: inline-flex; align-items: center; gap: 6px;
-  min-height: 34px; padding: 6px 14px;
+  min-height: 38px; padding: 6px 14px;
   border: 1px solid var(--outline-variant); border-radius: 999px;
   background: transparent; color: var(--text);
   font-size: 0.85rem; font-weight: 550; white-space: nowrap; cursor: pointer; user-select: none;
   transition: background-color 0.15s, border-color 0.15s;
+}
+@media (pointer: coarse) {
+  .chip { min-height: 44px; }
 }
 .chip:hover { background: var(--surface-high); }
 .chip input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
@@ -559,7 +565,7 @@ a.pill.tag-link:hover {
 .top-actions .nav-label { display: none; font-size: 0.85rem; font-weight: 600; }
 .icon-btn { transition: background-color 0.15s, color 0.15s; }
 .icon-btn.active { background: var(--primary-container); color: var(--on-primary-container); }
-.avatar-link { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--text); transition: background-color 0.15s, box-shadow 0.15s; }
+.avatar-link { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--text); transition: background-color 0.15s, box-shadow 0.15s; }
 .avatar-link:hover { background: var(--surface-high); }
 .avatar-link.active { box-shadow: 0 0 0 2px var(--primary); background: var(--surface-high); }
 .avatar { border-radius: 50%; object-fit: cover; }
@@ -748,10 +754,13 @@ a.pill.tag-link:hover {
 }
 .game-cell .game-hide-btn {
   position: absolute; top: 6px; right: 6px; z-index: 2;
-  width: 30px; height: 30px;
+  min-width: 34px; min-height: 34px; width: 34px; height: 34px;
   background: rgb(0 0 0 / 0.62); color: #ffffff;
   opacity: 0.72;
   transition: opacity 0.15s, background-color 0.15s;
+}
+.game-cell .game-hide-btn::after {
+  content: ""; position: absolute; inset: -6px;
 }
 .game-cell .game-hide-btn:hover, .game-cell .game-hide-btn:focus-visible {
   opacity: 1; background: rgb(0 0 0 / 0.86);
@@ -1268,15 +1277,15 @@ input[type="range"].rating-slider:focus-visible {
 }
 
 /* OmniShelf */
-.page-media { --accent: light-dark(#087468, #6ce4cc); }
+.page-media { --accent: #087468; --accent: light-dark(#087468, #6ce4cc); }
 .page-media main { max-width: 1296px; margin: auto; padding: 0 clamp(16px, 4vw, 48px) 72px; overflow-wrap: anywhere; }
 .page-media h1 { font-size: clamp(1.8rem, 3.4vw, 2.6rem); line-height: 1.12; letter-spacing: -.04em; margin: 8px 0; }
 .page-media h2 { font-size: 1.26rem; margin: 32px 0 16px; letter-spacing: -.02em; }
 .page-media h3 { margin: 0; font-size: 1.05rem; }
 .page-media :is(small, .om-credit, .om-subtle) { color: var(--text-muted); }
-.page-media .btn { border-radius: 12px; min-height: 42px; white-space: normal; text-align: center; }
-.page-media .btn.small { min-height: 34px; }
-.page-media .btn.primary { color: light-dark(white,#08231f); background: var(--accent); border-color: transparent; }
+.page-media .btn { border-radius: 12px; min-height: 44px; white-space: normal; text-align: center; }
+.page-media .btn.small { min-height: 38px; }
+.page-media .btn.primary { color: #ffffff; color: light-dark(white,#08231f); background: var(--accent); border-color: transparent; }
 .page-media .btn:hover { border-color: var(--primary); }
 .page-media summary { color: var(--primary); cursor: pointer; font-weight: 600; }
 .om-tabs { display: flex; gap: clamp(16px, 3vw, 36px); overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--outline-variant); }
@@ -1414,6 +1423,6 @@ input[type="range"].rating-slider:focus-visible {
 @media (max-width: 450px) {
   .topbar .brand { gap: 4px; font-size: .9rem; }
   .topbar .brand img { display: none; }
-  .topbar > .top-actions { gap: 1px; }
-  .topbar > .top-actions > .icon-btn { width: 34px; }
+  .topbar > .top-actions { gap: 2px; }
+  .topbar > .top-actions > .icon-btn { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
 }

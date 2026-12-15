@@ -6,6 +6,15 @@ import dev.steamshelf.model.GameRating
 import io.ktor.http.encodeURLParameter
 import kotlinx.html.*
 
+data class TrackingDraft(
+    val stage: String,
+    val progress: String,
+    val season: String,
+    val rating: String,
+    val notes: String,
+    val percent: Boolean,
+)
+
 private fun FlowContent.hidden(key: String, data: Any) = input(InputType.hidden, name = key) { value = data.toString() }
 
 private fun FlowContent.field(key: String, caption: String, current: String, options: List<Pair<String, String>>) {
@@ -33,13 +42,24 @@ private fun FlowContent.submit(text: String, style: String = "") {
     button(type = ButtonType.submit, classes = "btn $style") { +text }
 }
 
-private val kinds = Kind.entries.map { it.name to it.label }
-private val stages = Stage.entries.map { it.name to it.label }
+private fun kindsFor(locale: MediaLocale) = Kind.entries.map { it.name to it.label(locale) }
+private fun stagesFor(locale: MediaLocale) = Stage.entries.map { it.name to it.label(locale) }
 
-fun HTML.mediaPage(chrome: PageChrome, v: View, filters: Filters) {
-    page(v.heading, chrome, "page-media", NavSection.MEDIA) {
+private const val DEFAULT_REVIEW_PAGE_LIMIT = 20
+
+fun HTML.mediaPage(
+    chrome: PageChrome,
+    v: View,
+    filters: Filters,
+    draft: TrackingDraft? = null,
+    formError: String? = null,
+    showAllReviews: Boolean = false,
+) {
+    val locale = chrome.locale
+    val es = locale == MediaLocale.ES
+    page(v.heading(locale), chrome, "page-media", NavSection.MEDIA) {
         nav("om-tabs") {
-            attributes["aria-label"] = "Biblioteca multimedia"
+            attributes["aria-label"] = if (es) "Biblioteca multimedia" else "Multimedia library"
             Section.entries.forEach {
                 a("/media?tab=$it") {
                     if (it == v.browse.section && v.detail == null) attributes["aria-current"] = "page"
@@ -50,61 +70,100 @@ fun HTML.mediaPage(chrome: PageChrome, v: View, filters: Filters) {
                         Section.LISTS -> "bookmark"
                         Section.STATS -> "chart"
                     })
-                    +it.label
+                    +it.label(locale)
                 }
             }
+            a("/settings/integrations") {
+                icon("settings")
+                +(if (es) "IA y opiniones" else "AI & reviews")
+            }
         }
-        if (v.detail != null) workPage(v, filters) else {
-            v.results.warnings.forEach { p("om-alert") { +it } }
+        if (v.detail != null) workPage(v, filters, locale, draft, formError, showAllReviews) else {
+            v.results.warnings.forEach { p("om-alert") { attributes["role"] = "alert"; +it } }
             val b = v.browse
             header("om-heading") {
                 div {
-                    span("om-eyebrow") { +"${v.library.entries.size} obras · ${v.shelf.lists.size} ${if (v.shelf.lists.size == 1) "lista mixta" else "listas mixtas"}" }
+                    val savedLabel = if (es) {
+                        "${v.library.savedCount} ${if (v.library.savedCount == 1) "obra guardada" else "obras guardadas"}"
+                    } else {
+                        "${v.library.savedCount} ${if (v.library.savedCount == 1) "saved work" else "saved works"}"
+                    }
+                    val gamesLabel = if (es) {
+                        "${v.library.ownedGameCount} ${if (v.library.ownedGameCount == 1) "juego" else "juegos"}"
+                    } else {
+                        "${v.library.ownedGameCount} ${if (v.library.ownedGameCount == 1) "game" else "games"}"
+                    }
+                    val listsLabel = if (es) {
+                        "${v.shelf.lists.size} ${if (v.shelf.lists.size == 1) "lista mixta" else "listas mixtas"}"
+                    } else {
+                        "${v.shelf.lists.size} ${if (v.shelf.lists.size == 1) "collection" else "collections"}"
+                    }
+                    span("om-eyebrow") { +"$savedLabel · $gamesLabel · $listsLabel" }
                     h1 { +when (b.section) {
-                        Section.HOME -> "¿Qué te apetece hoy?"
-                        Section.SEARCH -> "Explorar catálogos"
-                        else -> v.heading
+                        Section.HOME -> if (es) "¿Qué te apetece hoy?" else "What are you in the mood for?"
+                        Section.SEARCH -> if (es) "Explorar catálogos" else "Explore catalogs"
+                        else -> v.heading(locale)
                     } }
                 }
-                if (b.section != Section.SEARCH) a("/media?tab=SEARCH", classes = "btn primary") { icon("plus"); +"Añadir obra" }
+                if (b.section != Section.SEARCH) a("/media?tab=SEARCH", classes = "btn primary") {
+                    icon("plus"); +(if (es) "Añadir obra" else "Add title")
+                }
             }
             when (b.section) {
                 Section.HOME, Section.SHELF, Section.SEARCH -> {
-                    browseForm(v)
+                    browseForm(v, locale)
                     if (b.section == Section.HOME) {
-                        v.results.analysis?.let { article("om-box om-opinion") { h3 { +"Sugerencia de IA" }; p { +it } } }
+                        v.results.analysis?.let {
+                            article("om-box om-opinion") {
+                                h3 { +(if (es) "Sugerencia de IA" else "AI suggestion") }
+                                p { +it }
+                            }
+                        }
                         div("om-form") {
                             v.library.suggestions.forEach { topic ->
                                 a("/media?tab=SEARCH&topic=1&q=${topic.encodeURLParameter()}", classes = "btn small") {
-                                    +"Descubrir · $topic"
+                                    +(if (es) "Descubrir · $topic" else "Discover · ${themeLabel(topic, locale)}")
                                 }
                             }
                         }
                     }
-                    if (b.section == Section.SEARCH) manualForm(v)
+                    if (b.section == Section.SHELF && b.kind == null && v.library.ownedGameCount > 0) {
+                        div("om-form") {
+                            a("/", classes = "btn small") {
+                                icon("gamepad")
+                                +(if (es) "Ir a Juegos (${v.library.ownedGameCount}) →" else "Open Games (${v.library.ownedGameCount}) →")
+                            }
+                        }
+                    }
+                    if (b.section == Section.SEARCH) manualForm(v, locale)
                     if (v.groups.all { it.picks.isEmpty() }) {
                         val start = b.section == Section.SEARCH && b.query.isBlank()
-                        emptyState(if (start) "Busca tu próxima historia" else "Sin resultados",
-                            if (start) "Busca por título, autor o ISBN. Puedes añadir una obra aunque no aparezca en los catálogos."
-                            else "Prueba con otros filtros o busca una obra en Explorar.")
+                        emptyState(
+                            if (start) (if (es) "Busca tu próxima historia" else "Find your next title")
+                            else (if (es) "Sin resultados" else "No results"),
+                            if (start) (if (es) "Busca por título, autor o ISBN. Puedes añadir una obra aunque no aparezca en los catálogos."
+                            else "Search by title, author, or ISBN. You can also add a title manually.")
+                            else (if (es) "Prueba con otros filtros o busca una obra en Explorar."
+                            else "Try different filters or search for a title in Explore."),
+                        )
                     }
                     v.groups.filter { it.picks.isNotEmpty() }.forEach { group ->
                         h2 { +group.title }
-                        div("om-grid") { group.picks.forEach { poster(it, v.library.entries[it.work.key], v.openKey(it.work)) } }
+                        div("om-grid") { group.picks.forEach { poster(it, v.library.entries[it.work.key], v.openKey(it.work), locale) } }
                     }
                     if (v.more || b.page > 0) nav("om-form") {
                         val base = "/media?tab=SHELF&q=${b.query.encodeURLParameter()}&kind=${b.kind?.name.orEmpty()}&stage=${b.stage?.name.orEmpty()}"
-                        if (b.page > 0) a("$base&page=${b.page - 1}", classes = "btn") { +"Anterior" }
-                        if (v.more) a("$base&page=${b.page + 1}", classes = "btn") { +"Siguiente" }
+                        if (b.page > 0) a("$base&page=${b.page - 1}", classes = "btn") { +(if (es) "Anterior" else "Previous") }
+                        if (v.more) a("$base&page=${b.page + 1}", classes = "btn") { +(if (es) "Siguiente" else "Next") }
                     }
                 }
-                Section.LISTS -> mixedLists(v)
+                Section.LISTS -> mixedLists(v, locale)
                 Section.STATS -> {
                     div("om-metrics") {
-                        v.library.stats().forEach { metric -> div { small { +metric.name }; strong { +metric.value } } }
+                        v.library.stats(locale).forEach { metric -> div { small { +metric.name }; strong { +metric.value } } }
                     }
-                    h2 { +"Historial de seguimiento" }
-                    if (v.shelf.history.isEmpty()) p { +"Los cambios de progreso aparecerán aquí." }
+                    h2 { +(if (es) "Historial de seguimiento" else "Activity history") }
+                    if (v.shelf.history.isEmpty()) p { +(if (es) "Los cambios de progreso aparecerán aquí." else "Progress updates will appear here.") }
                     v.shelf.history.take(100).forEach {
                         div("om-row") { small { +day(it.date) }; strong { +it.title }; span { +it.summary } }
                     }
@@ -112,7 +171,9 @@ fun HTML.mediaPage(chrome: PageChrome, v: View, filters: Filters) {
             }
         }
         footer("om-credit") {
-            if (v.results.providers.isNotEmpty()) p { +"Fuentes disponibles · ${v.results.providers.joinToString()}" }
+            if (v.results.providers.isNotEmpty()) p {
+                +(if (es) "Fuentes disponibles · ${v.results.providers.joinToString()}" else "Available sources · ${v.results.providers.joinToString()}")
+            }
             a("https://www.tvmaze.com/api") { +"TVmaze" }; +" · "
             a("https://es.wikipedia.org/") { +"Wikipedia" }; +" · "
             a("https://creativecommons.org/licenses/by-sa/4.0/") { +"CC BY-SA" }
@@ -124,44 +185,66 @@ fun HTML.mediaPage(chrome: PageChrome, v: View, filters: Filters) {
     }
 }
 
-private fun FlowContent.browseForm(v: View) {
+private fun FlowContent.browseForm(v: View, locale: MediaLocale) {
+    val es = locale == MediaLocale.ES
     val b = v.browse
     form(action = "/media", method = FormMethod.get, classes = "om-form om-box") {
         hidden("tab", b.section)
         label("om-field om-expand") {
-            span { +if (b.section == Section.HOME) "Recomiéndame algo de mi biblioteca" else "Buscar" }
+            span {
+                +if (b.section == Section.HOME) {
+                    if (es) "Recomiéndame algo de mi biblioteca" else "Recommend something from my library"
+                } else {
+                    if (es) "Buscar" else "Search"
+                }
+            }
             input(InputType.search, name = "q") {
-                placeholder = if (b.section == Section.HOME) "Ver ciencia ficción en menos de dos horas" else "Título o autor"
+                placeholder = if (b.section == Section.HOME) {
+                    if (es) "Ver ciencia ficción en menos de dos horas" else "Watch sci-fi in under two hours"
+                } else {
+                    if (es) "Título o autor" else "Title or author"
+                }
                 value = b.query
                 maxLength = "160"
             }
         }
-        field("kind", "Categoría", b.kind?.name.orEmpty(), listOf("" to "Todas") + kinds)
-        if (b.section == Section.SHELF) field("stage", "Estado", b.stage?.name.orEmpty(), listOf("" to "Todos") + stages)
-        submit(if (b.section == Section.HOME) "Recomendar" else "Buscar", "primary")
+        field("kind", if (es) "Categoría" else "Category", b.kind?.name.orEmpty(), listOf("" to (if (es) "Todas" else "All")) + kindsFor(locale))
+        if (b.section == Section.SHELF) field("stage", if (es) "Estado" else "Status", b.stage?.name.orEmpty(), listOf("" to (if (es) "Todos" else "All")) + stagesFor(locale))
+        submit(
+            if (b.section == Section.HOME) (if (es) "Recomendar" else "Recommend")
+            else (if (es) "Buscar" else "Search"),
+            "primary",
+        )
         if (b.section == Section.HOME && v.results.modelAvailable) {
             button(type = ButtonType.submit, classes = "btn") {
                 attributes["formmethod"] = "post"
                 attributes["formaction"] = "/media/guide"
-                +"Consultar a la IA"
+                attributes["data-ai-submit"] = "1"
+                +(if (es) "Consultar a la IA" else "Ask AI")
             }
-            small { +"Se enviarán tu petición, temas favoritos y hasta 16 candidatos a ${v.results.aiProvider}." }
+            small {
+                +(if (es) "Se enviarán tu petición, temas favoritos y hasta 16 candidatos a ${v.results.aiProvider}."
+                else "Your request, favorite themes, and up to 16 candidates will be sent to ${v.results.aiProvider}.")
+            }
         } else if (b.section == Section.HOME) {
-            a("/settings/integrations", classes = "om-ai-link") { icon("sparkles"); +"Activar IA gratis" }
+            a("/settings/integrations", classes = "om-ai-link") {
+                icon("sparkles"); +(if (es) "Activar IA gratis" else "Enable free AI")
+            }
         }
     }
 }
 
-private fun FlowContent.manualForm(v: View) {
+private fun FlowContent.manualForm(v: View, locale: MediaLocale) {
+    val es = locale == MediaLocale.ES
     details("om-manual") {
-        summary { +"Añadir manualmente" }
+        summary { +(if (es) "Añadir manualmente" else "Add manually") }
         action(v, Operation.SAVE) {
             hidden("manual", "1")
-            field("kind", "Categoría", v.browse.kind?.name ?: "BOOK", kinds)
-            label("om-field") { span { +"Título" }; input(name = "title") { required = true; maxLength = "300"; value = v.browse.query } }
-            label("om-field") { span { +"Año" }; input(InputType.number, name = "year") {} }
-            label("om-field") { span { +"Géneros" }; input(name = "genres") { placeholder = "Drama, historia" } }
-            submit("Añadir")
+            field("kind", if (es) "Categoría" else "Category", v.browse.kind?.name ?: "BOOK", kindsFor(locale))
+            label("om-field") { span { +(if (es) "Título" else "Title") }; input(name = "title") { required = true; maxLength = "300"; value = v.browse.query } }
+            label("om-field") { span { +(if (es) "Año" else "Year") }; input(InputType.number, name = "year") {} }
+            label("om-field") { span { +(if (es) "Géneros" else "Genres") }; input(name = "genres") { placeholder = if (es) "Drama, historia" else "Drama, history" } }
+            submit(if (es) "Añadir" else "Add")
         }
     }
 }
@@ -178,26 +261,33 @@ private fun FlowContent.art(work: Work) {
     }
 }
 
-private fun FlowContent.poster(pick: Pick, entry: Entry?, openKey: String) {
+private fun FlowContent.poster(pick: Pick, entry: Entry?, openKey: String, locale: MediaLocale) {
+    val es = locale == MediaLocale.ES
     val w = pick.work
     a("/media?key=$openKey", classes = "om-poster") {
         div("om-cover") {
             art(w)
-            w.score?.let { span("om-badge") { icon("star"); +it.label.substringBefore(" · ") } }
+            w.score?.let { span("om-badge") { icon("star"); +it.label(locale).substringBefore(" · ") } }
         }
-        small("om-type") { +listOfNotNull(w.kind.label, w.year).joinToString(" · ") }
+        small("om-type") { +listOfNotNull(w.kind.label(locale), w.year).joinToString(" · ") }
         strong { +w.title }
         if (w.by.isNotBlank()) small { +w.by }
-        if (entry != null) small { +entry.summary }
-        w.criticScore?.let { small { +"Crítica · ${it.source} · ${it.label}" } }
+        if (entry != null) small { +entry.summary(locale) }
+        w.criticScore?.let { small { +(if (es) "Crítica · ${it.source} · ${it.label(locale)}" else "Critics · ${it.source} · ${it.label(locale)}") } }
         if (pick.reason.isNotBlank()) span("om-match") { +"${pick.fit}% · ${pick.reason}" }
     }
 }
 
-private fun FlowContent.mixedLists(v: View) {
+private fun FlowContent.mixedLists(v: View, locale: MediaLocale) {
+    val es = locale == MediaLocale.ES
     action(v, Operation.CREATE) {
-        input(name = "name") { placeholder = "Nombre de la lista"; required = true; maxLength = "60"; attributes["aria-label"] = "Nombre de la lista" }
-        submit("Crear lista", "primary")
+        input(name = "name") {
+            placeholder = if (es) "Nombre de la colección" else "Collection name"
+            required = true
+            maxLength = "60"
+            attributes["aria-label"] = if (es) "Nombre de la colección" else "Collection name"
+        }
+        submit(if (es) "Crear lista" else "Create collection", "primary")
     }
     nav("om-form") {
         v.shelf.lists.forEach {
@@ -206,40 +296,60 @@ private fun FlowContent.mixedLists(v: View) {
     }
     val list = v.selectedList
     if (list == null) {
-        p { +"Selecciona una lista o crea una nueva. Puedes combinar obras de cualquier categoría desde sus fichas." }
-        a("/lists", classes = "btn") { +"Listas de videojuegos" }
+        p {
+            +(if (es) "Selecciona una lista mixta o crea una nueva. Puedes combinar obras de cualquier categoría desde sus fichas."
+            else "Select a mixed collection or create a new one. You can combine titles across any category from their detail pages.")
+        }
+        a("/lists", classes = "btn") { +(if (es) "Listas de videojuegos" else "Game lists") }
         return
     }
     h2 { +list.name }
     div("om-form") {
         action(v, Operation.RENAME, listId = list.id) {
-            input(name = "name") { value = list.name; required = true; maxLength = "60"; attributes["aria-label"] = "Nuevo nombre" }
-            submit("Renombrar")
+            input(name = "name") { value = list.name; required = true; maxLength = "60"; attributes["aria-label"] = if (es) "Nuevo nombre" else "New name" }
+            submit(if (es) "Renombrar" else "Rename")
         }
         details {
-            summary { +"Eliminar" }
-            action(v, Operation.DELETE, listId = list.id) { submit("Confirmar eliminación", "danger") }
+            summary { +(if (es) "Eliminar" else "Delete") }
+            action(v, Operation.DELETE, listId = list.id) {
+                submit(if (es) "Confirmar eliminación" else "Confirm delete", "danger")
+            }
         }
     }
     list.keys.forEachIndexed { index, key ->
         div("om-row") {
             val entry = v.library.entries[key]
-            if (entry == null) span("om-expand") { +"Obra no disponible" }
-            else a("/media?key=$key", classes = "om-expand") { +"${index + 1}. ${entry.work.title} · ${entry.work.kind.label}" }
-            if (index > 0) action(v, Operation.UP, key, list.id) { submit("Subir", "small") }
-            if (index < list.keys.lastIndex) action(v, Operation.DOWN, key, list.id) { submit("Bajar", "small") }
-            action(v, Operation.UNLINK, key, list.id) { submit("Quitar", "small") }
+            if (entry == null) span("om-expand") { +(if (es) "Obra no disponible" else "Title unavailable") }
+            else a("/media?key=$key", classes = "om-expand") { +"${index + 1}. ${entry.work.title} · ${entry.work.kind.label(locale)}" }
+            if (index > 0) action(v, Operation.UP, key, list.id) { submit(if (es) "Subir" else "Up", "small") }
+            if (index < list.keys.lastIndex) action(v, Operation.DOWN, key, list.id) { submit(if (es) "Bajar" else "Down", "small") }
+            action(v, Operation.UNLINK, key, list.id) { submit(if (es) "Quitar" else "Remove", "small") }
         }
     }
 }
 
-private fun FlowContent.workPage(v: View, filters: Filters) {
+private fun FlowContent.workPage(
+    v: View,
+    filters: Filters,
+    locale: MediaLocale,
+    draft: TrackingDraft? = null,
+    formError: String? = null,
+    showAllReviews: Boolean = false,
+) {
+    val es = locale == MediaLocale.ES
     val pick = requireNotNull(v.detail)
     val w = pick.work
     val current = v.current
     a("/media?tab=SHELF", classes = "om-back") {
         attributes["data-media-back"] = ""
-        icon("arrow-left"); +"Volver a la biblioteca"
+        icon("arrow-left"); +(if (es) "Volver a la biblioteca" else "Back to library")
+    }
+    if (formError != null) {
+        div("om-feedback error") {
+            attributes["role"] = "alert"
+            icon("warning")
+            span { +formError }
+        }
     }
     section("om-hero") {
         w.image?.takeIf { it.startsWith("https://") }?.let {
@@ -247,48 +357,58 @@ private fun FlowContent.workPage(v: View, filters: Filters) {
         }
         art(w)
         div("om-info") {
-            small("om-eyebrow") { +w.subtitle }
+            small("om-eyebrow") { +w.subtitle(locale) }
             h1 { +w.title }
             div("om-tags") {
-                if (pick.reason.isNotBlank()) span("om-affinity") { icon("sparkles"); +"${pick.fit}% de afinidad" }
+                if (pick.reason.isNotBlank()) span("om-affinity") {
+                    icon("sparkles")
+                    +(if (es) "${pick.fit}% de afinidad" else "${pick.fit}% match")
+                }
                 w.genres.take(5).forEach { span { +it } }
             }
             if (pick.reason.isNotBlank()) p("om-match") { +pick.reason }
             if (w.description.isNotBlank()) {
                 p("om-description") { +w.description.take(390) }
-                if (w.description.length > 390) details { summary { +"Leer más" }; p { +w.description.drop(390) } }
+                if (w.description.length > 390) details { summary { +(if (es) "Leer más" else "Read more") }; p { +w.description.drop(390) } }
             }
             div("om-actions") {
                 if (w.gameId != null) {
-                    a("/games/${w.gameId}", classes = "btn primary") { icon("gamepad"); +"Gestionar juego" }
-                    span { +current?.summary.orEmpty() }
+                    a("/games/${w.gameId}", classes = "btn primary") {
+                        icon("gamepad"); +(if (es) "Gestionar juego" else "Manage game")
+                    }
+                    span { +current?.summary(locale).orEmpty() }
                 } else {
                     if (current?.canAdvance == true) action(v, Operation.SAVE, w.key) {
                         hidden("advance", "1")
-                        button(type = ButtonType.submit, classes = "btn primary") { icon("check"); +"Visto el episodio ${current.progress + 1}" }
+                        button(type = ButtonType.submit, classes = "btn primary") {
+                            icon("check")
+                            +(if (es) "Visto el episodio ${current.progress + 1}" else "Watched episode ${current.progress + 1}")
+                        }
                     }
                     details("om-expandable") {
+                        if (draft != null || formError != null) open = true
                         summary("btn" + if (current?.canAdvance == true) "" else " primary") {
                             icon(if (current != null) "edit" else "plus")
-                            +(current?.summary ?: "Guardar en mi biblioteca")
+                            +(current?.summary(locale) ?: (if (es) "Guardar en mi biblioteca" else "Save to library"))
                         }
-                        div("om-flyout") { trackingForm(v, w, current) }
+                        div("om-flyout") { trackingForm(v, w, current, locale, draft) }
                     }
                 }
                 if (current != null) details("om-expandable") {
-                    summary("btn") { icon("bookmark"); +"Listas" }
+                    summary("btn") { icon("bookmark"); +(if (es) "Listas" else "Collections") }
                     div("om-flyout") {
-                        h3 { +"Mis listas" }
+                        h3 { +(if (es) "Mis listas" else "My collections") }
                         v.shelf.lists.forEach {
                             val member = w.key in it.keys
                             action(v, if (member) Operation.UNLINK else Operation.ADD, w.key, it.id) {
                                 button(type = ButtonType.submit, classes = "btn small") {
                                     icon(if (member) "check" else "plus")
-                                    +((if (member) "Quitar de " else "Añadir a ") + it.name)
+                                    +(if (es) ((if (member) "Quitar de " else "Añadir a ") + it.name)
+                                    else ((if (member) "Remove from " else "Add to ") + it.name))
                                 }
                             }
                         }
-                        a("/media?tab=LISTS", classes = "btn small") { +"Gestionar listas" }
+                        a("/media?tab=LISTS", classes = "btn small") { +(if (es) "Gestionar listas" else "Manage collections") }
                     }
                 }
             }
@@ -299,33 +419,39 @@ private fun FlowContent.workPage(v: View, filters: Filters) {
     }
     div {
         if (v.loadingOpinions) {
-            attributes["hx-get"] = "/media?key=${v.browse.key}&opinions=1"
+            attributes["hx-get"] = "/media?key=${v.browse.key.encodeURLParameter()}&opinions=1"
             attributes["hx-trigger"] = "load"
             attributes["hx-swap"] = "outerHTML"
             attributes["aria-live"] = "polite"
         }
-        opinionPanel(v, filters)
+        opinionPanel(v, filters, locale, showAllReviews)
     }
 }
 
-fun FlowContent.opinionPanel(v: View, filters: Filters) {
+fun FlowContent.opinionPanel(v: View, filters: Filters, locale: MediaLocale = MediaLocale.ES, showAllReviews: Boolean = false) {
+    val es = locale == MediaLocale.ES
     val w = requireNotNull(v.detail).work
-    val sources = "/settings/integrations?work=${v.browse.key}"
+    val sources = "/settings/integrations?work=${v.browse.key.encodeURLParameter()}"
     val scores = v.results.scores
-    v.results.warnings.forEach { p("om-alert") { +it } }
+    v.results.warnings.forEach { p("om-alert") { attributes["role"] = "alert"; +it } }
     div("om-columns") {
         aside("om-ratings") {
-            h2 { +"Valoraciones" }
-            if (scores.isEmpty() && !v.loadingOpinions) p("om-subtle") { +"Todavía no hay puntuaciones para esta obra." }
+            h2 { +(if (es) "Valoraciones" else "Ratings") }
+            if (scores.isEmpty() && !v.loadingOpinions) p("om-subtle") {
+                +(if (es) "Todavía no hay puntuaciones para esta obra." else "No ratings available for this title yet.")
+            }
             for (critic in listOf(false, true)) {
                 val group = scores.filter { it.critic == critic }
                 if (group.isEmpty()) continue
                 section("om-box") {
-                    h3 { icon(if (critic) "star" else "users"); +if (critic) "Crítica especializada" else "Comunidad" }
+                    h3 {
+                        icon(if (critic) "star" else "users")
+                        +if (critic) (if (es) "Crítica especializada" else "Critics") else (if (es) "Comunidad" else "Community")
+                    }
                     group.forEach { score ->
                         div("om-score") {
                             div {
-                                strong { +score.label.substringBefore(" · ") }
+                                strong { +score.label(locale).substringBefore(" · ") }
                                 span { +score.source }
                             }
                             progress {
@@ -333,7 +459,7 @@ fun FlowContent.opinionPanel(v: View, filters: Filters) {
                                 attributes["max"] = score.scale.toString()
                                 attributes["aria-label"] = score.source
                             }
-                            score.votes?.let { small { +"$it votos" } }
+                            score.votes?.let { small { +(if (es) "$it votos" else "$it votes") } }
                         }
                     }
                 }
@@ -343,23 +469,34 @@ fun FlowContent.opinionPanel(v: View, filters: Filters) {
         section("om-reviews") {
             id = "opiniones"
             if (v.loadingOpinions) {
-                h2 { +"Opiniones" }
-                p("om-subtle") { +"Actualizando valoraciones y opiniones…" }
-                a("/media?key=${v.browse.key}&opinions=1#opiniones", classes = "om-ai-link") { +"Cargar opiniones" }
+                h2 { +(if (es) "Opiniones" else "Reviews") }
+                p("om-subtle") { +(if (es) "Actualizando valoraciones y opiniones…" else "Loading ratings and reviews…") }
+                a("/media?key=${v.browse.key.encodeURLParameter()}&opinions=1#opiniones", classes = "om-ai-link") {
+                    +(if (es) "Cargar opiniones" else "Load reviews")
+                }
                 return@section
             }
-            h2 { +"Opiniones "; span("om-count") { +v.results.reviews.size.toString() } }
+            h2 { +(if (es) "Opiniones " else "Reviews "); span("om-count") { +v.results.reviews.size.toString() } }
             if (v.results.reviews.isEmpty()) {
                 div("om-box om-empty") {
                     icon("users", "icon om-empty-icon")
                     div {
-                        h3 { +if (v.results.needsComments(w)) "Activa los comentarios" else "Sin opiniones disponibles" }
-                        p { +v.results.noReviews(w) }
+                        h3 {
+                            +if (v.results.needsComments(w)) {
+                                if (es) "Activa los comentarios" else "Enable reviews"
+                            } else {
+                                if (es) "Sin opiniones disponibles" else "No reviews available"
+                            }
+                        }
+                        p { +v.results.noReviews(w, locale) }
                         if (w.kind in listOf(Kind.MOVIE, Kind.SERIES) && !w.key.startsWith("manual-")) div("om-links") {
-                            if (v.results.needsComments(w)) a(sources, classes = "btn primary") { icon("settings"); +"Conectar TMDB o Trakt" }
-                            else a(sources, classes = "btn") { +"Revisar conexiones" }
+                            if (v.results.needsComments(w)) a(sources, classes = "btn primary") {
+                                icon("settings"); +(if (es) "Conectar TMDB o Trakt" else "Connect TMDB or Trakt")
+                            } else a(sources, classes = "btn") { +(if (es) "Revisar conexiones" else "Review connections") }
                             w.imdbReviews?.let { a(it, target = "_blank") {
-                                rel = "noopener noreferrer"; +"Leer opiniones en IMDb"; icon("external")
+                                rel = "noopener noreferrer"
+                                +(if (es) "Leer opiniones en IMDb" else "Read reviews on IMDb")
+                                icon("external")
                             } }
                         }
                     }
@@ -367,57 +504,143 @@ fun FlowContent.opinionPanel(v: View, filters: Filters) {
             } else {
                 if (v.results.canAnalyze) form(action = "/media/analyze#opiniones", method = FormMethod.post, classes = "om-form") {
                     hidden("key", v.browse.key)
-                    button(type = ButtonType.submit, classes = "btn") { icon("sparkles"); +"Analizar opiniones con IA" }
-                    small { +"Se enviarán las opiniones habilitadas y tus temas favoritos a ${v.results.aiProvider}." }
+                    button(type = ButtonType.submit, classes = "btn") {
+                        attributes["data-ai-submit"] = "1"
+                        icon("sparkles"); +(if (es) "Analizar opiniones con IA" else "Analyze reviews with AI")
+                    }
+                    small {
+                        +(if (es) "Se enviarán las opiniones habilitadas y tus temas favoritos a ${v.results.aiProvider}."
+                        else "Enabled review excerpts and your favorite themes will be sent to ${v.results.aiProvider}.")
+                    }
                 } else a(sources, classes = "om-ai-link") {
-                    icon("sparkles"); +if (v.results.modelAvailable) "Revisar permisos de análisis" else "Configurar resúmenes con IA"
+                    icon("sparkles")
+                    +if (v.results.modelAvailable) {
+                        if (es) "Revisar permisos de análisis" else "Review analysis permissions"
+                    } else {
+                        if (es) "Configurar resúmenes con IA" else "Configure AI summaries"
+                    }
                 }
-                v.results.analysis?.let { article("om-box om-opinion") { h3 { +"Análisis asistido por IA" }; p { +it } } }
-                reviewList(v.results.reviews, filters, v.browse.key)
+                v.results.analysis?.let {
+                    article("om-box om-opinion") {
+                        h3 { +(if (es) "Análisis asistido por IA" else "AI-assisted summary") }
+                        p { +it }
+                    }
+                }
+                reviewList(v.results.reviews, filters, v.browse.key, locale, showAllReviews)
             }
         }
     }
 }
 
-private fun FlowContent.trackingForm(v: View, w: Work, current: Entry?) {
-    h3 { +"Mi seguimiento" }
+private fun FlowContent.trackingForm(v: View, w: Work, current: Entry?, locale: MediaLocale, draft: TrackingDraft? = null) {
+    val es = locale == MediaLocale.ES
+    h3 { +(if (es) "Mi seguimiento" else "My tracking") }
     action(v, Operation.SAVE, v.browse.key) {
-        field("stage", "Estado", current?.stage?.name ?: "PENDING", stages)
-        if (w.kind == Kind.SERIES) label("om-field") { span { +"Temporada" }; input(InputType.number, name = "season") { min = "1"; value = (current?.season ?: 1).toString() } }
-        if (w.kind == Kind.BOOK) field("percent", "Unidad", if (current?.percent == true) "1" else "0",
-            listOf("0" to "Página", "1" to "Porcentaje"))
-        w.kind.progress?.let { unit -> label("om-field") { span { +if (w.kind == Kind.BOOK) "Progreso" else unit }; input(InputType.number, name = "progress") { min = "0"; value = (current?.progress ?: 0).toString() } } }
-        field("rating", "Mi nota", current?.rating?.toString().orEmpty(), listOf("" to "Sin nota") + GameRating.VALUES.map { it.toString() to GameRating.format(it) })
-        label("om-field om-expand") { span { +"Notas privadas" }; textArea { name = "notes"; maxLength = "2000"; +current?.notes.orEmpty() } }
-        submit("Guardar", "primary")
+        field("stage", if (es) "Estado" else "Status", draft?.stage ?: current?.stage?.name ?: "PENDING", stagesFor(locale))
+        if (w.kind == Kind.SERIES) label("om-field") {
+            span { +(if (es) "Temporada" else "Season") }
+            input(InputType.number, name = "season") { min = "1"; value = draft?.season ?: (current?.season ?: 1).toString() }
+        }
+        if (w.kind == Kind.BOOK) field(
+            "percent",
+            if (es) "Unidad" else "Unit",
+            if (draft?.percent ?: (current?.percent == true)) "1" else "0",
+            listOf("0" to (if (es) "Página" else "Page"), "1" to (if (es) "Porcentaje" else "Percentage")),
+        )
+        w.kind.progressLabel(locale)?.let { unit ->
+            label("om-field") {
+                span { +if (w.kind == Kind.BOOK) (if (es) "Progreso" else "Progress") else unit }
+                input(InputType.number, name = "progress") { min = "0"; value = draft?.progress ?: (current?.progress ?: 0).toString() }
+            }
+        }
+        field(
+            "rating",
+            if (es) "Mi nota" else "My rating",
+            draft?.rating ?: current?.rating?.toString().orEmpty(),
+            listOf("" to (if (es) "Sin nota" else "Unrated")) + GameRating.VALUES.map { it.toString() to GameRating.format(it) },
+        )
+        label("om-field om-expand") {
+            span { +(if (es) "Notas privadas" else "Private notes") }
+            textArea { name = "notes"; maxLength = "2000"; +(draft?.notes ?: current?.notes.orEmpty()) }
+        }
+        submit(if (es) "Guardar" else "Save", "primary")
     }
     if (current != null) details {
-        summary { +"Quitar de la biblioteca" }
-        action(v, Operation.REMOVE, w.key) { submit("Confirmar retirada de la biblioteca y las listas", "danger small") }
+        summary { +(if (es) "Quitar de la biblioteca" else "Remove from library") }
+        action(v, Operation.REMOVE, w.key) {
+            submit(if (es) "Confirmar retirada de la biblioteca y las listas" else "Confirm removal from library and collections", "danger small")
+        }
     }
 }
 
-private fun FlowContent.reviewList(reviews: List<Review>, f: Filters, key: String) {
+private fun FlowContent.reviewList(
+    reviews: List<Review>,
+    f: Filters,
+    key: String,
+    locale: MediaLocale,
+    showAll: Boolean = false,
+) {
+    val es = locale == MediaLocale.ES
     form(action = "/media#opiniones", method = FormMethod.get, classes = "om-form om-box") {
         hidden("key", key)
-        field("source", "Fuente", f.source, listOf("" to "Todas") + reviews.map { it.source }.distinct().map { it to it })
-        field("language", "Idioma", f.language, listOf("" to "Todos") + reviewLanguages(reviews))
-        field("opinion", "Valoración", f.opinion, listOf("" to "Todas", "good" to "Positivas", "mixed" to "Intermedias", "bad" to "Negativas"))
-        field("sort", "Orden", f.sort, listOf("" to "Destacadas", "helpful" to "Más útiles", "date" to "Recientes", "rating" to "Mejor nota"))
-        label { input(InputType.checkBox, name = "spoilers") { value = "1"; checked = f.spoilers }; +" Mostrar spoilers" }
-        submit("Filtrar")
+        field("source", if (es) "Fuente" else "Source", f.source, listOf("" to (if (es) "Todas" else "All")) + reviews.map { it.source }.distinct().map { it to it })
+        field("language", if (es) "Idioma" else "Language", f.language, listOf("" to (if (es) "Todos" else "All")) + reviewLanguages(reviews, locale))
+        field(
+            "opinion",
+            if (es) "Valoración" else "Sentiment",
+            f.opinion,
+            listOf(
+                "" to (if (es) "Todas" else "All"),
+                "good" to (if (es) "Positivas" else "Positive"),
+                "mixed" to (if (es) "Intermedias" else "Mixed"),
+                "bad" to (if (es) "Negativas" else "Negative"),
+            ),
+        )
+        field(
+            "sort",
+            if (es) "Orden" else "Sort",
+            f.sort,
+            listOf(
+                "" to (if (es) "Destacadas" else "Highlights"),
+                "helpful" to (if (es) "Más útiles" else "Most helpful"),
+                "date" to (if (es) "Recientes" else "Newest"),
+                "rating" to (if (es) "Mejor nota" else "Highest rated"),
+            ),
+        )
+        label { input(InputType.checkBox, name = "spoilers") { value = "1"; checked = f.spoilers }; +(if (es) " Mostrar spoilers" else " Show spoilers") }
+        submit(if (es) "Filtrar" else "Filter")
     }
     val shown = f.filter(reviews)
-    p { +"${shown.size} de ${reviews.size} opiniones · Solo se ocultan los spoilers identificados." }
-    if (shown.isEmpty()) a("/media?key=$key#opiniones", classes = "btn") { +"Limpiar filtros" }
-    shown.forEach { r ->
+    p {
+        +(if (es) "${shown.size} de ${reviews.size} opiniones · Solo se ocultan los spoilers identificados."
+        else "${shown.size} of ${reviews.size} reviews · Only tagged spoilers are hidden.")
+    }
+    if (shown.isEmpty()) a("/media?key=${key.encodeURLParameter()}#opiniones", classes = "btn") {
+        +(if (es) "Limpiar filtros" else "Clear filters")
+    }
+    val displayed = if (showAll) shown else shown.take(DEFAULT_REVIEW_PAGE_LIMIT)
+    displayed.forEach { r ->
         article("om-box om-opinion") {
-            a(r.link, target = "_blank") { rel = "noopener noreferrer"; +r.label }
+            a(r.link, target = "_blank") { rel = "noopener noreferrer"; +r.label(locale) }
             if (r.spoiler) strong { +" · Spoiler" }
             if (r.text.length <= 640) p { +r.text } else {
                 p { +r.text.take(640) }
-                details { summary { +"Seguir leyendo" }; p { +r.text.drop(640) } }
+                details { summary { +(if (es) "Seguir leyendo" else "Read more") }; p { +r.text.drop(640) } }
             }
+        }
+    }
+    if (!showAll && shown.size > DEFAULT_REVIEW_PAGE_LIMIT) {
+        val qs = buildList {
+            add("key=${key.encodeURLParameter()}")
+            if (f.source.isNotEmpty()) add("source=${f.source.encodeURLParameter()}")
+            if (f.language.isNotEmpty()) add("language=${f.language.encodeURLParameter()}")
+            if (f.opinion.isNotEmpty()) add("opinion=${f.opinion.encodeURLParameter()}")
+            if (f.sort.isNotEmpty()) add("sort=${f.sort.encodeURLParameter()}")
+            if (f.spoilers) add("spoilers=1")
+            add("all=1")
+        }.joinToString("&")
+        a("/media?$qs#opiniones", classes = "btn") {
+            +(if (es) "Mostrar todas las opiniones (${shown.size})" else "Show all ${shown.size} reviews")
         }
     }
 }

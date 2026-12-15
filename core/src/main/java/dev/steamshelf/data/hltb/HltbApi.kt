@@ -3,6 +3,7 @@ package dev.steamshelf.data.hltb
 import dev.steamshelf.data.net.HttpStatusException
 import dev.steamshelf.data.net.fetch
 import dev.steamshelf.data.net.fetchString
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -61,6 +62,8 @@ class HltbApi(
     private val json: Json,
     initialSearchPath: String = DEFAULT_SEARCH_PATH,
     private val baseUrl: String = BASE,
+    private val minRequestSpacingMs: Long = if (baseUrl == BASE) DEFAULT_REQUEST_SPACING_MS else 0L,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
     private val client = baseClient.newBuilder()
@@ -76,11 +79,24 @@ class HltbApi(
         .build()
 
     private val mutex = Mutex()
+    private val pacingLock = Mutex()
+    private var nextAllowedAt = 0L
     @Volatile private var searchPath = initialSearchPath
     @Volatile private var session: Session? = null
     @Volatile private var lastDiscoveryFailure = 0L
 
     private data class Session(val token: String, val hpKey: String?, val hpVal: String?, val createdAt: Long)
+
+    private suspend fun awaitSpacingSlot() {
+        if (minRequestSpacingMs <= 0L) return
+        val waitMs = pacingLock.withLock {
+            val now = clock()
+            val slot = maxOf(now, nextAllowedAt)
+            nextAllowedAt = slot + minRequestSpacingMs
+            slot - now
+        }
+        if (waitMs > 0L) delay(waitMs)
+    }
 
     suspend fun search(query: String, size: Int = 10): List<HltbGame> {
         // A lone "-" or "&" is taken literally by HLTB and kills the search, so keep only real words.
@@ -102,6 +118,7 @@ class HltbApi(
                 throw e
             }
 
+            awaitSpacingSlot()
             val result = client.fetch(
                 Request.Builder()
                     .url("$baseUrl$path")
@@ -211,6 +228,7 @@ class HltbApi(
     companion object {
         const val BASE = "https://howlongtobeat.com"
         const val DEFAULT_SEARCH_PATH = "/api/search/site"
+        const val DEFAULT_REQUEST_SPACING_MS = 750L
         private const val TOKEN_TTL_MS = 10 * 60 * 1000L
         private const val DISCOVERY_COOLDOWN_MS = 5 * 60 * 1000L
         private const val USER_AGENT =
