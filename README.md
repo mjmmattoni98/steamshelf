@@ -27,7 +27,7 @@ recommendations and local models. Existing installs keep the Android package and
   Steam Deck status and HowLongToBeat time on each card, plus a progress bar showing how much of a
   typical main-story run you've played.
 - **Filters** (combine freely; options within a group are OR-ed, groups are AND-ed):
-  - Play status: never played, played < 2 h, started but not beaten, past main story, finished, played in the last 2 weeks,
+  - Play status: never played, played < 2 h, started but not beaten, playing, past main story, finished, played in the last 2 weeks,
     dropped; plus "show hidden games"
   - ProtonDB: native Linux, Platinum, Gold, Silver, Bronze, Borked, no reports
   - Steam Deck: Verified, Playable, Unsupported, Unknown
@@ -46,13 +46,15 @@ recommendations and local models. Existing installs keep the Android package and
 - **Game page**: playtime (incl. Steam Deck / Linux), HLTB main / extras / completionist times with poll
   counts, ProtonDB tier with trend and confidence, Deck status, platforms, player modes, controller
   support, tags and description, plus links to the Steam store, SteamDB, ProtonDB and HLTB.
+  For games imported from another library, you can set or clear the total playtime on this page.
 - **Fix HLTB matches**: matching is by name, so an uncertain automatic match shows a warning on its HLTB
   badge. On the game page, tap "It's right" to accept it, or "Wrong game?" to search HLTB and pick the right
   entry (or mark it as not on HLTB). Matches you pick or confirm are never overwritten.
-- **Your status**: on the game page, mark a game Finished (counts as beaten whatever the playtime),
-  Dropped (off the backlog and out of "in progress") or Hidden (out of the list, stats and random pick, for
-  soundtracks, tools and the like). Automatic, the default, derives "beaten" from playtime vs. HLTB.
-  Statuses and hand-picked matches survive "Clear cache" and "Refresh everything", and are removed on sign-out.
+- **Your status**: on the game page, mark a game Playing (still on the backlog, even past a typical run),
+  Finished (counts as beaten whatever the playtime), Dropped (off the backlog and out of "in progress") or
+  Hidden (out of the list, stats and random pick, for soundtracks, tools and the like). Automatic, the
+  default, derives "beaten" from playtime vs. HLTB. Statuses and hand-picked matches survive "Clear cache"
+  and "Refresh everything", and are removed on sign-out.
 - **Custom lists**: create prioritized lists (such as "Play next") to keep track of the games you want to
   play right away. Add or remove games from any game's page or the Lists screen, reorder them, rename or delete
   lists, and filter your library (or pick a random game) by any list. Lists sync between the Raspberry Pi server
@@ -102,8 +104,9 @@ To import a connected library in bulk from [Playnite](https://api.playnite.link/
 4. Paste the list into the corresponding platform in SteamShelf and save it. To import on Android,
    transfer the copied text to your phone first.
 
-Each import replaces that platform's list. Titles that are still present keep their game statuses and
-hand-picked HowLongToBeat matches. Repeat the export when the provider's library changes. SteamShelf
+Each import replaces that platform's list. Titles that are still present keep their game statuses,
+known playtime and hand-picked HowLongToBeat matches. Repeat the export when the provider's library
+changes. SteamShelf
 stores library snapshots and doesn't sign in to these providers. Imported titles are automatically
 matched against the Steam store for artwork, store details, ProtonDB ratings and Steam Deck status,
 falling back to HowLongToBeat artwork when a title isn't on Steam.

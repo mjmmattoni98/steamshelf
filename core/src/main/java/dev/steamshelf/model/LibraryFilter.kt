@@ -7,6 +7,7 @@ enum class PlayStateFilter {
     UNPLAYED,
     TRIED,
     IN_PROGRESS,
+    PLAYING,
     BEATEN,
     FINISHED,
     RECENT,
@@ -15,10 +16,11 @@ enum class PlayStateFilter {
     fun matches(item: GameItem): Boolean {
         val minutes = item.game.playtimeForever
         return when (this) {
-            // A game the user has finished or given up on isn't backlog, even with no playtime on Steam.
-            UNPLAYED -> item.game.playtimeKnown && minutes == 0 && !item.finished && !item.dropped
+            // A game the user has finished, given up on, or marked as playing isn't "never played".
+            UNPLAYED -> item.game.playtimeKnown && minutes == 0 && !item.finished && !item.dropped && !item.playing
             TRIED -> minutes in 1 until 120
-            IN_PROGRESS -> minutes > 0 && !item.beaten && !item.dropped
+            IN_PROGRESS -> (item.playing || minutes > 0) && !item.beaten && !item.dropped
+            PLAYING -> item.playing
             BEATEN -> item.beaten
             FINISHED -> item.finished
             RECENT -> item.game.playtime2Weeks > 0

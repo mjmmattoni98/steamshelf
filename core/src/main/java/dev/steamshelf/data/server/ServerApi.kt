@@ -104,6 +104,10 @@ data class PlayStatusUpdate(val status: PlayStatus? = null)
 @Serializable
 data class RatingUpdate(val rating: Double? = null)
 
+/** Playtime for an imported game, in minutes. Null marks playtime as unknown. */
+@Serializable
+data class PlaytimeUpdate(val minutes: Int? = null)
+
 @Serializable
 enum class HltbAction { CONFIRM, NONE, AUTO, PICK }
 
@@ -272,6 +276,13 @@ class ServerApi(
         val body = json.encodeToString(RatingUpdate.serializer(), RatingUpdate(rating))
             .toRequestBody(JSON_MEDIA_TYPE)
         val request = request(connection, "api/v1/games/$appId/rating").put(body).build()
+        executeEmpty(request)
+    }
+
+    suspend fun setPlaytime(connection: ServerConnection, appId: Int, minutes: Int?) {
+        val body = json.encodeToString(PlaytimeUpdate.serializer(), PlaytimeUpdate(minutes))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/games/$appId/playtime").put(body).build()
         executeEmpty(request)
     }
 

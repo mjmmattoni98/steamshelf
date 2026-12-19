@@ -21,6 +21,42 @@ data class OwnedGame(
     val familyShared: Boolean = false,
 )
 
+/** Hours and minutes the user can enter for an imported (non-Steam) game. */
+object ManualPlaytime {
+    const val MAX_HOURS = 100_000
+    const val MAX_MINUTES = MAX_HOURS * 60
+
+    fun hoursPart(totalMinutes: Int): Int = totalMinutes.coerceAtLeast(0) / 60
+
+    fun minutesPart(totalMinutes: Int): Int = totalMinutes.coerceAtLeast(0) % 60
+
+    /**
+     * Parses hours and minutes from the game page. Empty fields count as zero when the other is filled.
+     * Minutes must be 0–59; hours must be a whole number.
+     */
+    fun parse(hoursText: String?, minutesText: String?): Int {
+        val hoursRaw = hoursText?.trim().orEmpty()
+        val minutesRaw = minutesText?.trim().orEmpty()
+        require(hoursRaw.isNotEmpty() || minutesRaw.isNotEmpty()) { "Enter hours or minutes." }
+        val hours = if (hoursRaw.isEmpty()) 0 else hoursRaw.toIntOrNull()
+            ?: throw IllegalArgumentException("Hours must be a whole number.")
+        val minutes = if (minutesRaw.isEmpty()) 0 else minutesRaw.toIntOrNull()
+            ?: throw IllegalArgumentException("Minutes must be a whole number.")
+        require(hours >= 0) { "Hours can't be negative." }
+        require(minutes in 0..59) { "Minutes must be between 0 and 59." }
+        require(hours <= MAX_HOURS) { "Playtime is too large." }
+        val total = hours.toLong() * 60L + minutes
+        require(total <= MAX_MINUTES) { "Playtime is too large." }
+        return total.toInt()
+    }
+
+    fun validateMinutes(minutes: Int?): Int? {
+        if (minutes == null) return null
+        require(minutes in 0..MAX_MINUTES) { "Playtime must be between 0 and $MAX_MINUTES minutes." }
+        return minutes
+    }
+}
+
 /** Store metadata from IStoreBrowseService/GetItems. */
 @Serializable
 data class StoreInfo(
@@ -134,6 +170,9 @@ data class HltbInfo(
  */
 @Serializable
 enum class PlayStatus {
+    /** Currently playing: stays on the backlog and is not counted as beaten. */
+    PLAYING,
+
     /** Counts as beaten whatever the playtime. */
     FINISHED,
 

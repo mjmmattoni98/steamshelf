@@ -686,6 +686,51 @@ class ServerTest {
     }
 
     @Test
+    fun `imported games can be marked playing and given a playtime`() = app {
+        val client = browser()
+        client.setUpOwner()
+        client.submitForm("/settings/libraries/playstation", parameters { append("games", "Shadow of the Colossus") })
+        withTimeout(10_000) {
+            while (container.repository.sync.value.running) delay(20)
+        }
+        val imported = container.repository.items.first().single { it.source == LibrarySource.PLAYSTATION }
+        val path = "/games/${imported.appId}"
+        val page = client.get(path).bodyAsText()
+        assertTrue(page.contains("Unavailable"))
+        assertTrue(page.contains("""value="playing""""))
+        assertTrue(page.contains("Save playtime"))
+        assertFalse(client.get("/games/367520").bodyAsText().contains("Save playtime"))
+
+        val saved = client.submitForm(
+            "$path/playtime",
+            parameters {
+                append("hours", "7")
+                append("minutes", "30")
+            },
+        )
+        assertEquals(HttpStatusCode.OK, saved.status)
+        assertTrue(saved.bodyAsText().contains("7.5 h"))
+        assertEquals(450, container.repository.items.first().single { it.appId == imported.appId }.game.playtimeForever)
+
+        assertEquals(HttpStatusCode.OK, client.submitForm("$path/status", parameters { append("status", "playing") }).status)
+        val playing = container.repository.items.first().single { it.appId == imported.appId }
+        assertEquals(PlayStatus.PLAYING, playing.status)
+        assertTrue(client.get("/?play=playing").bodyAsText().contains("Shadow of the Colossus"))
+
+        val cleared = client.submitForm("$path/playtime", parameters { append("clear", "1") })
+        assertEquals(HttpStatusCode.OK, cleared.status)
+        assertFalse(container.repository.items.first().single { it.appId == imported.appId }.game.playtimeKnown)
+
+        val steam = client.submitForm("/games/367520/playtime", parameters { append("hours", "1"); append("minutes", "0") })
+        assertEquals(HttpStatusCode.OK, steam.status)
+        assertTrue(steam.headers["HX-Trigger"].orEmpty().contains("Playtime can only be set for imported games."))
+        val invalid = client.submitForm("$path/playtime", parameters { append("hours", "1"); append("minutes", "90") })
+        assertEquals(HttpStatusCode.OK, invalid.status)
+        assertTrue(invalid.headers["HX-Trigger"].orEmpty().contains("Minutes must be between 0 and 59."))
+        assertFalse(container.repository.items.first().single { it.appId == imported.appId }.game.playtimeKnown)
+    }
+
+    @Test
     fun `behind tailscale serve the session cookie is HTTPS-only and sign-in works`() {
         container.close()
         container = ServerContainer(ServerConfig(dataDir = tmp.newFolder(), allowHttp = false), httpClient = FakeBackend.routingClient(steam))

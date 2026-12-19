@@ -35,6 +35,7 @@ import dev.steamshelf.model.GameList
 import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.ManualPlaytime
 import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonInfo
@@ -351,7 +352,7 @@ class LibraryRepository(
         importLibraries(mapOf(source to titles))
     }
 
-    suspend fun importLibraries(libraries: Map<LibrarySource, List<ImportedTitle>>, keepKnownPlaytime: Boolean = false) {
+    suspend fun importLibraries(libraries: Map<LibrarySource, List<ImportedTitle>>, keepKnownPlaytime: Boolean = true) {
         if (libraries.isEmpty()) return
         settings.replaceImportedLibraries(libraries, keepKnownPlaytime)
         if (libraries.values.any { it.isNotEmpty() }) requestSyncPass()
@@ -1626,6 +1627,32 @@ class LibraryRepository(
                 requireWritable(STATUS_FILE)
             }
             statuses.update { if (status == null) it - appId else it + (appId to status) }
+            bumpRevision()
+        }
+    }
+
+    /**
+     * Sets playtime for an imported (non-Steam) game. [minutes] null marks playtime as unknown again.
+     * Steam playtime always comes from Steam and cannot be edited here.
+     */
+    suspend fun setImportedPlaytime(appId: Int, minutes: Int?) {
+        val validated = ManualPlaytime.validateMinutes(minutes)
+        awaitLoaded()
+        remoteSyncLock.withLock {
+            val game = findGame(appId) ?: throw NoSuchElementException("Game not found.")
+            require(!game.source.isSteam) { "Playtime can only be set for imported games." }
+            val server = settings.serverConnection.first()
+            if (server != null) {
+                requireNotNull(serverApi).setPlaytime(server, appId, validated)
+                games.update { current ->
+                    current.map { owned ->
+                        if (owned.appId != appId) owned
+                        else owned.copy(playtimeForever = validated ?: 0, playtimeKnown = validated != null)
+                    }
+                }
+            } else {
+                settings.updateImportedPlaytime(appId, validated)
+            }
             bumpRevision()
         }
     }

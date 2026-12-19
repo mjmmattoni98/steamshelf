@@ -105,6 +105,7 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
         val rawStatus = call.receiveParameters()["status"]?.trim()?.lowercase()
         val targetStatus = when (rawStatus) {
             "hidden" -> PlayStatus.HIDDEN
+            "playing" -> PlayStatus.PLAYING
             "finished" -> PlayStatus.FINISHED
             "dropped" -> PlayStatus.DROPPED
             "", "auto", null -> null

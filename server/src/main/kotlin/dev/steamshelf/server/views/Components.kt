@@ -104,6 +104,7 @@ fun FlowContent.hltbPill(hours: Double?, uncertain: Boolean) {
 fun FlowContent.statusPill(status: PlayStatus?) {
     when (status) {
         null -> Unit
+        PlayStatus.PLAYING -> pill(status.label, "playing status-pill", "play")
         PlayStatus.FINISHED -> pill(status.label, "finished status-pill", "flag")
         PlayStatus.DROPPED -> pill(status.label, "muted status-pill", "block")
         PlayStatus.HIDDEN -> pill(status.label, "muted status-pill", "eye-off")

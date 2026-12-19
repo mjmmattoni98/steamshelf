@@ -13,6 +13,7 @@ import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.LibrarySnapshot
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
+import dev.steamshelf.data.server.PlaytimeUpdate
 import dev.steamshelf.data.server.RatingUpdate
 import dev.steamshelf.data.server.ReorderListRequest
 import dev.steamshelf.data.server.SteamMatchAction
@@ -120,6 +121,23 @@ fun Route.apiRoutes(container: ServerContainer) {
                 repository.setRating(appId, body.rating)
             } catch (e: IllegalArgumentException) {
                 return@put call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
+            }
+            call.respond(HttpStatusCode.NoContent)
+        }
+
+        put("/games/{appId}/playtime") {
+            val appId = call.parameters["appId"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
+            val item = details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
+            if (item.source.isSteam) {
+                return@put call.respondText("Playtime can only be set for imported games.", status = HttpStatusCode.BadRequest)
+            }
+            val body = call.receiveJson(json, PlaytimeUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
+            try {
+                repository.setImportedPlaytime(appId, body.minutes)
+            } catch (e: IllegalArgumentException) {
+                return@put call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
+            } catch (_: NoSuchElementException) {
+                return@put call.respond(HttpStatusCode.NotFound)
             }
             call.respond(HttpStatusCode.NoContent)
         }

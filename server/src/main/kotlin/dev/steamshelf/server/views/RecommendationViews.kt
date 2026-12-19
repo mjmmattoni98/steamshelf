@@ -258,6 +258,7 @@ private fun buildQuickRateSubtitle(item: GameItem): String {
     val parts = buildList {
         if (item.status == PlayStatus.FINISHED) add("Finished")
         else if (item.status == PlayStatus.DROPPED) add("Dropped")
+        else if (item.status == PlayStatus.PLAYING) add("Playing")
         else if (item.beaten) add("Past main story")
         if (item.game.playtimeKnown && item.game.playtimeForever > 0) {
             add(Format.hours(item.playtimeHours))

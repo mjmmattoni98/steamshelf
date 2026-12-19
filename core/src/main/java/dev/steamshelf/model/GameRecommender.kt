@@ -415,6 +415,7 @@ object GameRecommender {
         val anyFinished: Boolean,
         val anyBeaten: Boolean,
         val anyDropped: Boolean,
+        val anyPlaying: Boolean,
         val maxPlaytimeMinutes: Int,
         val maxPlaytime2Weeks: Int,
         val anyPlaytimeKnown: Boolean,
@@ -437,7 +438,7 @@ object GameRecommender {
         val publisherKeys: Set<String> = if (publishers.isEmpty()) emptySet() else publishers.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
 
         fun isQuickRateWorthy(): Boolean =
-            anyFinished || anyBeaten || anyDropped || maxPlaytimeMinutes >= 120 || maxPlaytime2Weeks > 0
+            anyFinished || anyBeaten || anyDropped || anyPlaying || maxPlaytimeMinutes >= 120 || maxPlaytime2Weeks > 0
 
         fun quickRateRepresentative(): GameItem = copies.maxWith(
             compareBy<GameItem> { it.status == PlayStatus.FINISHED }
@@ -498,6 +499,7 @@ object GameRecommender {
             val anyFinished = copies.any { it.status == PlayStatus.FINISHED }
             val anyBeaten = copies.any { it.beaten }
             val anyDropped = !anyFinished && !anyBeaten && copies.any { it.dropped }
+            val anyPlaying = copies.any { it.playing }
             val bestRating = copies.mapNotNull { it.rating }.maxOrNull()
             val maxPlaytime = copies.maxOf { it.game.playtimeForever }
             val maxRecent = copies.maxOf { it.game.playtime2Weeks }
@@ -525,6 +527,7 @@ object GameRecommender {
                 anyFinished = anyFinished,
                 anyBeaten = anyBeaten,
                 anyDropped = anyDropped,
+                anyPlaying = anyPlaying,
                 maxPlaytimeMinutes = maxPlaytime,
                 maxPlaytime2Weeks = maxRecent,
                 anyPlaytimeKnown = anyKnown,
@@ -558,7 +561,7 @@ object GameRecommender {
         val rating = group.bestRating
         // Don't recommend something the user already rated poorly.
         if (rating != null && rating < 6.0) return false
-        val started = group.maxPlaytimeMinutes > 0
+        val started = group.maxPlaytimeMinutes > 0 || group.anyPlaying
         return when (mode) {
             RecommendationMode.BACKLOG -> {
                 // If already rated with 0 tracked playtime, the user played & rated it elsewhere.
@@ -587,10 +590,12 @@ object GameRecommender {
     }
 
     private fun matchesOptionFilters(item: GameItem, options: RecommendationOptions): Boolean {
-        if (options.mode == RecommendationMode.UNPLAYED && (!item.game.playtimeKnown || item.game.playtimeForever > 0)) {
+        if (options.mode == RecommendationMode.UNPLAYED &&
+            (!item.game.playtimeKnown || item.game.playtimeForever > 0 || item.playing)
+        ) {
             return false
         }
-        if (options.mode == RecommendationMode.IN_PROGRESS && item.game.playtimeForever <= 0) {
+        if (options.mode == RecommendationMode.IN_PROGRESS && item.game.playtimeForever <= 0 && !item.playing) {
             return false
         }
         if (options.length != null && !options.length.matches(item)) return false

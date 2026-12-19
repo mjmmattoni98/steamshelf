@@ -12,6 +12,7 @@ import dev.steamshelf.data.steam.SteamMatcher
 import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
+import dev.steamshelf.model.ManualPlaytime
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.ui.common.UiText
 import kotlinx.coroutines.CancellationException
@@ -298,6 +299,24 @@ class GameDetailViewModel(
     fun confirmMatch() = mutate { repository.confirmHltbMatch(appId) }
 
     fun setStatus(status: PlayStatus?) = mutate { repository.setPlayStatus(appId, status) }
+
+    fun setPlaytime(hoursText: String, minutesText: String) {
+        viewModelScope.launch {
+            mutationLock.withLock {
+                try {
+                    repository.setImportedPlaytime(appId, ManualPlaytime.parse(hoursText, minutesText))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: IllegalArgumentException) {
+                    _error.value = UiText.Res(R.string.playtime_invalid)
+                } catch (e: Exception) {
+                    _error.value = UiText.Res(R.string.detail_save_failed, UiText.Error(e))
+                }
+            }
+        }
+    }
+
+    fun clearPlaytime() = mutate { repository.setImportedPlaytime(appId, null) }
 
     fun setRating(rating: Double?) = mutate { repository.setRating(appId, rating) }
 

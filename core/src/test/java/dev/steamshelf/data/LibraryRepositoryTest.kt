@@ -8,6 +8,7 @@ import dev.steamshelf.model.Account
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.HltbInfo
 import dev.steamshelf.model.LibrarySource
+import dev.steamshelf.model.ManualPlaytime
 import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.model.ProtonInfo
@@ -619,6 +620,34 @@ class LibraryRepositoryTest {
         assertTrue(item.hltbNeedsReview)
         assertEquals(null, item.status)
         assertEquals("Action", repository.tagNames.value[19])
+    }
+
+    @Test
+    fun `imported games can have playtime set and cleared, and a reimport keeps it`() = runTest {
+        signIn()
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.PLAYSTATION, "Shadow of the Colossus")
+        val imported = repository.items.first().single { it.source == LibrarySource.PLAYSTATION }
+        assertFalse(imported.game.playtimeKnown)
+
+        repository.setImportedPlaytime(imported.appId, ManualPlaytime.parse("7", "30"))
+        val saved = repository.items.first().single { it.appId == imported.appId }
+        assertTrue(saved.game.playtimeKnown)
+        assertEquals(450, saved.game.playtimeForever)
+        assertEquals(7.5, saved.playtimeHours, 0.001)
+
+        repository.importLibrary(LibrarySource.PLAYSTATION, "Shadow of the Colossus")
+        val kept = repository.items.first().single { it.appId == imported.appId }
+        assertEquals(450, kept.game.playtimeForever)
+        assertTrue(kept.game.playtimeKnown)
+
+        repository.setImportedPlaytime(imported.appId, null)
+        val cleared = repository.items.first().single { it.appId == imported.appId }
+        assertFalse(cleared.game.playtimeKnown)
+        assertEquals(0, cleared.game.playtimeForever)
+
+        repository.setPlayStatus(imported.appId, PlayStatus.PLAYING)
+        assertEquals(PlayStatus.PLAYING, repository.items.first().single { it.appId == imported.appId }.status)
     }
 
     @Test

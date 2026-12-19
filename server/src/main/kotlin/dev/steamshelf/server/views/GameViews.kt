@@ -15,6 +15,7 @@ import dev.steamshelf.model.GameList
 import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.LibraryFilter
 import dev.steamshelf.model.LibraryPrefs
+import dev.steamshelf.model.ManualPlaytime
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.Format
@@ -112,7 +113,7 @@ fun FlowContent.gameContent(
         gameHeader(item)
         div("game-grid") {
             div("game-column") {
-                playtimeCard(item, now)
+                playtimeCard(item, now, preserve = preserveRating)
                 ratingCard(item, preserve = preserveRating)
                 listsCard(item, lists, knownAppIds, preserve = preserveRating)
                 hltbCard(item, loading)
@@ -191,7 +192,7 @@ private fun FlowContent.tile(value: String, label: String, caption: String? = nu
     }
 }
 
-private fun FlowContent.playtimeCard(item: GameItem, now: Long) {
+private fun FlowContent.playtimeCard(item: GameItem, now: Long, preserve: Boolean = false) {
     val game = item.game
     card("Your playtime") {
         div("tiles") {
@@ -207,6 +208,9 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long) {
                 tile(Format.hours(game.playtimeLinux / 60.0), "On Linux")
             }
         }
+        if (!item.source.isSteam) {
+            playtimeForm(item, preserve)
+        }
         val progress = item.progress
         val beat = item.beatHours
         if (progress != null && beat != null) {
@@ -216,6 +220,7 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long) {
                 +when {
                     item.status == PlayStatus.FINISHED -> "Marked as finished."
                     item.dropped -> "Marked as dropped, so it isn't counted in your backlog."
+                    item.playing -> "Marked as playing."
                     remaining <= 0.0 -> "You've played longer than a typical main-story run (${Format.hours(beat)})."
                     else -> "${(progress * 100).roundToInt()}% of a typical ${Format.hours(beat)} run · about ${Format.hours(remaining)} to go"
                 }
@@ -226,7 +231,7 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long) {
         form(classes = "segmented status") {
             attributes["hx-post"] = "/games/${item.appId}/status"
             gameTarget()
-            listOf(null, PlayStatus.FINISHED, PlayStatus.DROPPED, PlayStatus.HIDDEN).forEach { option ->
+            listOf(null, PlayStatus.PLAYING, PlayStatus.FINISHED, PlayStatus.DROPPED, PlayStatus.HIDDEN).forEach { option ->
                 button(type = ButtonType.submit, name = "status", classes = "seg") {
                     value = option?.name?.lowercase() ?: "auto"
                     attributes["aria-pressed"] = (item.status == option).toString()
@@ -235,7 +240,55 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long) {
             }
         }
         p("hint") {
-            +"Automatic counts a game as beaten once you've played a typical main-story run. Finished and Dropped override that and take the game off your backlog; Hidden removes it from the library, stats and random picks."
+            +"Automatic counts a game as beaten once you've played a typical main-story run. Playing keeps it on your backlog even after a typical run. Finished and Dropped override that and take the game off your backlog; Hidden removes it from the library, stats and random picks."
+        }
+    }
+}
+
+private fun FlowContent.playtimeForm(item: GameItem, preserve: Boolean) {
+    val known = item.game.playtimeKnown
+    val hours = if (known) ManualPlaytime.hoursPart(item.game.playtimeForever).toString() else ""
+    val minutes = if (known) ManualPlaytime.minutesPart(item.game.playtimeForever).toString() else ""
+    form(action = "/games/${item.appId}/playtime", method = FormMethod.post, classes = "inline-form playtime-form") {
+        id = "playtime-form-${item.appId}"
+        if (preserve) attributes["hx-preserve"] = "true"
+        attributes["hx-post"] = "/games/${item.appId}/playtime"
+        gameTarget()
+        p("hint") { +"Steam doesn't track this library, so you can enter the playtime yourself." }
+        div("field-row") {
+            label("field narrow") {
+                span { +"Hours" }
+                input(type = InputType.number, name = "hours") {
+                    value = hours
+                    min = "0"
+                    max = ManualPlaytime.MAX_HOURS.toString()
+                    placeholder = "0"
+                    attributes["inputmode"] = "numeric"
+                    attributes["autocomplete"] = "off"
+                }
+            }
+            label("field narrow") {
+                span { +"Minutes" }
+                input(type = InputType.number, name = "minutes") {
+                    value = minutes
+                    min = "0"
+                    max = "59"
+                    placeholder = "0"
+                    attributes["inputmode"] = "numeric"
+                    attributes["autocomplete"] = "off"
+                }
+            }
+        }
+        div("actions") {
+            button(type = ButtonType.submit, classes = "btn primary") {
+                span { +(if (known) "Update playtime" else "Save playtime") }
+            }
+            if (known) {
+                button(type = ButtonType.submit, name = "clear", classes = "btn ghost") {
+                    value = "1"
+                    span { +"Clear playtime" }
+                }
+            }
         }
     }
 }

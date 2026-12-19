@@ -8,6 +8,7 @@ import dev.steamshelf.data.steam.SteamMatcher
 import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameRating
+import dev.steamshelf.model.ManualPlaytime
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.ServerContainer
 import dev.steamshelf.server.userMessage
@@ -84,6 +85,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
             val item = game() ?: return@post
             val raw = call.receiveParameters()["status"]?.trim()?.lowercase()
             val status = when (raw) {
+                "playing" -> PlayStatus.PLAYING
                 "finished" -> PlayStatus.FINISHED
                 "dropped" -> PlayStatus.DROPPED
                 "hidden" -> PlayStatus.HIDDEN
@@ -92,6 +94,31 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
             }
             repository.setPlayStatus(item.appId, status)
             respondGame(item)
+        }
+
+        post("/playtime") {
+            val item = game() ?: return@post
+            if (item.source.isSteam) {
+                return@post respondGame(item, toast = "Playtime can only be set for imported games.")
+            }
+            val params = call.receiveParameters()
+            val toast = try {
+                if (params["clear"] == "1") {
+                    repository.setImportedPlaytime(item.appId, null)
+                    "Playtime cleared."
+                } else {
+                    val minutes = ManualPlaytime.parse(params["hours"], params["minutes"])
+                    repository.setImportedPlaytime(item.appId, minutes)
+                    "Playtime saved."
+                }
+            } catch (e: IllegalArgumentException) {
+                e.message
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.userMessage()
+            }
+            respondGame(item, toast = toast)
         }
 
         post("/rating") {

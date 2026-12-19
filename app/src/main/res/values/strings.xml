@@ -186,14 +186,16 @@
     <string name="filter_show_hidden">Show hidden games</string>
 
     <!-- Your status -->
+    <string name="status_playing">Playing</string>
     <string name="status_finished">Finished</string>
     <string name="status_dropped">Dropped</string>
     <string name="status_hidden">Hidden</string>
     <string name="status_automatic">Automatic</string>
     <string name="status_title">Your status</string>
-    <string name="status_explanation">Automatic counts a game as beaten once you\'ve played a typical main-story run. Finished and Dropped override that and take the game off your backlog; Hidden removes it from the library, stats and random picks.</string>
+    <string name="status_explanation">Automatic counts a game as beaten once you\'ve played a typical main-story run. Playing keeps it on your backlog even after a typical run. Finished and Dropped override that and take the game off your backlog; Hidden removes it from the library, stats and random picks.</string>
     <string name="progress_marked_finished">Marked as finished.</string>
     <string name="progress_marked_dropped">Marked as dropped, so it isn\'t counted in your backlog.</string>
+    <string name="progress_marked_playing">Marked as playing.</string>
 
     <!-- Game page -->
     <string name="playtime_title">Your playtime</string>
@@ -380,6 +382,13 @@
     <string name="settings_library_remove">Remove library</string>
     <string name="filter_library_source">Library source</string>
     <string name="playtime_unavailable">Playtime unavailable</string>
+    <string name="playtime_manual_hint">Steam doesn\'t track this library, so you can enter the playtime yourself.</string>
+    <string name="playtime_hours">Hours</string>
+    <string name="playtime_minutes">Minutes</string>
+    <string name="playtime_save">Save playtime</string>
+    <string name="playtime_update">Update playtime</string>
+    <string name="playtime_clear">Clear playtime</string>
+    <string name="playtime_invalid">Enter hours as a whole number and minutes from 0 to 59.</string>
 
     <!-- Server sync -->
     <string name="error_server_url">Enter a valid HTTPS server address (for example https://raspberrypi.your-tailnet.ts.net).</string>

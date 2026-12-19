@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,6 +85,7 @@ import dev.steamshelf.model.DeckCompat
 import dev.steamshelf.model.FULL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameRating
+import dev.steamshelf.model.ManualPlaytime
 import dev.steamshelf.model.PARTIAL_CONTROLLER_CATEGORY
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.ui.lists.ListNameDialog
@@ -190,7 +192,12 @@ fun GameDetailScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Header(game)
-            PlaytimeCard(game, onSetStatus = viewModel::setStatus)
+            PlaytimeCard(
+                game,
+                onSetStatus = viewModel::setStatus,
+                onSetPlaytime = viewModel::setPlaytime,
+                onClearPlaytime = viewModel::clearPlaytime,
+            )
             RatingCard(game, onSetRating = viewModel::setRating)
             ListsCard(
                 lists = lists,
@@ -352,7 +359,12 @@ private fun Header(game: GameItem) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
+private fun PlaytimeCard(
+    game: GameItem,
+    onSetStatus: (PlayStatus?) -> Unit,
+    onSetPlaytime: (String, String) -> Unit,
+    onClearPlaytime: () -> Unit,
+) {
     val res = LocalResources.current
     SectionCard(stringResource(R.string.playtime_title)) {
         if (game.game.playtimeKnown) {
@@ -372,6 +384,9 @@ private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
                 StatTile(formatHours(res, game.game.playtimeLinux / 60.0), stringResource(R.string.playtime_linux), Modifier.weight(1f))
             }
         }
+        if (!game.source.isSteam) {
+            ManualPlaytimeEditor(game, onSetPlaytime, onClearPlaytime)
+        }
         val progress = game.progress
         val beat = game.beatHours
         if (progress != null && beat != null) {
@@ -389,6 +404,7 @@ private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
                     when {
                         game.status == PlayStatus.FINISHED -> stringResource(R.string.progress_marked_finished)
                         game.dropped -> stringResource(R.string.progress_marked_dropped)
+                        game.playing -> stringResource(R.string.progress_marked_playing)
                         remaining <= 0.0 -> stringResource(R.string.progress_past_main_story, formatHours(res, beat))
                         else -> stringResource(
                             R.string.progress_percent,
@@ -405,7 +421,7 @@ private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
         HorizontalDivider()
         Text(stringResource(R.string.status_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(null, PlayStatus.FINISHED, PlayStatus.DROPPED, PlayStatus.HIDDEN).forEach { option ->
+            listOf(null, PlayStatus.PLAYING, PlayStatus.FINISHED, PlayStatus.DROPPED, PlayStatus.HIDDEN).forEach { option ->
                 FilterChip(
                     selected = game.status == option,
                     onClick = { onSetStatus(option) },
@@ -418,6 +434,55 @@ private fun PlaytimeCard(game: GameItem, onSetStatus: (PlayStatus?) -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun ManualPlaytimeEditor(
+    game: GameItem,
+    onSetPlaytime: (String, String) -> Unit,
+    onClearPlaytime: () -> Unit,
+) {
+    val known = game.game.playtimeKnown
+    var hours by rememberSaveable(game.appId, game.game.playtimeForever, known) {
+        mutableStateOf(if (known) ManualPlaytime.hoursPart(game.game.playtimeForever).toString() else "")
+    }
+    var minutes by rememberSaveable(game.appId, game.game.playtimeForever, known) {
+        mutableStateOf(if (known) ManualPlaytime.minutesPart(game.game.playtimeForever).toString() else "")
+    }
+    Text(
+        stringResource(R.string.playtime_manual_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = hours,
+            onValueChange = { hours = it.filter(Char::isDigit).take(6) },
+            label = { Text(stringResource(R.string.playtime_hours)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+            value = minutes,
+            onValueChange = { minutes = it.filter(Char::isDigit).take(2) },
+            label = { Text(stringResource(R.string.playtime_minutes)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onSetPlaytime(hours, minutes) }),
+            modifier = Modifier.weight(1f),
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { onSetPlaytime(hours, minutes) }) {
+            Text(stringResource(if (known) R.string.playtime_update else R.string.playtime_save))
+        }
+        if (known) {
+            TextButton(onClick = onClearPlaytime) {
+                Text(stringResource(R.string.playtime_clear))
+            }
+        }
     }
 }
 

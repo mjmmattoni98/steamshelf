@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -151,6 +152,7 @@ object Palette {
     /** Same amber as "Deck Playable": readable on light and dark surfaces and on artwork. */
     val warning = Color(0xFFFFC82C) to Color(0xFF2B2100)
     val finished = Color(0xFF59BF40) to Color(0xFF0F2A06)
+    val playing = Color(0xFF66C0F4) to Color(0xFF00344F)
 
     fun rating(dark: Boolean): Pair<Color, Color> =
         if (dark) Color(0xFF332810) to Color(0xFFFFD24C)
@@ -270,6 +272,9 @@ fun HltbPill(hours: Double?, modifier: Modifier = Modifier, uncertain: Boolean =
 fun StatusPill(status: PlayStatus?, modifier: Modifier = Modifier) {
     when (status) {
         null -> Unit
+        PlayStatus.PLAYING -> Pill(
+            stringResource(status.labelRes()), Palette.playing.first, Palette.playing.second, modifier, Icons.Default.PlayArrow,
+        )
         PlayStatus.FINISHED -> Pill(
             stringResource(status.labelRes()), Palette.finished.first, Palette.finished.second, modifier, Icons.Default.Flag,
         )

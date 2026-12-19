@@ -406,6 +406,7 @@ private fun QuickRateCard(
                                     val subtitle = buildList {
                                         if (item.status == PlayStatus.FINISHED) add(res.getString(R.string.status_finished))
                                         else if (item.status == PlayStatus.DROPPED) add(res.getString(R.string.status_dropped))
+                                        else if (item.status == PlayStatus.PLAYING) add(res.getString(R.string.status_playing))
                                         else if (item.beaten) add(res.getString(R.string.play_state_beaten))
                                         if (item.game.playtimeKnown && item.game.playtimeForever > 0) {
                                             add(formatHours(res, item.playtimeHours))

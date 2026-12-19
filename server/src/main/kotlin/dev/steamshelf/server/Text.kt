@@ -41,6 +41,7 @@ val SyncPhase.label: String
 
 val PlayStatus.label: String
     get() = when (this) {
+        PlayStatus.PLAYING -> "Playing"
         PlayStatus.FINISHED -> "Finished"
         PlayStatus.DROPPED -> "Dropped"
         PlayStatus.HIDDEN -> "Hidden"
@@ -69,6 +70,7 @@ val PlayStateFilter.label: String
         PlayStateFilter.UNPLAYED -> "Never played"
         PlayStateFilter.TRIED -> "Played < 2 h"
         PlayStateFilter.IN_PROGRESS -> "Started, not beaten"
+        PlayStateFilter.PLAYING -> "Playing"
         PlayStateFilter.BEATEN -> "Past main story"
         PlayStateFilter.FINISHED -> "Finished"
         PlayStateFilter.RECENT -> "Played last 2 weeks"

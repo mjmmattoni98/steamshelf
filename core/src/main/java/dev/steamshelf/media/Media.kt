@@ -175,7 +175,7 @@ fun GameItem.asEntry(tags: Map<Int, String>): Entry = Entry(
         steamAppId?.let { "https://store.steampowered.com/app/$it/" }, store?.shortDescription.orEmpty().take(1500),
         beatHours?.let { (it * 60).toInt() }, score = store?.reviewPercent?.let { Score("Steam", it.toDouble(), 100, store.reviewCount, percent = true) },
         steamId = steamAppId),
-    when { dropped -> Stage.DROPPED; beaten -> Stage.DONE; game.playtimeForever > 0 -> Stage.ACTIVE; else -> Stage.PENDING },
+    when { dropped -> Stage.DROPPED; beaten -> Stage.DONE; playing || game.playtimeForever > 0 -> Stage.ACTIVE; else -> Stage.PENDING },
     game.playtimeForever, rating = rating, changed = game.lastPlayed * 1000,
 )
 

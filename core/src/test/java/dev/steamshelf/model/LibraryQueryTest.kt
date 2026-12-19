@@ -187,6 +187,36 @@ class LibraryQueryTest {
     }
 
     @Test
+    fun `playing stays on the backlog even past a typical run and with no recorded playtime`() {
+        val current = item(1, "Now playing", minutes = 600, deck = 0, tier = null, mainHours = 5.0, status = PlayStatus.PLAYING)
+        val untracked = item(2, "Switch title", minutes = 0, deck = 0, tier = null, mainHours = 12.0, status = PlayStatus.PLAYING)
+            .let { it.copy(game = it.game.copy(playtimeKnown = false)) }
+        val all = listOf(current, untracked)
+
+        assertFalse(current.beaten)
+        assertFalse(PlayStateFilter.BEATEN.matches(current))
+        assertTrue(PlayStateFilter.PLAYING.matches(current))
+        assertTrue(PlayStateFilter.IN_PROGRESS.matches(current))
+        assertTrue(PlayStateFilter.IN_PROGRESS.matches(untracked))
+        assertFalse(PlayStateFilter.UNPLAYED.matches(untracked))
+        assertEquals(0.0, current.remainingHours!!, 0.001)
+        assertEquals(
+            listOf("Now playing", "Switch title"),
+            names(LibraryQuery.apply(all, LibraryFilter(playStates = setOf(PlayStateFilter.PLAYING)), "", SortOption())),
+        )
+    }
+
+    @Test
+    fun `manual playtime parses hours and minutes`() {
+        assertEquals(90, ManualPlaytime.parse("1", "30"))
+        assertEquals(0, ManualPlaytime.parse("0", "0"))
+        assertEquals(120, ManualPlaytime.parse("2", ""))
+        assertEquals(45, ManualPlaytime.parse("", "45"))
+        assertEquals(1, ManualPlaytime.hoursPart(90))
+        assertEquals(30, ManualPlaytime.minutesPart(90))
+    }
+
+    @Test
     fun `matched imported games match ProtonDB and Deck filters while unmatched ones do not`() {
         val matchedImported = GameItem(
             game = OwnedGame(-1, "Far Cry 5", source = LibrarySource.UBISOFT_CONNECT, playtimeKnown = false),

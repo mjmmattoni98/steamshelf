@@ -96,6 +96,8 @@
   --warning-text: var(--warning-text-dark);
   --finished-bg: #59bf40;
   --finished-fg: #0f2a06;
+  --playing-bg: #66c0f4;
+  --playing-fg: #00344f;
   --native-bg: #3fa34d;
   --native-fg: #ffffff;
   --family-bg: var(--family-bg-dark);
@@ -397,13 +399,13 @@ a.list-game-link:hover .list-game-name { color: var(--primary); }
   border: 0; background: none; padding: 4px 0; color: var(--primary); font-weight: 600; font-size: 0.85rem;
 }
 
-input[type="text"], input[type="password"], input[type="search"], select, textarea {
+input[type="text"], input[type="password"], input[type="search"], input[type="number"], select, textarea {
   min-height: 42px; width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--outline-variant); border-radius: var(--radius-sm);
   background: var(--surface-low); color: var(--text);
 }
-input[type="text"]:focus, input[type="password"]:focus, input[type="search"]:focus, select:focus, textarea:focus {
+input[type="text"]:focus, input[type="password"]:focus, input[type="search"]:focus, input[type="number"]:focus, select:focus, textarea:focus {
   outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent;
 }
 select { appearance: none; padding-right: 34px; cursor: pointer;
@@ -513,6 +515,7 @@ input.switch:checked::after { transform: translateX(18px); background: var(--on-
 .pill.muted { background: var(--surface-highest); color: var(--text-muted); }
 .pill.warning { background: var(--warning-bg); color: var(--warning-fg); }
 .pill.finished { background: var(--finished-bg); color: var(--finished-fg); }
+.pill.playing { background: var(--playing-bg); color: var(--playing-fg); }
 .pill.native { background: var(--native-bg); color: var(--native-fg); }
 .pill.family { background: var(--family-bg); color: var(--family-fg); }
 .pill.rating { background: var(--rating-bg); color: var(--rating-fg); box-shadow: inset 0 0 0 1px var(--rating-border); }
@@ -1023,6 +1026,7 @@ dialog.dialog.htmx-request .match-list { opacity: 0.5; }
 .change-key summary::-webkit-details-marker { display: none; }
 .change-key[open] summary { margin-bottom: 12px; }
 .inline-form, .store-form { display: flex; flex-direction: column; gap: 12px; }
+.playtime-form { margin-top: 4px; }
 .switch-list { display: flex; flex-direction: column; gap: 6px; }
 .theme-control { align-self: flex-start; flex-wrap: wrap; background: var(--surface-low); border: 1px solid var(--card-border); }
 .theme-control label { transition: background-color 0.15s, color 0.15s; }

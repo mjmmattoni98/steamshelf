@@ -186,14 +186,16 @@
     <string name="filter_show_hidden">Mostrar juegos ocultos</string>
 
     <!-- Your status -->
+    <string name="status_playing">Jugando</string>
     <string name="status_finished">Terminado</string>
     <string name="status_dropped">Abandonado</string>
     <string name="status_hidden">Oculto</string>
     <string name="status_automatic">Automático</string>
     <string name="status_title">Tu estado</string>
-    <string name="status_explanation">Automático marca un juego como completado cuando superas una partida típica de la historia principal. Terminado y Abandonado prevalecen y lo sacan de pendientes; Oculto lo retira de la biblioteca, estadísticas y elecciones al azar.</string>
+    <string name="status_explanation">Automático marca un juego como completado cuando superas una partida típica de la historia principal. Jugando lo mantiene en pendientes aunque superes esa partida. Terminado y Abandonado prevalecen y lo sacan de pendientes; Oculto lo retira de la biblioteca, estadísticas y elecciones al azar.</string>
     <string name="progress_marked_finished">Marcado como terminado.</string>
     <string name="progress_marked_dropped">Marcado como abandonado; no cuenta en pendientes.</string>
+    <string name="progress_marked_playing">Marcado como jugando.</string>
 
     <!-- Game page -->
     <string name="playtime_title">Tu tiempo de juego</string>
@@ -380,6 +382,13 @@
     <string name="settings_library_remove">Eliminar biblioteca</string>
     <string name="filter_library_source">Origen de biblioteca</string>
     <string name="playtime_unavailable">Tiempo jugado no disponible</string>
+    <string name="playtime_manual_hint">Steam no registra esta biblioteca, así que puedes indicar el tiempo jugado.</string>
+    <string name="playtime_hours">Horas</string>
+    <string name="playtime_minutes">Minutos</string>
+    <string name="playtime_save">Guardar tiempo</string>
+    <string name="playtime_update">Actualizar tiempo</string>
+    <string name="playtime_clear">Borrar tiempo</string>
+    <string name="playtime_invalid">Indica las horas como número entero y los minutos de 0 a 59.</string>
 
     <!-- Server sync -->
     <string name="error_server_url">Introduce una dirección HTTPS válida (por ejemplo https://raspberrypi.tu-tailnet.ts.net).</string>

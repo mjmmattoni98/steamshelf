@@ -103,6 +103,26 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
         }
     }
 
+    /** Sets or clears playtime for one imported game. [minutes] null marks playtime as unknown. */
+    internal suspend fun updateImportedPlaytime(appId: Int, minutes: Int?) {
+        store.edit { prefs ->
+            check(!prefs[Keys.STEAM_ID].isNullOrBlank() && !prefs[Keys.API_KEY].isNullOrBlank())
+            val current = decodeImportedLibraries(prefs[Keys.IMPORTED_LIBRARIES])
+            val index = current.games.indexOfFirst { it.appId == appId }
+            require(index >= 0) { "Game not found." }
+            val game = current.games[index]
+            require(!game.source.isSteam) { "Playtime can only be set for imported games." }
+            val updated = game.copy(
+                playtimeForever = minutes ?: 0,
+                playtimeKnown = minutes != null,
+            )
+            if (updated != game) {
+                val games = current.games.toMutableList().also { it[index] = updated }
+                prefs[Keys.IMPORTED_LIBRARIES] = json.encodeToString(current.copy(games = games))
+            }
+        }
+    }
+
     internal suspend fun mergeImportedLibraries(incoming: List<OwnedGame>) {
         if (incoming.isEmpty()) return
         store.edit { prefs ->
