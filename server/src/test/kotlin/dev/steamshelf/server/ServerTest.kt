@@ -260,7 +260,7 @@ class ServerTest {
         val empty = web.get(detail) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(empty.contains("Conectar TMDB o Trakt"))
         assertTrue(empty.contains("https://www.imdb.com/title/tt11280740/reviews/"))
-        assertTrue(empty.contains("https://letterboxd.com/search/Severance/"))
+        assertFalse(empty.contains("https://letterboxd.com/search/Severance/"))
         assertTrue(web.get("$route?work=ol-OL893414W") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("/media?key=ol-OL893414W"))
         assertTrue(web.get("$route?work=maze-44933") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Volver a la ficha"))
         // Verify English locale renders consistent English UI on the same media route too.

@@ -230,7 +230,7 @@ fun Work.links(): Map<String, String> {
             }
             Kind.MOVIE, Kind.SERIES -> {
                 put("FilmAffinity", "https://www.filmaffinity.com/es/search.php?stext=$q")
-                put("Letterboxd", "https://letterboxd.com/search/$q/")
+                if (kind == Kind.MOVIE) put("Letterboxd", "https://letterboxd.com/search/$q/")
                 put("IMDb", imdb?.let { "https://www.imdb.com/title/$it/" } ?: "https://www.imdb.com/find/?q=$q")
             }
         }
