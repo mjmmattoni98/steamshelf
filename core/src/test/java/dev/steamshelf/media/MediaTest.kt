@@ -74,6 +74,20 @@ class MediaTest {
         assertFalse(Entry(book).canAdvance)
     }
 
+    @Test fun movieAndSeriesLinkToLetterboxd() {
+        assertEquals("https://letterboxd.com/search/Dune/", movie.links()["Letterboxd"])
+        val series = Work("maze-44933", Kind.SERIES, "Severance", imdb = "tt11280740")
+        assertEquals("https://letterboxd.com/search/Severance/", series.links()["Letterboxd"])
+        assertEquals(
+            listOf("TMDB", "FilmAffinity", "Letterboxd", "IMDb"),
+            movie.copy(link = "https://www.themoviedb.org/movie/438631").links().keys.toList(),
+        )
+        assertEquals(
+            listOf("TVmaze", "FilmAffinity", "Letterboxd", "IMDb"),
+            series.copy(link = "https://www.tvmaze.com/shows/44933/severance").links().keys.toList(),
+        )
+    }
+
     @Test fun acrossCategories() {
         val games = listOf(GameItem(OwnedGame(620, "Portal 2"), StoreInfo(620, 1, tagIds = listOf(1)), null, null,
             status = PlayStatus.FINISHED, rating = 9.0))
