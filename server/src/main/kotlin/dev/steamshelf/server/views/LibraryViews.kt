@@ -110,7 +110,7 @@ private fun kotlinx.html.HTMLTag.oobAttribute(swap: LibrarySwap, condition: Bool
 
 private fun FlowContent.toolbar(page: LibraryPage, swap: LibrarySwap) {
     val view = page.view
-    div("toolbar") {
+    searchLandmark("toolbar") {
         label("search") {
             icon("search")
             input(type = InputType.search, name = LibraryParams.QUERY) {
@@ -119,6 +119,7 @@ private fun FlowContent.toolbar(page: LibraryPage, swap: LibrarySwap) {
                 placeholder = "Search your library"
                 attributes["aria-label"] = "Search your library"
                 attributes["autocomplete"] = "off"
+                noTextCorrection()
                 attributes["enterkeyhint"] = "search"
                 attributes["aria-keyshortcuts"] = "/"
                 // Never swapped: the form listens to this element's input events. "Clear" empties it from app.js.
@@ -353,6 +354,7 @@ private fun FlowContent.tagsGroup(page: LibraryPage) {
                 placeholder = "Search tags"
                 attributes["aria-label"] = "Search tags"
                 attributes["autocomplete"] = "off"
+                noTextCorrection()
             }
         }
         val ordered = page.tags.filter { it.id in selected } + page.tags.filterNot { it.id in selected }

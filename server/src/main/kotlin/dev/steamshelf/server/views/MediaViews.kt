@@ -51,6 +51,9 @@ private fun stagesFor(locale: MediaLocale) = Stage.entries.map { it.name to it.l
 
 private const val DEFAULT_REVIEW_PAGE_LIMIT = 20
 
+/** Covers loaded eagerly at the top of a media grid: about two rows on a phone, one on a wide screen. */
+private const val EAGER_POSTERS = 6
+
 fun HTML.mediaPage(
     chrome: PageChrome,
     v: View,
@@ -151,9 +154,20 @@ fun HTML.mediaPage(
                             else "Try different filters or search for a title in Explore."),
                         )
                     }
+                    // Only the first row or two of covers start in view: load those eagerly, the first one first.
+                    var shown = 0
                     v.groups.filter { it.picks.isNotEmpty() }.forEach { group ->
                         h2 { +group.title }
-                        div("om-grid") { group.picks.forEach { poster(it, v.library.entries[it.work.key], v.openKey(it.work), locale) } }
+                        div("om-grid") {
+                            group.picks.forEach {
+                                poster(
+                                    it, v.library.entries[it.work.key], v.openKey(it.work), locale,
+                                    lazy = shown >= EAGER_POSTERS,
+                                    fetchPriority = if (shown == 0) "high" else null,
+                                )
+                                shown++
+                            }
+                        }
                     }
                     if (v.more || b.page > 0) nav("om-form") {
                         val base = "/media?tab=SHELF&q=${b.query.encodeURLParameter()}&kind=${b.kind?.name.orEmpty()}&stage=${b.stage?.name.orEmpty()}"
@@ -183,47 +197,50 @@ fun HTML.mediaPage(
 private fun FlowContent.browseForm(v: View, locale: MediaLocale) {
     val es = locale == MediaLocale.ES
     val b = v.browse
-    form(action = "/media", method = FormMethod.get, classes = "om-form om-box") {
-        hidden("tab", b.section)
-        label("om-field om-expand") {
-            span {
-                +if (b.section == Section.HOME) {
-                    if (es) "Recomiéndame algo de mi biblioteca" else "Recommend something from my library"
-                } else {
-                    if (es) "Buscar" else "Search"
+    searchLandmark {
+        form(action = "/media", method = FormMethod.get, classes = "om-form om-box") {
+            hidden("tab", b.section)
+            label("om-field om-expand") {
+                span {
+                    +if (b.section == Section.HOME) {
+                        if (es) "Recomiéndame algo de mi biblioteca" else "Recommend something from my library"
+                    } else {
+                        if (es) "Buscar" else "Search"
+                    }
+                }
+                input(InputType.search, name = "q") {
+                    placeholder = if (b.section == Section.HOME) {
+                        if (es) "Ver ciencia ficción en menos de dos horas" else "Watch sci-fi in under two hours"
+                    } else {
+                        if (es) "Título o autor" else "Title or author"
+                    }
+                    value = b.query
+                    maxLength = "160"
+                    noTextCorrection()
                 }
             }
-            input(InputType.search, name = "q") {
-                placeholder = if (b.section == Section.HOME) {
-                    if (es) "Ver ciencia ficción en menos de dos horas" else "Watch sci-fi in under two hours"
-                } else {
-                    if (es) "Título o autor" else "Title or author"
+            field("kind", if (es) "Categoría" else "Category", b.kind?.name.orEmpty(), listOf("" to (if (es) "Todas" else "All")) + kindsFor(locale))
+            if (b.section == Section.SHELF) field("stage", if (es) "Estado" else "Status", b.stage?.name.orEmpty(), listOf("" to (if (es) "Todos" else "All")) + stagesFor(locale))
+            submit(
+                if (b.section == Section.HOME) (if (es) "Recomendar" else "Recommend")
+                else (if (es) "Buscar" else "Search"),
+                "primary",
+            )
+            if (b.section == Section.HOME && v.results.modelAvailable) {
+                button(type = ButtonType.submit, classes = "btn") {
+                    attributes["formmethod"] = "post"
+                    attributes["formaction"] = "/media/guide"
+                    attributes["data-ai-submit"] = "1"
+                    +(if (es) "Consultar a la IA" else "Ask AI")
                 }
-                value = b.query
-                maxLength = "160"
-            }
-        }
-        field("kind", if (es) "Categoría" else "Category", b.kind?.name.orEmpty(), listOf("" to (if (es) "Todas" else "All")) + kindsFor(locale))
-        if (b.section == Section.SHELF) field("stage", if (es) "Estado" else "Status", b.stage?.name.orEmpty(), listOf("" to (if (es) "Todos" else "All")) + stagesFor(locale))
-        submit(
-            if (b.section == Section.HOME) (if (es) "Recomendar" else "Recommend")
-            else (if (es) "Buscar" else "Search"),
-            "primary",
-        )
-        if (b.section == Section.HOME && v.results.modelAvailable) {
-            button(type = ButtonType.submit, classes = "btn") {
-                attributes["formmethod"] = "post"
-                attributes["formaction"] = "/media/guide"
-                attributes["data-ai-submit"] = "1"
-                +(if (es) "Consultar a la IA" else "Ask AI")
-            }
-            small {
-                +(if (es) "Se enviarán tu petición, temas favoritos y hasta 16 candidatos a ${v.results.aiProvider}."
-                else "Your request, favorite themes, and up to 16 candidates will be sent to ${v.results.aiProvider}.")
-            }
-        } else if (b.section == Section.HOME) {
-            a("/settings/integrations", classes = "om-ai-link") {
-                icon("sparkles"); +(if (es) "Activar IA gratis" else "Enable free AI")
+                small {
+                    +(if (es) "Se enviarán tu petición, temas favoritos y hasta 16 candidatos a ${v.results.aiProvider}."
+                    else "Your request, favorite themes, and up to 16 candidates will be sent to ${v.results.aiProvider}.")
+                }
+            } else if (b.section == Section.HOME) {
+                a("/settings/integrations", classes = "om-ai-link") {
+                    icon("sparkles"); +(if (es) "Activar IA gratis" else "Enable free AI")
+                }
             }
         }
     }
@@ -244,24 +261,36 @@ private fun FlowContent.manualForm(v: View, locale: MediaLocale) {
     }
 }
 
-private fun FlowContent.art(work: Work) {
+/**
+ * Cover art. Images that start in view load eagerly ([lazy] = false), and the page's main image also gets
+ * [fetchPriority] "high" so it isn't queued behind everything else.
+ */
+private fun FlowContent.art(work: Work, lazy: Boolean = true, fetchPriority: String? = null) {
     div("om-art om-${work.kind}") {
         span { +work.title.take(1).uppercase() }
         work.image?.takeIf { it.startsWith("https://") }?.let {
             img(src = artworkUrl(it), alt = "") {
-                attributes["loading"] = "lazy"
+                if (lazy && fetchPriority != "high") attributes["loading"] = "lazy"
+                if (fetchPriority != null) attributes["fetchpriority"] = fetchPriority
                 attributes["referrerpolicy"] = "no-referrer"
             }
         }
     }
 }
 
-private fun FlowContent.poster(pick: Pick, entry: Entry?, openKey: String, locale: MediaLocale) {
+private fun FlowContent.poster(
+    pick: Pick,
+    entry: Entry?,
+    openKey: String,
+    locale: MediaLocale,
+    lazy: Boolean = true,
+    fetchPriority: String? = null,
+) {
     val es = locale == MediaLocale.ES
     val w = pick.work
     a("/media?key=$openKey", classes = "om-poster") {
         div("om-cover") {
-            art(w)
+            art(w, lazy, fetchPriority)
             w.score?.let { span("om-badge") { icon("star"); +it.label(locale).substringBefore(" · ") } }
         }
         small("om-type") { +listOfNotNull(w.kind.label(locale), w.year).joinToString(" · ") }
@@ -347,10 +376,11 @@ private fun FlowContent.workPage(
         }
     }
     section("om-hero") {
+        // The blurred backdrop is the same URL as the poster, so the poster's high priority covers both.
         w.image?.takeIf { it.startsWith("https://") }?.let {
             img(src = artworkUrl(it), alt = "", classes = "om-backdrop") { attributes["referrerpolicy"] = "no-referrer" }
         }
-        art(w)
+        art(w, lazy = false, fetchPriority = "high")
         div("om-info") {
             small("om-eyebrow") { +w.subtitle(locale) }
             h1 { +w.title }

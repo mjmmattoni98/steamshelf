@@ -689,7 +689,7 @@ private fun FlowContent.hltbDialog(item: GameItem) {
         attributes["data-query-attr"] = "hltbQuery"
         div("dialog-head") {
             div {
-                h2 {
+                h1 {
                     id = "hltb-title"
                     +"Match on HowLongToBeat"
                 }
@@ -704,21 +704,24 @@ private fun FlowContent.hltbDialog(item: GameItem) {
                 icon("x")
             }
         }
-        form(classes = "dialog-search") {
-            attributes["hx-get"] = "/games/${item.appId}/hltb/search"
-            attributes["hx-target"] = "#hltb-results"
-            attributes["hx-swap"] = "innerHTML"
-            attributes["hx-trigger"] = "submit, input changed delay:450ms from:#hltb-q"
-            attributes["hx-sync"] = "this:replace"
-            attributes["hx-indicator"] = "#hltb-dialog"
-            label("search") {
-                icon("search")
-                input(type = InputType.search, name = "q") {
-                    id = "hltb-q"
-                    value = HltbMatcher.searchQuery(item.name)
-                    attributes["aria-label"] = "Search HowLongToBeat"
-                    attributes["autocomplete"] = "off"
-                    attributes["enterkeyhint"] = "search"
+        searchLandmark {
+            form(classes = "dialog-search") {
+                attributes["hx-get"] = "/games/${item.appId}/hltb/search"
+                attributes["hx-target"] = "#hltb-results"
+                attributes["hx-swap"] = "innerHTML"
+                attributes["hx-trigger"] = "submit, input changed delay:450ms from:#hltb-q"
+                attributes["hx-sync"] = "this:replace"
+                attributes["hx-indicator"] = "#hltb-dialog"
+                label("search") {
+                    icon("search")
+                    input(type = InputType.search, name = "q") {
+                        id = "hltb-q"
+                        value = HltbMatcher.searchQuery(item.name)
+                        attributes["aria-label"] = "Search HowLongToBeat"
+                        attributes["autocomplete"] = "off"
+                        noTextCorrection()
+                        attributes["enterkeyhint"] = "search"
+                    }
                 }
             }
         }
@@ -792,7 +795,7 @@ private fun FlowContent.steamDialog(item: GameItem) {
         attributes["data-query-attr"] = "steamQuery"
         div("dialog-head") {
             div {
-                h2 {
+                h1 {
                     id = "steam-title"
                     +"Match on Steam"
                 }
@@ -807,21 +810,24 @@ private fun FlowContent.steamDialog(item: GameItem) {
                 icon("x")
             }
         }
-        form(classes = "dialog-search") {
-            attributes["hx-get"] = "/games/${item.appId}/steam/search"
-            attributes["hx-target"] = "#steam-results"
-            attributes["hx-swap"] = "innerHTML"
-            attributes["hx-trigger"] = "submit, input changed delay:450ms from:#steam-q"
-            attributes["hx-sync"] = "#steam-dialog:replace"
-            attributes["hx-indicator"] = "#steam-dialog"
-            label("search") {
-                icon("search")
-                input(type = InputType.search, name = "q") {
-                    id = "steam-q"
-                    value = SteamMatcher.searchQueries(item.name).firstOrNull() ?: item.name
-                    attributes["aria-label"] = "Search Steam"
-                    attributes["autocomplete"] = "off"
-                    attributes["enterkeyhint"] = "search"
+        searchLandmark {
+            form(classes = "dialog-search") {
+                attributes["hx-get"] = "/games/${item.appId}/steam/search"
+                attributes["hx-target"] = "#steam-results"
+                attributes["hx-swap"] = "innerHTML"
+                attributes["hx-trigger"] = "submit, input changed delay:450ms from:#steam-q"
+                attributes["hx-sync"] = "#steam-dialog:replace"
+                attributes["hx-indicator"] = "#steam-dialog"
+                label("search") {
+                    icon("search")
+                    input(type = InputType.search, name = "q") {
+                        id = "steam-q"
+                        value = SteamMatcher.searchQueries(item.name).firstOrNull() ?: item.name
+                        attributes["aria-label"] = "Search Steam"
+                        attributes["autocomplete"] = "off"
+                        noTextCorrection()
+                        attributes["enterkeyhint"] = "search"
+                    }
                 }
             }
         }

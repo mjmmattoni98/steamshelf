@@ -10,9 +10,31 @@ import dev.steamshelf.model.ProtonTier
 import dev.steamshelf.server.Format
 import dev.steamshelf.server.label
 import kotlinx.html.FlowContent
+import kotlinx.html.HTMLTag
+import kotlinx.html.HtmlBlockTag
+import kotlinx.html.INPUT
+import kotlinx.html.TagConsumer
+import kotlinx.html.attributesMapOf
 import kotlinx.html.div
+import kotlinx.html.visit
 import kotlinx.html.img
 import kotlinx.html.span
+
+/** kotlinx.html has no <search> builder (the landmark for search and filter controls), so this declares one. */
+class SEARCH(consumer: TagConsumer<*>, classes: String?) :
+    HTMLTag("search", consumer, attributesMapOf("class", classes), null, false, false),
+    HtmlBlockTag
+
+fun FlowContent.searchLandmark(classes: String? = null, block: SEARCH.() -> Unit) {
+    SEARCH(consumer, classes).visit(block)
+}
+
+/** Search fields hold titles, names and tags rather than prose: no autocorrect, auto-capitalisation or spell-check. */
+fun INPUT.noTextCorrection() {
+    attributes["autocorrect"] = "off"
+    attributes["autocapitalize"] = "none"
+    attributes["spellcheck"] = "false"
+}
 
 internal fun artworkUrl(source: String): String {
     val url = source.toHttpUrlOrNull()?.takeIf(Artwork::accepts) ?: return source

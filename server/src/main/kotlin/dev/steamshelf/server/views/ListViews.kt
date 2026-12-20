@@ -219,6 +219,7 @@ private fun FlowContent.listCard(model: ListCardModel) {
                             placeholder = "Search your library to add…"
                             attributes["aria-label"] = "Search games to add to ${list.name}"
                             attributes["autocomplete"] = "off"
+                            noTextCorrection()
                             attributes["hx-get"] = "/lists/${list.id}/search"
                             attributes["hx-trigger"] = "input changed delay:250ms, search"
                             attributes["hx-sync"] = "this:replace"

@@ -64,12 +64,70 @@
     }
   }, true);
 
+  function focusMain() {
+    const main = $('#main');
+    if (!main) return;
+    if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+    main.focus({ preventScroll: true });
+  }
+
+  // ---- Screen-reader announcements ----
+  // ariaNotify() where the browser has it; otherwise the polite live region the layout renders on every page.
+
+  let announceTimer = 0;
+  function announce(message, delay = 150) {
+    if (!message) return;
+    if (typeof document.ariaNotify === 'function') {
+      clearTimeout(announceTimer);
+      // The delay lets a focus change be announced first instead of swallowing the message.
+      announceTimer = setTimeout(() => document.ariaNotify(message), delay);
+      return;
+    }
+    const region = document.getElementById('announcer');
+    if (!region) return;
+    clearTimeout(announceTimer);
+    // Emptying first makes a repeated message count as new.
+    region.textContent = '';
+    announceTimer = setTimeout(() => { region.textContent = message; }, delay);
+  }
+
   // ---- Toasts ----
 
-  function removeToast(el) {
+  // Where focus was before it entered the notifications region, so dismissing the last toast can return there.
+  let focusBeforeToasts = null;
+  document.addEventListener('focusin', (e) => {
+    const box = $('#toasts');
+    if (box?.contains(e.target) && e.relatedTarget instanceof HTMLElement && !box.contains(e.relatedTarget)) {
+      focusBeforeToasts = e.relatedTarget;
+    }
+  });
+
+  /** A toast that holds focus is going away: move focus to the next toast, else back to where it came from. */
+  function moveFocusOutOfToast(el) {
+    if (!el.contains(document.activeElement)) return;
+    const live = (node) => node instanceof HTMLElement && node !== el && !node.classList.contains('is-leaving');
+    let sibling = el.nextElementSibling;
+    while (sibling && !live(sibling)) sibling = sibling.nextElementSibling;
+    if (!sibling) {
+      sibling = el.previousElementSibling;
+      while (sibling && !live(sibling)) sibling = sibling.previousElementSibling;
+    }
+    const target = sibling?.querySelector('.toast-close')
+      || (focusBeforeToasts?.isConnected && !focusBeforeToasts.closest('[inert]') ? focusBeforeToasts : null);
+    target?.focus({ preventScroll: true });
+    if (!target || document.activeElement !== target) focusMain();
+  }
+
+  function removeToast(el, animate = true) {
     if (!el.isConnected || el.classList.contains('is-leaving')) return;
+    clearTimeout(el._toastTimer);
+    moveFocusOutOfToast(el);
+    if (!animate || reducedMotion()) {
+      el.remove();
+      return;
+    }
     el.classList.add('is-leaving');
-    setTimeout(() => el.remove(), reducedMotion() ? 0 : 180);
+    setTimeout(() => el.remove(), 180);
   }
 
   function toast(message, kind = 'info', action = null) {
@@ -78,7 +136,7 @@
     // Deduplicate identical active toasts (e.g. repeated transient network errors).
     if (!action) {
       const dup = Array.from(box.children).find((node) => node.dataset.msg === message && node.classList.contains(kind));
-      if (dup) dup.remove();
+      if (dup) removeToast(dup, false);
     }
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
@@ -89,15 +147,13 @@
     el.append(text);
     const controls = document.createElement('span');
     controls.className = 'toast-actions';
-    let timer = null;
     if (action) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'toast-action';
       btn.textContent = action.label;
       btn.addEventListener('click', () => {
-        clearTimeout(timer);
-        el.remove();
+        removeToast(el, false);
         action.onClick();
       });
       controls.append(btn);
@@ -107,14 +163,35 @@
     closeBtn.className = 'toast-close';
     closeBtn.setAttribute('aria-label', 'Dismiss notification');
     closeBtn.innerHTML = '<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>';
-    closeBtn.addEventListener('click', () => {
-      clearTimeout(timer);
-      removeToast(el);
-    });
+    closeBtn.addEventListener('click', () => removeToast(el));
     controls.append(closeBtn);
     el.append(controls);
+
+    // The timer never removes a toast that holds keyboard focus or the mouse pointer. Once both have left,
+    // it starts again with a short grace period.
+    let pointerInside = false;
+    const schedule = (ms) => {
+      clearTimeout(el._toastTimer);
+      el._toastTimer = setTimeout(() => {
+        if (pointerInside || el.contains(document.activeElement)) return;
+        removeToast(el);
+      }, ms);
+    };
+    el.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse') pointerInside = true;
+    });
+    el.addEventListener('pointerleave', () => {
+      pointerInside = false;
+      if (!el.contains(document.activeElement)) schedule(3000);
+    });
+    el.addEventListener('focusout', (e) => {
+      if (!pointerInside && !el.contains(e.relatedTarget)) schedule(3000);
+    });
+
     box.append(el);
-    timer = setTimeout(() => removeToast(el), kind === 'error' ? 8000 : action ? 6000 : 4500);
+    // Only the visible message is announced, never the button names.
+    announce(action ? `${message} Actions available.` : message);
+    schedule(kind === 'error' ? 8000 : action ? 6000 : 4500);
   }
 
   // ---- Top-layer dialog close animation (fallback for Firefox/Safari) ----
@@ -277,24 +354,34 @@
   document.body.addEventListener('htmx:timeout', onGameRequestError);
 
   // ---- Filters sheet (small screens) ----
+  // Below 1024px the filters panel is a modal bottom sheet; above it, a sidebar. While the sheet is open,
+  // everything else on the page is inert, so focus can't leave it and no hand-made focus trap is needed.
 
   let filtersTrigger = null;
+  let sheetInerted = [];
+  const sidebarMedia = window.matchMedia?.('(min-width: 1024px)');
+  const filtersOpen = () => document.body.classList.contains('filters-open');
 
-  function focusableIn(root) {
-    return Array.from(root.querySelectorAll(
-      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )).filter((el) => el.offsetParent !== null);
-  }
-
-  function setSheetBackgroundInert(inert) {
-    ['.topbar', '.toolbar', '#results', '#back-to-top'].forEach((sel) => {
-      const el = $(sel);
-      if (el) el.inert = inert;
-    });
+  function setSheetBackgroundInert(on) {
+    sheetInerted.forEach((el) => { el.inert = false; });
+    sheetInerted = [];
+    const panel = $('#filters');
+    if (!on || !panel) return;
+    // The backdrop must still take the tap that closes the sheet, and notifications stay reachable.
+    const keep = new Set([$('.sheet-backdrop'), $('#toasts'), $('#announcer')?.parentElement]);
+    for (let node = panel; node.parentElement && node !== document.body; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling === node || keep.has(sibling) || !(sibling instanceof HTMLElement) || sibling.inert) continue;
+        sibling.inert = true;
+        sheetInerted.push(sibling);
+      }
+    }
   }
 
   function setFiltersOpen(open) {
     const panel = $('#filters');
+    if (open === filtersOpen()) return;
+    if (open && sidebarMedia?.matches) return;
     document.body.classList.toggle('filters-open', open);
     document.querySelectorAll('[data-filters-open]').forEach((b) => b.setAttribute('aria-expanded', String(open)));
     if (panel) {
@@ -308,34 +395,20 @@
     }
     setSheetBackgroundInert(open);
     if (open) {
-      $('#filters .filters-head button')?.focus();
-    } else if (filtersTrigger?.isConnected) {
-      filtersTrigger.focus();
+      $('#filters .filters-head button')?.focus({ preventScroll: true });
+    } else {
+      if (filtersTrigger?.isConnected) filtersTrigger.focus();
       filtersTrigger = null;
     }
   }
 
-  document.addEventListener('keydown', (e) => {
-    if (!document.body.classList.contains('filters-open')) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      setFiltersOpen(false);
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    const panel = $('#filters');
-    if (!panel) return;
-    const focusables = focusableIn(panel);
-    if (focusables.length === 0) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+  // Widening the window turns the sheet into the sidebar, which is never modal.
+  sidebarMedia?.addEventListener?.('change', (e) => {
+    if (e.matches) setFiltersOpen(false);
+  });
+  // htmx replaces #results (and other parts) while the sheet is open: make the new elements inert too.
+  document.body.addEventListener('htmx:afterSettle', () => {
+    if (filtersOpen()) setSheetBackgroundInert(true);
   });
 
   async function copyText(text) {
@@ -457,19 +530,32 @@
   }, true);
 
   // Fallback for browsers without <dialog closedby="any"> support (e.g. Safari).
+  // Both the press and the release must land outside the dialog, so a text selection that starts in the
+  // search box and ends on the backdrop doesn't close it. Test the pointer position, not the target: the
+  // <dialog> is also the target for its own padding and the gaps between its children.
   if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
-    document.addEventListener('click', (e) => {
-      if (e.target instanceof HTMLDialogElement && e.target.open) {
-        const r = e.target.getBoundingClientRect();
-        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-        if (!inside) closeDialog(e.target);
-      }
+    const outside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = null;
+    document.addEventListener('pointerdown', (e) => {
+      const dialog = e.target;
+      pressedOutside = dialog instanceof HTMLDialogElement && dialog.open && dialog.matches('[closedby="any"]') && outside(e, dialog)
+        ? dialog
+        : null;
+    });
+    document.addEventListener('pointerup', (e) => {
+      const dialog = pressedOutside;
+      pressedOutside = null;
+      if (dialog?.open && outside(e, dialog)) closeDialog(dialog);
     });
   }
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (document.body.classList.contains('filters-open')) {
+      if (filtersOpen()) {
+        e.preventDefault();
         setFiltersOpen(false);
         return;
       }
@@ -743,182 +829,208 @@
     if (list && listItems(list).length > 1) e.preventDefault();
   });
 
-  function clearItemSettle(item) {
-    if (item._ssSettleTimer) {
-      clearTimeout(item._ssSettleTimer);
-      item._ssSettleTimer = 0;
-    }
-    item.style.transition = '';
-    item.style.transform = '';
-    item.classList.remove('dragging');
+  const itemName = (item) => item.querySelector('.list-game-name')?.textContent.trim() || 'Game';
+
+  function announceListPosition(list, item) {
+    const items = listItems(list);
+    announce(`${itemName(item)} moved to position ${items.indexOf(item) + 1} of ${items.length}.`, 500);
   }
 
+  /** Moves the existing node, so focus and other state survive; moveBefore() keeps even more where supported. */
+  function moveListItem(list, item, reference) {
+    const focused = item.contains(document.activeElement) ? document.activeElement : null;
+    let moved = false;
+    if ('moveBefore' in Element.prototype) {
+      try {
+        list.moveBefore(item, reference);
+        moved = true;
+      } catch {
+        // Fall back to a plain move below.
+      }
+    }
+    if (!moved) {
+      if (reference) reference.before(item);
+      else list.append(item);
+    }
+    if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
+  }
+
+  /**
+   * Where the dragged card would land, from layout midpoints (offsetTop ignores the in-flight translate):
+   * before the first other card whose middle is below the pointer, or at the end (null).
+   */
+  function dropReference(list, item, clientY) {
+    const rect = list.getBoundingClientRect();
+    const y = Math.max(0, Math.min(list.scrollHeight, clientY - rect.top - list.clientTop + list.scrollTop));
+    for (const el of listItems(list)) {
+      if (el !== item && el.offsetTop + el.offsetHeight / 2 > y) return el;
+    }
+    return null;
+  }
+
+  function nextListItem(item) {
+    let next = item.nextElementSibling;
+    while (next && !next.classList.contains('custom-list-item')) next = next.nextElementSibling;
+    return next;
+  }
+
+  function clearDropMarker(list) {
+    delete list.dataset.drop;
+    ['--drop-x', '--drop-y', '--drop-w'].forEach((prop) => list.style.removeProperty(prop));
+  }
+
+  /** Draws the drop marker in the gap where the card would land; dropping it in its own slot shows none. */
+  function updateDropMarker(drag) {
+    const { list, item } = drag;
+    const reference = dropReference(list, item, drag.clientY);
+    if (reference === nextListItem(item)) {
+      drag.dropReference = undefined;
+      clearDropMarker(list);
+      return;
+    }
+    drag.dropReference = reference;
+    const others = listItems(list).filter((el) => el !== item);
+    const above = (reference ? others[others.indexOf(reference) - 1] : others.at(-1))?.getBoundingClientRect();
+    const below = reference?.getBoundingClientRect();
+    const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
+    const y = above && below ? (above.bottom + below.top) / 2 : below ? below.top - gap / 2 : above.bottom + gap / 2;
+    const rect = list.getBoundingClientRect();
+    list.style.setProperty('--drop-x', `${rect.left}px`);
+    list.style.setProperty('--drop-y', `${y}px`);
+    list.style.setProperty('--drop-w', `${rect.width}px`);
+    list.dataset.drop = '';
+  }
+
+  /** The lifted card follows the pointer; the other cards stay put until it's released. */
   function updateDragPosition() {
-    if (!activeDrag || !activeDrag.active) return;
-    const { list, item, clientY, grabOffset, itemHeight } = activeDrag;
+    const drag = activeDrag;
+    if (!drag?.active) return;
+    const { list, item, clientY, grabOffset, itemHeight } = drag;
     const listTop = list.getBoundingClientRect().top;
     const minTop = listTop - 24;
     const maxTop = listTop + list.offsetHeight - itemHeight + 24;
     const desiredTop = Math.max(minTop, Math.min(maxTop, clientY - grabOffset));
-    const visualBottom = desiredTop + itemHeight;
-
-    let moved = false;
-    let beforeTops = null;
-    const recordBefore = () => {
-      if (beforeTops) return;
-      beforeTops = new Map();
-      for (const el of listItems(list)) {
-        if (el !== item) beforeTops.set(el, el.getBoundingClientRect().top);
-      }
-    };
-
-    while (true) {
-      const prev = item.previousElementSibling;
-      if (prev?.classList.contains('custom-list-item')) {
-        const prevCenter = listTop + prev.offsetTop + prev.offsetHeight / 2;
-        if (desiredTop < prevCenter) {
-          recordBefore();
-          list.insertBefore(item, prev);
-          moved = true;
-          continue;
-        }
-      }
-      const next = item.nextElementSibling;
-      if (next?.classList.contains('custom-list-item')) {
-        const nextCenter = listTop + next.offsetTop + next.offsetHeight / 2;
-        if (visualBottom > nextCenter) {
-          recordBefore();
-          list.insertBefore(item, next.nextElementSibling);
-          moved = true;
-          continue;
-        }
-      }
-      break;
-    }
-
-    if (moved) {
-      if (!reducedMotion() && beforeTops) {
-        const newListTop = list.getBoundingClientRect().top;
-        const toAnimate = [];
-        for (const [el, oldTop] of beforeTops) {
-          const dy = oldTop - (newListTop + el.offsetTop);
-          if (Math.abs(dy) > 0.5) {
-            el.style.transition = 'none';
-            el.style.transform = `translate3d(0, ${dy}px, 0)`;
-            toAnimate.push(el);
-          }
-        }
-        if (toAnimate.length > 0) {
-          void list.offsetHeight;
-          for (const el of toAnimate) {
-            el.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)';
-            el.style.transform = '';
-          }
-        }
-      }
-      syncListMetadata(list);
-    }
-
-    const naturalTop = list.getBoundingClientRect().top + item.offsetTop;
-    item.style.transform = `translate3d(0, ${desiredTop - naturalTop}px, 0)`;
+    item.style.translate = `0 ${desiredTop - (listTop + item.offsetTop)}px`;
+    updateDropMarker(drag);
   }
 
-  function autoScrollTick() {
-    if (!activeDrag || !activeDrag.active) return;
+  // Scroll the page while the pointer is near the top or bottom edge, faster the deeper it goes; speed is in
+  // pixels per second so it doesn't depend on the display's frame rate.
+  function autoScrollTick(time) {
+    const drag = activeDrag;
+    if (!drag?.active) return;
+    const elapsed = drag.lastFrame ? Math.min(64, time - drag.lastFrame) : 16;
+    drag.lastFrame = time;
     const topZone = 112;
     const bottomZone = window.innerHeight - 64;
-    const rect = activeDrag.list.getBoundingClientRect();
-    let delta = 0;
-    if (activeDrag.clientY < topZone && rect.top < topZone) {
-      delta = -Math.ceil(((topZone - activeDrag.clientY) / topZone) * 14);
-    } else if (activeDrag.clientY > bottomZone && rect.bottom > bottomZone) {
-      delta = Math.ceil(((activeDrag.clientY - bottomZone) / 64) * 14);
+    const rect = drag.list.getBoundingClientRect();
+    let speed = 0;
+    if (drag.clientY < topZone && rect.top < topZone) {
+      speed = -Math.min(1, (topZone - drag.clientY) / topZone) * 840;
+    } else if (drag.clientY > bottomZone && rect.bottom > bottomZone) {
+      speed = Math.min(1.5, (drag.clientY - bottomZone) / 64) * 840;
     }
-    if (delta !== 0) {
-      const before = window.scrollY;
-      window.scrollBy(0, delta);
-      if (window.scrollY !== before) updateDragPosition();
-    }
-    activeDrag.rafId = requestAnimationFrame(autoScrollTick);
+    const delta = Math.round((speed * elapsed) / 1000);
+    if (delta !== 0) window.scrollBy(0, delta); // the scroll listener re-runs the drop-spot detection
+    drag.rafId = requestAnimationFrame(autoScrollTick);
+  }
+
+  function onDragScroll() {
+    updateDragPosition();
   }
 
   function activateDrag() {
-    if (!activeDrag || activeDrag.active) return;
-    activeDrag.active = true;
-    const { list, item } = activeDrag;
-    listItems(list).forEach((el) => {
-      if (el._ssSettleTimer) {
-        clearTimeout(el._ssSettleTimer);
-        el._ssSettleTimer = 0;
-      }
-      el.style.transition = '';
-      el.style.transform = '';
-      el.classList.remove('dragging');
-    });
-    const listTop = list.getBoundingClientRect().top;
-    activeDrag.grabOffset = activeDrag.startY - (listTop + item.offsetTop);
-    activeDrag.itemHeight = item.offsetHeight;
+    const drag = activeDrag;
+    if (!drag || drag.active) return;
+    drag.active = true;
+    const { list, item } = drag;
+    // A card released a moment ago may still be settling: finish that first so measurements are final.
+    listItems(list).forEach((el) => el.getAnimations().forEach((a) => a.finish()));
+    drag.grabOffset = drag.startY - (list.getBoundingClientRect().top + item.offsetTop);
+    drag.itemHeight = item.offsetHeight;
+    try {
+      drag.captureEl.setPointerCapture(drag.pointerId);
+    } catch {
+      // The pointer is already gone; the window listeners still end the drag.
+    }
     list.classList.add('is-dragging-list');
     item.classList.add('dragging');
     document.body.classList.add('is-dragging');
-    activeDrag.rafId = requestAnimationFrame(autoScrollTick);
+    window.addEventListener('scroll', onDragScroll, { passive: true });
+    drag.rafId = requestAnimationFrame(autoScrollTick);
   }
 
   function detachDragListeners() {
     window.removeEventListener('pointermove', onDragMove);
     window.removeEventListener('pointerup', onDragUp);
     window.removeEventListener('pointercancel', onDragCancel);
+    window.removeEventListener('lostpointercapture', onDragLostCapture);
     window.removeEventListener('keydown', onDragKeyDown);
     window.removeEventListener('blur', onDragCancel);
+    window.removeEventListener('scroll', onDragScroll);
   }
 
   function finishDrag(cancelled) {
-    if (!activeDrag) return;
     const drag = activeDrag;
+    if (!drag) return;
     activeDrag = null;
     detachDragListeners();
     if (drag.rafId) cancelAnimationFrame(drag.rafId);
-
+    if (drag.captureEl.hasPointerCapture?.(drag.pointerId)) drag.captureEl.releasePointerCapture(drag.pointerId);
     if (!drag.active) return;
-    suppressClickItem = drag.item;
+
+    const { list, item } = drag;
+    // Swallow the click that ends the drag anywhere in the list: the lifted card ignores the pointer, so it
+    // could otherwise land on the link of the card underneath.
+    suppressClickItem = list;
     setTimeout(() => {
-      if (suppressClickItem === drag.item) suppressClickItem = null;
+      if (suppressClickItem === list) suppressClickItem = null;
     }, 0);
     document.body.classList.remove('is-dragging');
-    drag.list.classList.remove('is-dragging-list');
+    list.classList.remove('is-dragging-list');
+    clearDropMarker(list);
 
-    if (cancelled || !drag.list.isConnected) {
-      listItems(drag.list).forEach((el) => {
-        el.style.transition = '';
-        el.style.transform = '';
-      });
-      drag.item.classList.remove('dragging');
-      if (drag.list.isConnected) {
-        drag.initialNodes.forEach((node) => drag.list.append(node));
-        syncListMetadata(drag.list);
-      }
+    if (!list.isConnected) {
+      item.style.translate = '';
+      item.classList.remove('dragging');
       return;
     }
 
-    const item = drag.item;
-    if (!reducedMotion()) {
-      item.style.transition = 'transform 150ms cubic-bezier(0.2, 0, 0, 1)';
-      item.style.transform = '';
-      const cleanup = () => {
-        if (activeDrag?.item === item) return;
-        clearItemSettle(item);
-      };
-      item.addEventListener('transitionend', cleanup, { once: true });
-      item._ssSettleTimer = setTimeout(cleanup, 200);
-    } else {
-      clearItemSettle(item);
+    // Move once, on release, then animate every card from where it was on screen (FLIP).
+    const move = !cancelled && drag.dropReference !== undefined;
+    const scrollBefore = window.scrollY;
+    const before = new Map(listItems(list).map((el) => [el, el.getBoundingClientRect().top]));
+    item.style.translate = '';
+    if (move) {
+      moveListItem(list, item, drag.dropReference);
+      syncListMetadata(list);
+      item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
-    syncListMetadata(drag.list);
-    const newOrder = listOrder(drag.list);
-    if (newOrder.join(',') !== drag.initialOrder.join(',')) {
-      persistListOrder(drag.list, newOrder, drag.initialOrder);
+    const settled = [];
+    if (!reducedMotion()) {
+      for (const [el, oldTop] of before) {
+        const dy = oldTop + scrollBefore - (el.getBoundingClientRect().top + window.scrollY);
+        if (Math.abs(dy) < 0.5) continue;
+        const animation = el.animate(
+          { translate: [`0 ${dy}px`, '0 0'] },
+          { duration: el === item ? 180 : 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+        );
+        if (el === item) settled.push(animation.finished.catch(() => {}));
+      }
     }
+    // Keep the card raised until it has landed, unless it has been picked up again meanwhile.
+    Promise.all(settled).then(() => {
+      if (activeDrag?.item !== item) item.classList.remove('dragging');
+    });
+
+    if (cancelled) {
+      announce('Reorder cancelled.');
+      return;
+    }
+    if (!move) return;
+    announceListPosition(list, item);
+    persistListOrder(list, listOrder(list), drag.initialOrder);
   }
 
   function onDragMove(e) {
@@ -950,6 +1062,12 @@
     finishDrag(true);
   }
 
+  // Only a capture lost by our own element ends the drag: taking over the browser's implicit touch capture
+  // also fires lostpointercapture, on the element that was first pressed.
+  function onDragLostCapture(e) {
+    if (activeDrag?.active && e.pointerId === activeDrag.pointerId && e.target === activeDrag.captureEl) finishDrag(true);
+  }
+
   function onDragKeyDown(e) {
     if (e.key === 'Escape' && activeDrag) {
       e.preventDefault();
@@ -966,8 +1084,8 @@
     const list = item?.closest('.custom-list-games[data-reorder-url]');
     if (!item || !list || listItems(list).length < 2) return;
 
-    const fromHandle = Boolean(target.closest('.drag-handle'));
-    if (!fromHandle) {
+    const handle = target.closest('.drag-handle');
+    if (!handle) {
       if (e.pointerType !== 'mouse') return;
       if (target.closest('.list-item-actions, button, input, select, textarea')) return;
     } else {
@@ -977,28 +1095,66 @@
     activeDrag = {
       list,
       item,
+      captureEl: handle || item,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       clientY: e.clientY,
-      fromHandle,
+      fromHandle: Boolean(handle),
       active: false,
       grabOffset: 0,
       itemHeight: 0,
+      dropReference: undefined,
       initialOrder: listOrder(list),
-      initialNodes: listItems(list),
+      lastFrame: 0,
       rafId: 0,
     };
     window.addEventListener('pointermove', onDragMove, { passive: false });
     window.addEventListener('pointerup', onDragUp);
     window.addEventListener('pointercancel', onDragCancel);
+    window.addEventListener('lostpointercapture', onDragLostCapture);
     window.addEventListener('keydown', onDragKeyDown);
     window.addEventListener('blur', onDragCancel);
   });
 
+  // The Move up / Move down buttons post through htmx, which redraws #lists and drops focus. Put focus back
+  // on the same button of the moved game (or its other arrow at either end) and announce the new position.
+  let pendingListMove = null;
+  document.addEventListener('click', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('[data-move-dir]') : null;
+    const item = btn?.closest('.custom-list-item');
+    const list = item?.closest('.custom-list-games');
+    if (!btn || !item || !list || btn.disabled) return;
+    pendingListMove = {
+      listId: list.dataset.listId,
+      appId: item.dataset.appId,
+      dir: btn.dataset.moveDir,
+      from: listItems(list).indexOf(item),
+    };
+  });
+  const clearPendingListMove = () => { pendingListMove = null; };
+  document.body.addEventListener('htmx:responseError', clearPendingListMove);
+  document.body.addEventListener('htmx:sendError', clearPendingListMove);
+
+  function restoreListMoveFocus() {
+    const move = pendingListMove;
+    pendingListMove = null;
+    if (!move) return;
+    const list = document.querySelector(`.custom-list-games[data-list-id="${CSS.escape(move.listId)}"]`);
+    const item = list && listItems(list).find((el) => el.dataset.appId === move.appId);
+    if (!item) return;
+    const other = move.dir === 'up' ? 'down' : 'up';
+    const sameBtn = item.querySelector(`[data-move-dir="${move.dir}"]`);
+    const btn = sameBtn && !sameBtn.disabled ? sameBtn : item.querySelector(`[data-move-dir="${other}"]`);
+    item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    btn?.focus({ preventScroll: true });
+    if (listItems(list).indexOf(item) !== move.from) announceListPosition(list, item);
+  }
+
   document.body.addEventListener('htmx:afterSwap', (e) => {
     if (e.detail.target?.id === 'lists') {
       if (activeDrag && !activeDrag.list.isConnected) finishDrag(true);
+      restoreListMoveFocus();
     }
     const game = $('#game');
     if (game?.dataset.gameName) {

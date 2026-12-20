@@ -96,10 +96,19 @@ fun HTML.page(
             }
             content()
         }
+        // Notifications always go in this one named region. app.js announces each toast with ariaNotify(),
+        // or through the live region below where the browser doesn't have it.
         div("toasts") {
             id = "toasts"
-            attributes["role"] = "status"
-            attributes["aria-live"] = "polite"
+            attributes["role"] = "region"
+            attributes["aria-label"] = if (es) "Notificaciones" else "Notifications"
+        }
+        div("sr-only") {
+            p { +(if (es) "Avisos para lectores de pantalla" else "Screen reader announcements") }
+            div {
+                id = "announcer"
+                attributes["aria-live"] = "polite"
+            }
         }
     }
 }
