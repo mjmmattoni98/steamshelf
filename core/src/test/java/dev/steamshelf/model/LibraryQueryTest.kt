@@ -285,10 +285,10 @@ class LibraryQueryTest {
     }
 
     @Test
-    fun `ThemeMode parses known values case-insensitively and defaults to SYSTEM`() {
-        assertEquals(ThemeMode.SYSTEM, ThemeMode.parse(null))
-        assertEquals(ThemeMode.SYSTEM, ThemeMode.parse(""))
-        assertEquals(ThemeMode.SYSTEM, ThemeMode.parse("unknown"))
+    fun `ThemeMode parses known values case-insensitively and defaults to DARK`() {
+        assertEquals(ThemeMode.DARK, ThemeMode.parse(null))
+        assertEquals(ThemeMode.DARK, ThemeMode.parse(""))
+        assertEquals(ThemeMode.DARK, ThemeMode.parse("unknown"))
         assertEquals(ThemeMode.LIGHT, ThemeMode.parse("light"))
         assertEquals(ThemeMode.DARK, ThemeMode.parse("DARK"))
         assertEquals(ThemeMode.SYSTEM, ThemeMode.parse("System"))

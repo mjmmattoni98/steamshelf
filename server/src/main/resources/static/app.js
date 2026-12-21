@@ -37,7 +37,7 @@
   });
   const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-  const ART_CLASSES = ['art', 'header-art', 'list-art', 'match-art', 'rec-art', 'quick-rate-art'];
+  const ART_CLASSES = ['art', 'header-art', 'match-art', 'rec-art', 'quick-rate-art'];
 
   function showMissingArt(img) {
     const placeholder = document.createElement('div');
@@ -130,14 +130,12 @@
     setTimeout(() => el.remove(), 180);
   }
 
-  function toast(message, kind = 'info', action = null) {
+  function toast(message, kind = 'info') {
     const box = $('#toasts');
     if (!box || !message) return;
     // Deduplicate identical active toasts (e.g. repeated transient network errors).
-    if (!action) {
-      const dup = Array.from(box.children).find((node) => node.dataset.msg === message && node.classList.contains(kind));
-      if (dup) removeToast(dup, false);
-    }
+    const dup = Array.from(box.children).find((node) => node.dataset.msg === message && node.classList.contains(kind));
+    if (dup) removeToast(dup, false);
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
     el.dataset.msg = message;
@@ -147,17 +145,6 @@
     el.append(text);
     const controls = document.createElement('span');
     controls.className = 'toast-actions';
-    if (action) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'toast-action';
-      btn.textContent = action.label;
-      btn.addEventListener('click', () => {
-        removeToast(el, false);
-        action.onClick();
-      });
-      controls.append(btn);
-    }
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'toast-close';
@@ -190,8 +177,8 @@
 
     box.append(el);
     // Only the visible message is announced, never the button names.
-    announce(action ? `${message} Actions available.` : message);
-    schedule(kind === 'error' ? 8000 : action ? 6000 : 4500);
+    announce(message);
+    schedule(kind === 'error' ? 8000 : 4500);
   }
 
   // ---- Top-layer dialog close animation (fallback for Firefox/Safari) ----
@@ -236,10 +223,6 @@
 
   // Server responses can ask for a toast or to close the dialog through the HX-Trigger header.
   document.body.addEventListener('toast', (e) => toast(e.detail.value));
-  document.body.addEventListener('clear-search', () => {
-    const q = $('#q');
-    if (q) q.value = '';
-  });
   document.body.addEventListener('dialog-close', () => document.querySelectorAll('dialog[open]').forEach((d) => closeDialog(d)));
   // Let inline form validation responses (422) swap into the page instead of showing a generic error toast.
   document.body.addEventListener('htmx:beforeSwap', (e) => {
@@ -353,64 +336,6 @@
   document.body.addEventListener('htmx:sendError', onGameRequestError);
   document.body.addEventListener('htmx:timeout', onGameRequestError);
 
-  // ---- Filters sheet (small screens) ----
-  // Below 1024px the filters panel is a modal bottom sheet; above it, a sidebar. While the sheet is open,
-  // everything else on the page is inert, so focus can't leave it and no hand-made focus trap is needed.
-
-  let filtersTrigger = null;
-  let sheetInerted = [];
-  const sidebarMedia = window.matchMedia?.('(min-width: 1024px)');
-  const filtersOpen = () => document.body.classList.contains('filters-open');
-
-  function setSheetBackgroundInert(on) {
-    sheetInerted.forEach((el) => { el.inert = false; });
-    sheetInerted = [];
-    const panel = $('#filters');
-    if (!on || !panel) return;
-    // The backdrop must still take the tap that closes the sheet, and notifications stay reachable.
-    const keep = new Set([$('.sheet-backdrop'), $('#toasts'), $('#announcer')?.parentElement]);
-    for (let node = panel; node.parentElement && node !== document.body; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        if (sibling === node || keep.has(sibling) || !(sibling instanceof HTMLElement) || sibling.inert) continue;
-        sibling.inert = true;
-        sheetInerted.push(sibling);
-      }
-    }
-  }
-
-  function setFiltersOpen(open) {
-    const panel = $('#filters');
-    if (open === filtersOpen()) return;
-    if (open && sidebarMedia?.matches) return;
-    document.body.classList.toggle('filters-open', open);
-    document.querySelectorAll('[data-filters-open]').forEach((b) => b.setAttribute('aria-expanded', String(open)));
-    if (panel) {
-      if (open) {
-        panel.setAttribute('role', 'dialog');
-        panel.setAttribute('aria-modal', 'true');
-      } else {
-        panel.removeAttribute('role');
-        panel.removeAttribute('aria-modal');
-      }
-    }
-    setSheetBackgroundInert(open);
-    if (open) {
-      $('#filters .filters-head button')?.focus({ preventScroll: true });
-    } else {
-      if (filtersTrigger?.isConnected) filtersTrigger.focus();
-      filtersTrigger = null;
-    }
-  }
-
-  // Widening the window turns the sheet into the sidebar, which is never modal.
-  sidebarMedia?.addEventListener?.('change', (e) => {
-    if (e.matches) setFiltersOpen(false);
-  });
-  // htmx replaces #results (and other parts) while the sheet is open: make the new elements inert too.
-  document.body.addEventListener('htmx:afterSettle', () => {
-    if (filtersOpen()) setSheetBackgroundInert(true);
-  });
-
   async function copyText(text) {
     if (navigator.clipboard?.writeText) {
       try {
@@ -436,34 +361,11 @@
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
 
-    const hideBtn = target.closest('[data-game-hide]');
-    if (hideBtn) {
-      e.preventDefault();
-      handleGameHide(hideBtn);
-      return;
-    }
-
-    const openBtn = target.closest('[data-filters-open]');
-    if (openBtn) {
-      filtersTrigger = openBtn;
-      setFiltersOpen(true);
-    } else if (target.closest('[data-filters-close]')) {
-      setFiltersOpen(false);
-    }
-
     const copyBtn = target.closest('[data-copy]');
     if (copyBtn) {
       copyText(copyBtn.dataset.copy).then((ok) => {
         toast(ok ? 'Copied to clipboard.' : 'Could not copy to clipboard.', ok ? 'info' : 'error');
       });
-    }
-
-    const more = target.closest('[data-tags-more]');
-    if (more) {
-      const list = $('#tag-list');
-      const collapsed = list.classList.toggle('collapsed');
-      more.textContent = collapsed ? more.dataset.more : more.dataset.less;
-      more.setAttribute('aria-expanded', String(!collapsed));
     }
 
     const opener = target.closest('[data-dialog-open]');
@@ -491,30 +393,12 @@
     }
     if (target.closest('[data-dialog-close]')) closeDialog(target.closest('dialog'));
 
-    const toTop = target.closest('[data-back-to-top]');
-    if (toTop) {
-      window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
-      const main = $('#main');
-      if (main) {
-        if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
-        main.focus({ preventScroll: true });
-      }
-    }
-
-    // "Library" goes back in history when we came from it, so the list keeps its filters and scroll position.
-    const mediaBack = target.closest('a[data-media-back]');
-    if (mediaBack && document.referrer && history.length > 1) {
-      const from = new URL(document.referrer);
-      if (from.origin === location.origin && from.pathname === '/media' && !from.searchParams.has('key')) {
-        e.preventDefault();
-        history.back();
-        return;
-      }
-    }
+    // A back link goes back in history when we came from where it points, so that page keeps its filters and
+    // scroll position.
     const back = target.closest('a[data-back]');
-    if (back && document.referrer) {
+    if (back && document.referrer && history.length > 1) {
       const from = new URL(document.referrer);
-      if (from.origin === location.origin && from.pathname === '/' && history.length > 1) {
+      if (from.origin === location.origin && from.pathname === new URL(back.href).pathname) {
         e.preventDefault();
         history.back();
       }
@@ -552,610 +436,31 @@
     });
   }
 
+  // The Library search box: "/" jumps to it, as on many sites; Escape clears it, then leaves it.
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (filtersOpen()) {
-        e.preventDefault();
-        setFiltersOpen(false);
-        return;
+    const q = $('#shelf-q');
+    if (e.key === 'Escape' && q instanceof HTMLInputElement && document.activeElement === q) {
+      if (q.value.length > 0) {
+        q.value = '';
+        q.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        q.blur();
       }
-      const q = $('#q');
-      if (document.activeElement === q && q instanceof HTMLInputElement) {
-        if (q.value.length > 0) {
-          q.value = '';
-          q.dispatchEvent(new Event('input', { bubbles: true }));
-        } else {
-          q.blur();
-        }
-        return;
-      }
+      return;
     }
-    // "/" jumps to the search box, as on many sites.
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (document.querySelector('dialog[open]')) return;
       const active = document.activeElement;
       const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
-      const search = $('#q');
-      if (!typing && search) {
+      if (!typing && q) {
         e.preventDefault();
-        search.focus();
-        search.select();
+        q.focus();
+        q.select();
       }
     }
   });
 
-  // Tag search inside the filters: hides tags that don't match (client-side; nothing is submitted).
-  document.addEventListener('input', (e) => {
-    if (!(e.target instanceof HTMLInputElement) || e.target.id !== 'tag-search') return;
-    const list = $('#tag-list');
-    if (!list) return;
-    const needle = e.target.value.trim().toLowerCase();
-    list.classList.toggle('searching', needle.length > 0);
-    list.querySelectorAll('.chip').forEach((chip) => {
-      chip.classList.toggle('no-match', needle.length > 0 && !chip.dataset.name.includes(needle));
-    });
-  });
-
-  // A bare "/" opens the saved view; record which one it was, so Back returns to it rather than to
-  // whatever the saved view is by then.
-  const library = $('#library');
-  if (library?.dataset.url && location.pathname === '/' && !location.search) {
-    history.replaceState(history.state, '', library.dataset.url);
-  }
-
-  // ---- Quick hide / unhide in main library view ----
-
-  async function postGameStatus(appId, status) {
-    const res = await fetch(`/library/games/${encodeURIComponent(appId)}/status${location.search}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'application/json',
-        'HX-Request': 'true',
-      },
-      body: new URLSearchParams({ status: status || '' }),
-    });
-    if (res.status === 401) {
-      location.assign(res.headers.get('HX-Redirect') || '/login');
-      return null;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  }
-
-  function refreshLibraryResults() {
-    if (!$('#library')) return;
-    htmx.ajax('GET', location.pathname + location.search, {
-      target: '#results', select: '#results', swap: 'outerHTML',
-      headers: { 'X-SteamShelf-Refresh': '1' },
-    });
-  }
-
-  function decrementMoreOffset(list) {
-    const more = list?.querySelector('li.more[hx-get]');
-    if (!more) return;
-    const raw = more.getAttribute('hx-get');
-    if (!raw) return;
-    const url = new URL(raw, location.origin);
-    const offset = Number(url.searchParams.get('offset'));
-    if (!Number.isFinite(offset)) return;
-    url.searchParams.set('offset', String(Math.max(0, offset - 1)));
-    more.setAttribute('hx-get', url.pathname + url.search);
-    if (window.htmx?.process) htmx.process(more);
-  }
-
-  function updateCardHiddenState(btn, nowHidden, name) {
-    btn.disabled = false;
-    btn.dataset.hidden = String(nowHidden);
-    btn.title = nowHidden ? 'Unhide game' : 'Hide from library';
-    btn.setAttribute('aria-label', nowHidden ? `Unhide ${name}` : `Hide ${name} from library`);
-    const use = btn.querySelector('use');
-    if (use) use.setAttribute('href', nowHidden ? '#i-eye' : '#i-eye-off');
-
-    const card = btn.closest('.game-row, .game-cell');
-    const pills = card?.querySelector('.pills');
-    if (!pills) return;
-    pills.querySelectorAll('.status-pill').forEach((el) => el.remove());
-    if (nowHidden) {
-      const pill = document.createElement('span');
-      pill.className = 'pill muted status-pill';
-      pill.innerHTML = '<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye-off"/></svg><span>Hidden</span>';
-      const sourcePills = pills.querySelectorAll('.source-pill');
-      const lastSourcePill = sourcePills[sourcePills.length - 1];
-      pills.insertBefore(pill, lastSourcePill ? lastSourcePill.nextSibling : pills.firstChild);
-    }
-  }
-
-  async function handleGameHide(btn) {
-    if (btn.disabled) return;
-    const appId = btn.dataset.appId;
-    if (!appId) return;
-    const name = btn.dataset.gameName || 'Game';
-    const currentlyHidden = btn.dataset.hidden === 'true';
-    const nextStatus = currentlyHidden ? '' : 'hidden';
-    btn.disabled = true;
-
-    try {
-      const data = await postGameStatus(appId, nextStatus);
-      if (!data) return;
-
-      const stats = $('#results .stats');
-      if (stats) stats.textContent = data.statsLine;
-      const sheetCount = $('#sheet-count');
-      if (sheetCount) sheetCount.textContent = data.sheetCount;
-      const reviewChip = $('#results button[name="toggle"][value="hltb_review"] span');
-      if (reviewChip) {
-        reviewChip.textContent = data.reviewCount > 0
-          ? `Check HLTB matches · ${data.reviewCount}`
-          : 'Check HLTB matches';
-      }
-
-      if (!data.stillVisible) {
-        const li = btn.closest('li');
-        const ul = li?.closest('ul.games');
-        li?.remove();
-        decrementMoreOffset(ul);
-        const remaining = ul?.querySelectorAll('li:not(.more)').length ?? 0;
-        const more = ul?.querySelector('li.more');
-        if (data.itemCount === 0 || (remaining === 0 && !more)) {
-          refreshLibraryResults();
-        } else if (remaining === 0 && more && window.htmx?.trigger) {
-          htmx.trigger(more, 'revealed');
-        }
-      } else {
-        updateCardHiddenState(btn, data.status === 'hidden', name);
-      }
-
-      const prevStatus = data.previousStatus || '';
-      toast(
-        currentlyHidden ? `Shown "${name}".` : `Hidden "${name}".`,
-        'info',
-        {
-          label: 'Undo',
-          onClick: async () => {
-            try {
-              const undone = await postGameStatus(appId, prevStatus);
-              if (!undone) return;
-              refreshLibraryResults();
-              toast(currentlyHidden ? `Hidden "${name}".` : `Restored "${name}".`);
-            } catch {
-              toast("Couldn't undo that change.", 'error');
-            }
-          },
-        },
-      );
-    } catch {
-      btn.disabled = false;
-      toast("Couldn't update game status. Check your connection.", 'error');
-    }
-  }
-
-  // ---- Custom lists drag-and-drop reordering ----
-
-  const listItems = (list) => Array.from(list.children).filter((el) => el.classList.contains('custom-list-item'));
-  const listOrder = (list) => listItems(list).map((el) => el.dataset.appId);
-
-  function syncListMetadata(list) {
-    const items = listItems(list);
-    items.forEach((el, index) => {
-      const badge = el.querySelector('.list-rank');
-      if (badge) {
-        badge.textContent = String(index + 1);
-        badge.classList.toggle('top', index === 0);
-      }
-      const up = el.querySelector('[data-move-dir="up"]');
-      if (up) up.disabled = index === 0;
-      const down = el.querySelector('[data-move-dir="down"]');
-      if (down) down.disabled = index === items.length - 1;
-    });
-  }
-
-  function applyOrderToList(list, order) {
-    const byId = new Map(listItems(list).map((el) => [el.dataset.appId, el]));
-    order.forEach((id) => {
-      const node = byId.get(id);
-      if (node) list.append(node);
-    });
-    syncListMetadata(list);
-  }
-
-  const listSaves = new Map();
-
-  function persistListOrder(list, newOrder, previousOrder) {
-    const listId = list.dataset.listId || list.dataset.reorderUrl;
-    const url = list.dataset.reorderUrl;
-    if (!listId || !url) return;
-
-    let state = listSaves.get(listId);
-    if (!state) {
-      state = { inFlight: false, pending: null, confirmedOrder: previousOrder, list, url };
-      listSaves.set(listId, state);
-    }
-    state.list = list;
-    state.url = url;
-    state.pending = newOrder;
-    if (state.inFlight) return;
-
-    (async () => {
-      state.inFlight = true;
-      try {
-        while (state.pending) {
-          const order = state.pending;
-          state.pending = null;
-          const res = await fetch(state.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'HX-Request': 'true',
-              'X-SteamShelf-Reorder': '1',
-            },
-            body: new URLSearchParams({ appIds: order.join(',') }),
-          });
-          if (res.status === 401) {
-            location.assign(res.headers.get('HX-Redirect') || '/login');
-            return;
-          }
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          state.confirmedOrder = order;
-        }
-      } catch {
-        state.pending = null;
-        if (state.list.isConnected && activeDrag?.list !== state.list) {
-          applyOrderToList(state.list, state.confirmedOrder);
-        }
-        toast("Couldn't save the new list order.", 'error');
-      } finally {
-        state.inFlight = false;
-        if (!state.pending) listSaves.delete(listId);
-      }
-    })();
-  }
-
-  let activeDrag = null;
-  let suppressClickItem = null;
-
-  document.addEventListener('click', (e) => {
-    if (suppressClickItem && e.target instanceof Element && suppressClickItem.contains(e.target)) {
-      e.preventDefault();
-      e.stopPropagation();
-      suppressClickItem = null;
-    }
-  }, true);
-
-  // Prevent native link/image ghost-drag inside reorderable custom lists.
-  document.addEventListener('dragstart', (e) => {
-    const target = e.target instanceof Element ? e.target : null;
-    const list = target?.closest('.custom-list-games[data-reorder-url]');
-    if (list && listItems(list).length > 1) e.preventDefault();
-  });
-
-  const itemName = (item) => item.querySelector('.list-game-name')?.textContent.trim() || 'Game';
-
-  function announceListPosition(list, item) {
-    const items = listItems(list);
-    announce(`${itemName(item)} moved to position ${items.indexOf(item) + 1} of ${items.length}.`, 500);
-  }
-
-  /** Moves the existing node, so focus and other state survive; moveBefore() keeps even more where supported. */
-  function moveListItem(list, item, reference) {
-    const focused = item.contains(document.activeElement) ? document.activeElement : null;
-    let moved = false;
-    if ('moveBefore' in Element.prototype) {
-      try {
-        list.moveBefore(item, reference);
-        moved = true;
-      } catch {
-        // Fall back to a plain move below.
-      }
-    }
-    if (!moved) {
-      if (reference) reference.before(item);
-      else list.append(item);
-    }
-    if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
-  }
-
-  /**
-   * Where the dragged card would land, from layout midpoints (offsetTop ignores the in-flight translate):
-   * before the first other card whose middle is below the pointer, or at the end (null).
-   */
-  function dropReference(list, item, clientY) {
-    const rect = list.getBoundingClientRect();
-    const y = Math.max(0, Math.min(list.scrollHeight, clientY - rect.top - list.clientTop + list.scrollTop));
-    for (const el of listItems(list)) {
-      if (el !== item && el.offsetTop + el.offsetHeight / 2 > y) return el;
-    }
-    return null;
-  }
-
-  function nextListItem(item) {
-    let next = item.nextElementSibling;
-    while (next && !next.classList.contains('custom-list-item')) next = next.nextElementSibling;
-    return next;
-  }
-
-  function clearDropMarker(list) {
-    delete list.dataset.drop;
-    ['--drop-x', '--drop-y', '--drop-w'].forEach((prop) => list.style.removeProperty(prop));
-  }
-
-  /** Draws the drop marker in the gap where the card would land; dropping it in its own slot shows none. */
-  function updateDropMarker(drag) {
-    const { list, item } = drag;
-    const reference = dropReference(list, item, drag.clientY);
-    if (reference === nextListItem(item)) {
-      drag.dropReference = undefined;
-      clearDropMarker(list);
-      return;
-    }
-    drag.dropReference = reference;
-    const others = listItems(list).filter((el) => el !== item);
-    const above = (reference ? others[others.indexOf(reference) - 1] : others.at(-1))?.getBoundingClientRect();
-    const below = reference?.getBoundingClientRect();
-    const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
-    const y = above && below ? (above.bottom + below.top) / 2 : below ? below.top - gap / 2 : above.bottom + gap / 2;
-    const rect = list.getBoundingClientRect();
-    list.style.setProperty('--drop-x', `${rect.left}px`);
-    list.style.setProperty('--drop-y', `${y}px`);
-    list.style.setProperty('--drop-w', `${rect.width}px`);
-    list.dataset.drop = '';
-  }
-
-  /** The lifted card follows the pointer; the other cards stay put until it's released. */
-  function updateDragPosition() {
-    const drag = activeDrag;
-    if (!drag?.active) return;
-    const { list, item, clientY, grabOffset, itemHeight } = drag;
-    const listTop = list.getBoundingClientRect().top;
-    const minTop = listTop - 24;
-    const maxTop = listTop + list.offsetHeight - itemHeight + 24;
-    const desiredTop = Math.max(minTop, Math.min(maxTop, clientY - grabOffset));
-    item.style.translate = `0 ${desiredTop - (listTop + item.offsetTop)}px`;
-    updateDropMarker(drag);
-  }
-
-  // Scroll the page while the pointer is near the top or bottom edge, faster the deeper it goes; speed is in
-  // pixels per second so it doesn't depend on the display's frame rate.
-  function autoScrollTick(time) {
-    const drag = activeDrag;
-    if (!drag?.active) return;
-    const elapsed = drag.lastFrame ? Math.min(64, time - drag.lastFrame) : 16;
-    drag.lastFrame = time;
-    const topZone = 112;
-    const bottomZone = window.innerHeight - 64;
-    const rect = drag.list.getBoundingClientRect();
-    let speed = 0;
-    if (drag.clientY < topZone && rect.top < topZone) {
-      speed = -Math.min(1, (topZone - drag.clientY) / topZone) * 840;
-    } else if (drag.clientY > bottomZone && rect.bottom > bottomZone) {
-      speed = Math.min(1.5, (drag.clientY - bottomZone) / 64) * 840;
-    }
-    const delta = Math.round((speed * elapsed) / 1000);
-    if (delta !== 0) window.scrollBy(0, delta); // the scroll listener re-runs the drop-spot detection
-    drag.rafId = requestAnimationFrame(autoScrollTick);
-  }
-
-  function onDragScroll() {
-    updateDragPosition();
-  }
-
-  function activateDrag() {
-    const drag = activeDrag;
-    if (!drag || drag.active) return;
-    drag.active = true;
-    const { list, item } = drag;
-    // A card released a moment ago may still be settling: finish that first so measurements are final.
-    listItems(list).forEach((el) => el.getAnimations().forEach((a) => a.finish()));
-    drag.grabOffset = drag.startY - (list.getBoundingClientRect().top + item.offsetTop);
-    drag.itemHeight = item.offsetHeight;
-    try {
-      drag.captureEl.setPointerCapture(drag.pointerId);
-    } catch {
-      // The pointer is already gone; the window listeners still end the drag.
-    }
-    list.classList.add('is-dragging-list');
-    item.classList.add('dragging');
-    document.body.classList.add('is-dragging');
-    window.addEventListener('scroll', onDragScroll, { passive: true });
-    drag.rafId = requestAnimationFrame(autoScrollTick);
-  }
-
-  function detachDragListeners() {
-    window.removeEventListener('pointermove', onDragMove);
-    window.removeEventListener('pointerup', onDragUp);
-    window.removeEventListener('pointercancel', onDragCancel);
-    window.removeEventListener('lostpointercapture', onDragLostCapture);
-    window.removeEventListener('keydown', onDragKeyDown);
-    window.removeEventListener('blur', onDragCancel);
-    window.removeEventListener('scroll', onDragScroll);
-  }
-
-  function finishDrag(cancelled) {
-    const drag = activeDrag;
-    if (!drag) return;
-    activeDrag = null;
-    detachDragListeners();
-    if (drag.rafId) cancelAnimationFrame(drag.rafId);
-    if (drag.captureEl.hasPointerCapture?.(drag.pointerId)) drag.captureEl.releasePointerCapture(drag.pointerId);
-    if (!drag.active) return;
-
-    const { list, item } = drag;
-    // Swallow the click that ends the drag anywhere in the list: the lifted card ignores the pointer, so it
-    // could otherwise land on the link of the card underneath.
-    suppressClickItem = list;
-    setTimeout(() => {
-      if (suppressClickItem === list) suppressClickItem = null;
-    }, 0);
-    document.body.classList.remove('is-dragging');
-    list.classList.remove('is-dragging-list');
-    clearDropMarker(list);
-
-    if (!list.isConnected) {
-      item.style.translate = '';
-      item.classList.remove('dragging');
-      return;
-    }
-
-    // Move once, on release, then animate every card from where it was on screen (FLIP).
-    const move = !cancelled && drag.dropReference !== undefined;
-    const scrollBefore = window.scrollY;
-    const before = new Map(listItems(list).map((el) => [el, el.getBoundingClientRect().top]));
-    item.style.translate = '';
-    if (move) {
-      moveListItem(list, item, drag.dropReference);
-      syncListMetadata(list);
-      item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
-
-    const settled = [];
-    if (!reducedMotion()) {
-      for (const [el, oldTop] of before) {
-        const dy = oldTop + scrollBefore - (el.getBoundingClientRect().top + window.scrollY);
-        if (Math.abs(dy) < 0.5) continue;
-        const animation = el.animate(
-          { translate: [`0 ${dy}px`, '0 0'] },
-          { duration: el === item ? 180 : 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-        );
-        if (el === item) settled.push(animation.finished.catch(() => {}));
-      }
-    }
-    // Keep the card raised until it has landed, unless it has been picked up again meanwhile.
-    Promise.all(settled).then(() => {
-      if (activeDrag?.item !== item) item.classList.remove('dragging');
-    });
-
-    if (cancelled) {
-      announce('Reorder cancelled.');
-      return;
-    }
-    if (!move) return;
-    announceListPosition(list, item);
-    persistListOrder(list, listOrder(list), drag.initialOrder);
-  }
-
-  function onDragMove(e) {
-    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
-    activeDrag.clientY = e.clientY;
-    if (!activeDrag.active) {
-      const dx = e.clientX - activeDrag.startX;
-      const dy = e.clientY - activeDrag.startY;
-      const threshold = activeDrag.fromHandle ? 3 : 6;
-      if (Math.hypot(dx, dy) < threshold) return;
-      if (!activeDrag.fromHandle && Math.abs(dx) > Math.abs(dy) * 1.5) {
-        finishDrag(false);
-        return;
-      }
-      activateDrag();
-    }
-    e.preventDefault();
-    updateDragPosition();
-  }
-
-  function onDragUp(e) {
-    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
-    finishDrag(false);
-  }
-
-  function onDragCancel(e) {
-    if (!activeDrag) return;
-    if (e && 'pointerId' in e && e.pointerId !== activeDrag.pointerId) return;
-    finishDrag(true);
-  }
-
-  // Only a capture lost by our own element ends the drag: taking over the browser's implicit touch capture
-  // also fires lostpointercapture, on the element that was first pressed.
-  function onDragLostCapture(e) {
-    if (activeDrag?.active && e.pointerId === activeDrag.pointerId && e.target === activeDrag.captureEl) finishDrag(true);
-  }
-
-  function onDragKeyDown(e) {
-    if (e.key === 'Escape' && activeDrag) {
-      e.preventDefault();
-      finishDrag(true);
-    }
-  }
-
-  document.addEventListener('pointerdown', (e) => {
-    if (activeDrag || !e.isPrimary) return;
-    if (e.pointerType === 'mouse' && (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
-    const target = e.target instanceof Element ? e.target : null;
-    if (!target) return;
-    const item = target.closest('.custom-list-item');
-    const list = item?.closest('.custom-list-games[data-reorder-url]');
-    if (!item || !list || listItems(list).length < 2) return;
-
-    const handle = target.closest('.drag-handle');
-    if (!handle) {
-      if (e.pointerType !== 'mouse') return;
-      if (target.closest('.list-item-actions, button, input, select, textarea')) return;
-    } else {
-      e.preventDefault();
-    }
-
-    activeDrag = {
-      list,
-      item,
-      captureEl: handle || item,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      clientY: e.clientY,
-      fromHandle: Boolean(handle),
-      active: false,
-      grabOffset: 0,
-      itemHeight: 0,
-      dropReference: undefined,
-      initialOrder: listOrder(list),
-      lastFrame: 0,
-      rafId: 0,
-    };
-    window.addEventListener('pointermove', onDragMove, { passive: false });
-    window.addEventListener('pointerup', onDragUp);
-    window.addEventListener('pointercancel', onDragCancel);
-    window.addEventListener('lostpointercapture', onDragLostCapture);
-    window.addEventListener('keydown', onDragKeyDown);
-    window.addEventListener('blur', onDragCancel);
-  });
-
-  // The Move up / Move down buttons post through htmx, which redraws #lists and drops focus. Put focus back
-  // on the same button of the moved game (or its other arrow at either end) and announce the new position.
-  let pendingListMove = null;
-  document.addEventListener('click', (e) => {
-    const btn = e.target instanceof Element ? e.target.closest('[data-move-dir]') : null;
-    const item = btn?.closest('.custom-list-item');
-    const list = item?.closest('.custom-list-games');
-    if (!btn || !item || !list || btn.disabled) return;
-    pendingListMove = {
-      listId: list.dataset.listId,
-      appId: item.dataset.appId,
-      dir: btn.dataset.moveDir,
-      from: listItems(list).indexOf(item),
-    };
-  });
-  const clearPendingListMove = () => { pendingListMove = null; };
-  document.body.addEventListener('htmx:responseError', clearPendingListMove);
-  document.body.addEventListener('htmx:sendError', clearPendingListMove);
-
-  function restoreListMoveFocus() {
-    const move = pendingListMove;
-    pendingListMove = null;
-    if (!move) return;
-    const list = document.querySelector(`.custom-list-games[data-list-id="${CSS.escape(move.listId)}"]`);
-    const item = list && listItems(list).find((el) => el.dataset.appId === move.appId);
-    if (!item) return;
-    const other = move.dir === 'up' ? 'down' : 'up';
-    const sameBtn = item.querySelector(`[data-move-dir="${move.dir}"]`);
-    const btn = sameBtn && !sameBtn.disabled ? sameBtn : item.querySelector(`[data-move-dir="${other}"]`);
-    item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    btn?.focus({ preventScroll: true });
-    if (listItems(list).indexOf(item) !== move.from) announceListPosition(list, item);
-  }
-
-  document.body.addEventListener('htmx:afterSwap', (e) => {
-    if (e.detail.target?.id === 'lists') {
-      if (activeDrag && !activeDrag.list.isConnected) finishDrag(true);
-      restoreListMoveFocus();
-    }
+  document.body.addEventListener('htmx:afterSwap', () => {
     const game = $('#game');
     if (game?.dataset.gameName) {
       const nextTitle = `${game.dataset.gameName} · OmniShelf`;
@@ -1244,7 +549,6 @@
   document.body.addEventListener('htmx:afterSwap', (e) => {
     const root = swapRoot(e);
     syncThemeControls(root);
-    initChipsFadeFallback(root);
   });
   document.body.addEventListener('htmx:afterSettle', (e) => {
     syncAllRatingSliders(swapRoot(e));
@@ -1331,66 +635,6 @@
   applyTheme(activeThemeMode);
   syncThemeControls();
 
-  // ---- Back-to-top scroll fallback & focus management ----
-
-  document.addEventListener('focusout', (e) => {
-    const btn = e.target;
-    if (!(btn instanceof Element) || btn.id !== 'back-to-top') return;
-    if (!e.relatedTarget && getComputedStyle(btn).visibility === 'hidden') {
-      const main = $('#main');
-      if (main) {
-        if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
-        main.focus({ preventScroll: true });
-      }
-    }
-  });
-
-  let backToTopObserver = null;
-  function initBackToTop() {
-    backToTopObserver?.disconnect();
-    backToTopObserver = null;
-    if (window.CSS?.supports?.('container-type', 'scroll-state') || !('IntersectionObserver' in window)) return;
-    const sentinel = $('#back-to-top') ? $('.scroll-sentinel') : null;
-    if (!sentinel) {
-      document.body.classList.remove('is-scrolled');
-      return;
-    }
-    backToTopObserver = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        document.body.classList.toggle('is-scrolled', !entry.isIntersecting);
-      }
-    });
-    backToTopObserver.observe(sentinel);
-  }
-  initBackToTop();
-  document.body.addEventListener('htmx:historyRestore', initBackToTop);
-
-  // ---- Horizontal chips scrollability fade fallback ----
-
-  let chipsFadeObserver = null;
-  function initChipsFadeFallback(root = document) {
-    if (window.CSS?.supports?.('animation-timeline', 'scroll()') || !('IntersectionObserver' in window)) return;
-    const chips = root.matches?.('.chips') ? root : root.querySelector?.('.chips');
-    if (!chips) return;
-    chipsFadeObserver?.disconnect();
-    chipsFadeObserver = null;
-    const first = chips.firstElementChild;
-    const last = chips.lastElementChild;
-    if (!first || !last || first === last) {
-      chips.classList.remove('more-start', 'more-end');
-      return;
-    }
-    chipsFadeObserver = new IntersectionObserver((entries) => {
-      for (const { target, intersectionRatio } of entries) {
-        if (target === first) chips.classList.toggle('more-start', intersectionRatio < 1);
-        if (target === last) chips.classList.toggle('more-end', intersectionRatio < 1);
-      }
-    }, { root: chips, threshold: 1, rootMargin: '1px' });
-    chipsFadeObserver.observe(first);
-    chipsFadeObserver.observe(last);
-  }
-  initChipsFadeFallback();
-
   // ---- Live sync status (server-sent events) ----
 
   const syncBar = () => $('#sync');
@@ -1428,10 +672,10 @@
     if (status && s.running) status.textContent = `${s.label}…`;
   }
 
-  // Fresh results replaced #results: dismiss any stale "refresh the list" prompt only when the
+  // Fresh results replaced #shelf-results: dismiss any stale "refresh the list" prompt only when the
   // request started after the latest sync update arrived.
   document.body.addEventListener('htmx:afterSwap', (e) => {
-    if (e.detail.target?.id !== 'results') return;
+    if (e.detail.target?.id !== 'shelf-results') return;
     if (e.detail.xhr?._ssSyncEpoch !== syncEpoch) return;
     const bar = syncBar();
     const prompt = bar?.querySelector('.refresh-list');
@@ -1444,13 +688,13 @@
   /** New data arrived (a sync phase finished): refresh the list when that won't disturb the user. */
   function libraryChanged() {
     syncEpoch += 1;
-    const form = $('#library');
+    const form = $('#shelf');
     if (!form) return;
-    const busy = document.body.classList.contains('filters-open') || document.querySelector('dialog[open]');
+    const busy = document.querySelector('dialog[open]');
     if (window.scrollY < 600 && !busy) {
       // The address bar holds the canonical view, so the URL alone describes what to fetch.
       htmx.ajax('GET', location.pathname + location.search, {
-        target: '#results', select: '#results', swap: 'outerHTML',
+        target: '#shelf-results', select: '#shelf-results', swap: 'outerHTML',
         headers: { 'X-SteamShelf-Refresh': '1' },
       });
       return;

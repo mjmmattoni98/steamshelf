@@ -25,6 +25,8 @@ class MediaViewModel(
     private val container: AppContainer,
     val initialKey: String,
     private val savedState: SavedStateHandle = SavedStateHandle(),
+    /** The section this screen opens on and returns to with Back (Home, Explore, Lists or Stats). */
+    val baseSection: Section = Section.HOME,
 ) : ViewModel() {
     val syncStatus: StateFlow<SyncStatus> = container.repository.sync
     val persistenceWarning: StateFlow<String?> = container.repository.persistenceWarning
@@ -53,7 +55,7 @@ class MediaViewModel(
 
     private fun restoreBrowse(): Browse {
         if (initialKey.isNotEmpty()) return Browse(key = initialKey)
-        val section = savedState.get<String>(KEY_SECTION)?.let { name -> Section.entries.find { it.name == name } } ?: Section.HOME
+        val section = savedState.get<String>(KEY_SECTION)?.let { name -> Section.entries.find { it.name == name } } ?: baseSection
         val kind = savedState.get<String>(KEY_KIND)?.let { name -> Kind.entries.find { it.name == name } }
         val stage = savedState.get<String>(KEY_STAGE)?.let { name -> Stage.entries.find { it.name == name } }
         return Browse(

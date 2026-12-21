@@ -1,6 +1,13 @@
 package dev.steamshelf.server.routes
 
+import dev.steamshelf.server.views.shelf.ShelfPaths
+import dev.steamshelf.server.views.shelf.shelfTitlePage
+import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
+import io.ktor.http.formUrlEncode
+
 import dev.steamshelf.media.*
+import dev.steamshelf.server.AiResults
 import dev.steamshelf.server.ServerContainer
 import dev.steamshelf.server.owner
 import io.ktor.server.response.header
@@ -17,32 +24,10 @@ import java.util.UUID
 private inline fun <reified T : Enum<T>> Parameters.choice(key: String) =
     get(key)?.takeIf(String::isNotEmpty)?.let { enumValueOf<T>(it) }
 
-private data class CachedAiView(
-    val scopeKey: String,
-    val results: Results,
-    val expiresAt: Long,
-)
-
 fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
-    val aiCacheLock = Any()
-    val aiCache = object : LinkedHashMap<String, CachedAiView>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedAiView>) = size > 64
-    }
+    fun storeAiResult(scopeKey: String, results: Results): String = c.aiResults.store(scopeKey, results)
 
-    fun storeAiResult(scopeKey: String, results: Results): String {
-        val id = UUID.randomUUID().toString().replace("-", "").take(16)
-        val expires = c.clock() + 5 * 60 * 1000L
-        synchronized(aiCacheLock) { aiCache[id] = CachedAiView(scopeKey, results, expires) }
-        return id
-    }
-
-    fun readAiResult(id: String?, scopeKey: String): Results? {
-        if (id.isNullOrBlank()) return null
-        val now = c.clock()
-        return synchronized(aiCacheLock) {
-            aiCache[id]?.takeIf { it.scopeKey == scopeKey && it.expiresAt > now }?.results
-        }
-    }
+    fun readAiResult(id: String?, scopeKey: String): Results? = c.aiResults.read(id, scopeKey)
 
     suspend fun ApplicationCall.invalid(reason: String?) {
         val layout = chrome()
@@ -52,7 +37,7 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                 layout,
                 if (es) "No se pudo completar la operación" else "Could not complete request",
                 reason ?: (if (es) "Comprueba los datos y vuelve a intentarlo." else "Check your input and try again."),
-                backHref = "/media",
+                backHref = ShelfPaths.HOME,
                 activeNav = NavSection.MEDIA,
             )
         }
@@ -102,6 +87,25 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
 
     get("/media") {
         val p = call.request.queryParameters
+        // The multimedia pages moved: everything but the reviews fragment of a title page redirects there.
+        if (!(p["opinions"] == "1" && call.request.headers["HX-Request"] == "true")) {
+            val key = p["key"].orEmpty()
+            val forwarded = p.entries().filter { (name, _) -> name !in setOf("key", "tab", "opinions") }
+                .flatMap { (name, values) -> values.map { name to it } }.formUrlEncode()
+            val target = when {
+                key.isNotBlank() -> ShelfPaths.title(key) + if (forwarded.isEmpty()) "" else "?$forwarded"
+                p["tab"] == "SEARCH" || p["topic"] == "1" -> ShelfPaths.EXPLORE + if (forwarded.isEmpty()) "" else "?$forwarded"
+                p["tab"] == "SHELF" -> ShelfPaths.LIBRARY + "?" + listOfNotNull(
+                    p["kind"]?.takeIf { it.isNotBlank() }?.let { "category=${it.lowercase()}" },
+                    p["stage"]?.takeIf { it.isNotBlank() }?.let { "status=${it.lowercase()}" },
+                    p["q"]?.takeIf { it.isNotBlank() }?.let { "q=${it.encodeURLParameter()}" },
+                ).joinToString("&").ifEmpty { "view=grid" }
+                p["tab"] == "LISTS" -> ShelfPaths.LISTS + (p["list"]?.takeIf { it.isNotBlank() }?.let { "?list=${it.encodeURLParameter()}" } ?: "")
+                p["tab"] == "STATS" -> ShelfPaths.STATS
+                else -> ShelfPaths.HOME + (p["q"]?.takeIf { it.isNotBlank() }?.let { "?ask=${it.encodeURLParameter()}" + (p["ai"]?.let { id -> "&ai=$id" } ?: "") } ?: "")
+            }
+            return@get call.respondRedirect(target)
+        }
         val layout = call.chrome()
         val locale = layout.locale
         val es = locale == MediaLocale.ES
@@ -128,7 +132,7 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
             val showAll = p["all"] == "1"
             if (view.detail != null && isOpinionFragment) {
                 call.respondHtmlFragment(renderFragment { div { opinionPanel(view, filters, locale, showAll) } })
-            } else call.respondHtmlPage { mediaPage(layout, view, filters, showAllReviews = showAll) }
+            } else call.respondRedirect(ShelfPaths.HOME)
         } catch (_: NoSuchElementException) {
             call.respondHtmlPage(HttpStatusCode.NotFound) {
                 errorPage(
@@ -136,7 +140,7 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                     if (es) "Obra no disponible" else "Title unavailable",
                     if (es) "La búsqueda ha caducado o la obra ya no existe. Vuelve a buscarla en Explorar."
                     else "This search result expired or the title no longer exists. Search for it again in Explore.",
-                    backHref = "/media",
+                    backHref = ShelfPaths.HOME,
                     activeNav = NavSection.MEDIA,
                 )
             }
@@ -153,12 +157,8 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
             val q = p["q"].orEmpty().trim()
             val kind = p.choice<Kind>("kind")
             val view = c.media.page(Browse(query = q, kind = kind), analyze = true, locale = layout.locale)
-            val aiId = storeAiResult("guide:$q:${kind?.name.orEmpty()}", view.results)
-            val target = buildString {
-                append("/media?q=").append(q.encodeURLParameter())
-                if (kind != null) append("&kind=").append(kind.name)
-                append("&ai=").append(aiId)
-            }
+            val aiId = storeAiResult(AiResults.home(q), view.results)
+            val target = "${ShelfPaths.HOME}?ask=${q.encodeURLParameter()}&ai=$aiId"
             // Post/Redirect/Get prevents accidental browser refresh from re-running an 85 s AI call.
             call.response.header(HttpHeaders.Location, target)
             call.respond(HttpStatusCode.SeeOther)
@@ -174,8 +174,8 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
         val es = layout.locale == MediaLocale.ES
         try {
             val view = c.media.page(Browse(key = key), analyze = true, locale = layout.locale)
-            val aiId = storeAiResult("analyze:$key", view.results)
-            val target = "/media?key=${key.encodeURLParameter()}&ai=$aiId#opiniones"
+            val aiId = storeAiResult(AiResults.analyze(key), view.results)
+            val target = "${ShelfPaths.title(key)}?ai=$aiId#opiniones"
             call.response.header(HttpHeaders.Location, target)
             call.respond(HttpStatusCode.SeeOther)
         } catch (_: NoSuchElementException) {
@@ -198,15 +198,25 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                 } else requireNotNull(c.media.resolve(rawKey)) { "Search result expired. Search for the title again." }
                 tracking(work, p.choice<Stage>("stage") ?: Stage.PENDING, p["progress"].orEmpty(),
                     p["season"].orEmpty(), p["rating"].orEmpty(), p["notes"].orEmpty(), p["percent"] == "1")
+                    // The form has no hidden field: keep whatever the library says.
+                    .let { saved -> c.repository.shelf.value.entries[saved.work.key]?.let { saved.copy(hidden = it.hidden) } ?: saved }
             } else null
             val change = Change(op, entry?.work?.key ?: rawKey, entry, p["list"].orEmpty(),
                 p["name"].orEmpty(), requireNotNull(p["revision"]?.toLongOrNull()) { "Missing shelf revision." })
             c.repository.changeShelf(change)
+            // Forms on the unified title page go back to it (or to the Library after a removal).
+            val fromTitle = call.request.headers[HttpHeaders.Referrer]?.let { runCatching { Url(it).encodedPath }.getOrNull() }
+                ?.let { it.startsWith("/titles/") || it == ShelfPaths.EXPLORE } == true || p["return"] == "title"
+            val fromLists = call.request.headers[HttpHeaders.Referrer]?.let { runCatching { Url(it).encodedPath }.getOrNull() } == ShelfPaths.LISTS
+            val listAfter = if (op == Operation.CREATE) c.repository.shelf.value.lists.lastOrNull()?.id else change.list.takeIf { op != Operation.DELETE }
             val url = when {
-                op == Operation.REMOVE -> "/media?tab=SHELF"
-                op == Operation.SAVE || p["detail"] == "1" -> "/media?key=${change.key.encodeURLParameter()}"
-                op == Operation.CREATE || op == Operation.DELETE -> "/media?tab=LISTS"
-                else -> "/media?tab=LISTS&list=${change.list.encodeURLParameter()}"
+                fromLists -> ShelfPaths.LISTS + (listAfter?.takeIf { it.isNotEmpty() }?.let { "?list=${it.encodeURLParameter()}" } ?: "")
+                fromTitle && op == Operation.REMOVE -> ShelfPaths.LIBRARY
+                fromTitle && change.key.isNotEmpty() -> ShelfPaths.title(change.key)
+                op == Operation.REMOVE -> ShelfPaths.LIBRARY
+                op == Operation.SAVE || p["detail"] == "1" -> ShelfPaths.title(change.key)
+                op == Operation.CREATE || op == Operation.DELETE -> ShelfPaths.LISTS
+                else -> ShelfPaths.LISTS + "?list=${change.list.encodeURLParameter()}"
             }
             call.respondRedirect(url)
         } catch (e: IllegalArgumentException) {
@@ -224,7 +234,7 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                         percent = p["percent"] == "1",
                     )
                     return@post call.respondHtmlPage(HttpStatusCode.UnprocessableEntity) {
-                        mediaPage(layout, view, Filters(), draft = draft, formError = e.message ?: "Check your input and try again.")
+                        shelfTitlePage(view, layout, c.clock(), draft = draft, formError = e.message ?: "Check your input and try again.")
                     }
                 }
             }

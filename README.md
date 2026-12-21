@@ -2,8 +2,10 @@
 
 OmniShelf extends SteamShelf on Android and the self-hosted web app. Track **games, movies, series,
 anime and books**, compare community reviews and critic scores, and make lists across categories.
-Android opens on the multimedia home screen. On the web, choose **Multimedia** or visit `/media`.
-The original games library, **ProtonDB** ratings and **HowLongToBeat** filters are still at `/`.
+Games and media share one library. On the web, **Home** (`/`) asks how much time you have tonight and
+suggests what fits; **Library** (`/library`) lists everything together. Its **All filters** drawer keeps every
+games filter (**ProtonDB**, Steam Deck, **HowLongToBeat**, players, store, Steam reviews) in a **Games** block that
+only narrows games. Old `/` and `/media` links redirect to the matching page. Android opens on the multimedia home screen.
 
 Saved covers are downloaded in the background and kept on disk on the server and on Android.
 Search previews and imported game artwork share a separate 128 MiB allowance per installation.

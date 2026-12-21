@@ -99,6 +99,12 @@ class ServerContainer(
     )
     val media = MediaHub(repository, settings, integrations, clock = clock)
 
+    /** The unified library (games and media together) for the direction C pages. */
+    val shelf = dev.steamshelf.server.library.ShelfService(repository)
+
+    /** AI answers kept briefly for the page that shows them. */
+    val aiResults = AiResults(clock)
+
     val details = GameDetails(repository, scope, clock)
 
     private val libraryPrefsLock = Any()

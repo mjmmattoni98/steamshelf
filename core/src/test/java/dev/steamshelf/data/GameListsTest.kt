@@ -331,6 +331,71 @@ class GameListsTest {
         assertEquals(listOf(20, 30, 10, 40), repo.lists.value.single().appIds)
     }
 
+    @Test
+    fun `old game lists move into the shelf once, keep a backup, and every list edit lands in the shelf`() = runTest {
+        settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "Player", null, null))
+        val store = CacheStore(cacheDir, testJson)
+        store.write("games.json", ListSerializer(OwnedGame.serializer()), listOf(OwnedGame(10, "Hollow Knight"), OwnedGame(20, "Hades")))
+        val book = dev.steamshelf.media.Work("ol-OL1W", dev.steamshelf.media.Kind.BOOK, "Dune")
+        store.write(
+            "media.json", dev.steamshelf.media.Shelf.serializer(),
+            dev.steamshelf.media.Shelf(
+                entries = mapOf(book.key to dev.steamshelf.media.Entry(book)),
+                lists = listOf(dev.steamshelf.media.CollectionList("c1", "Weekend", listOf("ol-OL1W"))),
+            ),
+        )
+        store.write("lists.json", ListSerializer(GameList.serializer()), listOf(
+            GameList("g1", "Play next", listOf(20, 10)),
+            GameList("g2", "weekend", listOf(10)),
+        ))
+
+        val repo = newRepository()
+        repo.awaitLoaded()
+        val lists = repo.shelf.value.lists
+        assertEquals(listOf("c1", "g1"), lists.map { it.id })
+        assertEquals(listOf("ol-OL1W", "owned-10"), lists[0].keys) // same name, case aside: joined
+        assertEquals(listOf("owned-20", "owned-10"), lists[1].keys)
+        assertEquals(listOf(GameList("c1", "Weekend", listOf(10)), GameList("g1", "Play next", listOf(20, 10))), repo.lists.value)
+        assertTrue(cacheDir.resolve("lists-before-merge.json").exists())
+
+        // Game list edits change the shelf; media in a mixed list keep their places.
+        repo.addGameToList("c1", 20)
+        repo.moveGameInList("c1", 20, -1)
+        assertEquals(listOf("ol-OL1W", "owned-20", "owned-10"), repo.shelf.value.lists.first { it.id == "c1" }.keys)
+        val created = repo.createList("Couch co-op")
+        assertTrue(repo.shelf.value.lists.any { it.id == created.id && it.name == "Couch co-op" })
+        repo.deleteList("g1")
+        assertFalse(repo.shelf.value.lists.any { it.id == "g1" })
+        repo.flush()
+
+        // Loading again doesn't merge the mirror of the lists a second time or bring the deleted list back.
+        val again = newRepository()
+        again.awaitLoaded()
+        assertEquals(listOf("c1", created.id), again.shelf.value.lists.map { it.id })
+        assertEquals(listOf("ol-OL1W", "owned-20", "owned-10"), again.shelf.value.lists.first().keys)
+    }
+
+    @Test
+    fun `unified list helpers keep media in place and prefer the server's lists when leaving it`() {
+        assertEquals(
+            listOf("owned-3", "book", "owned-1", "owned-2"),
+            UnifiedLists.replaceGames(listOf("owned-1", "book", "owned-2"), listOf(3, 1, 2)),
+        )
+        assertEquals(listOf("book"), UnifiedLists.replaceGames(listOf("owned-1", "book"), emptyList()))
+        val local = listOf(
+            dev.steamshelf.media.CollectionList("old", "Play next", listOf("owned-1", "film")),
+            dev.steamshelf.media.CollectionList("mine", "Mine", listOf("film")),
+        )
+        val adopted = UnifiedLists.adoptServerLists(local, listOf(GameList("srv", "play next", listOf(2, 1))))
+        assertEquals(listOf("srv", "mine"), adopted.map { it.id })
+        assertEquals(listOf("owned-2", "film", "owned-1"), adopted.first().keys)
+        val full = dev.steamshelf.media.Shelf(lists = (1..UnifiedLists.MAX_LISTS).map { dev.steamshelf.media.CollectionList("l$it", "L$it") })
+        assertEquals(UnifiedLists.MAX_LISTS, UnifiedLists.migrate(full, listOf(GameList("x", "New"))).lists.size)
+        val bumped = UnifiedLists.migrate(dev.steamshelf.media.Shelf(revision = 4), listOf(GameList("x", "New", listOf(1))))
+        assertEquals(5, bumped.revision)
+        assertEquals(5L, bumped.listRevisions["x"])
+    }
+
     private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(
         steam = SteamApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
         protonDb = ProtonDbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),

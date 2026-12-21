@@ -1,19 +1,18 @@
 package dev.steamshelf.server.routes
 
-import dev.steamshelf.model.TextNormalizer
+import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.server.ServerContainer
-import dev.steamshelf.server.views.ListCardModel
 import dev.steamshelf.server.views.PageChrome
-import dev.steamshelf.server.views.listSearchResultsFragment
-import dev.steamshelf.server.views.listsPage
-import dev.steamshelf.server.views.respondHtmlFragment
+import dev.steamshelf.server.views.errorPage
 import dev.steamshelf.server.views.respondHtmlPage
+import dev.steamshelf.server.views.shelf.ShelfPaths
+import dev.steamshelf.server.views.shelf.listsPage
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLParameter
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.request.header
 import io.ktor.server.request.receiveParameters
-import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondRedirect
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
@@ -23,35 +22,35 @@ import io.ktor.server.routing.route
 fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
     val repository = container.repository
 
-    suspend fun RoutingContext.respondLists(
-        status: HttpStatusCode = HttpStatusCode.OK,
-        toast: String? = null,
-        createError: String? = null,
-        renameError: Pair<String, String>? = null,
-    ) {
-        val byId = repository.itemsById()
-        if (toast != null) call.response.header("HX-Trigger", hxTrigger(toast = toast))
-        val models = repository.lists.value.map { list ->
-            ListCardModel(
-                list = list,
-                items = list.appIds.mapNotNull(byId::get),
-                renameError = renameError?.takeIf { it.first == list.id }?.second,
+    /** Game-list changes come from the Lists page's plain forms: send them back to it (Post/Redirect/Get). */
+    suspend fun RoutingContext.backToLists() {
+        val listId = call.parameters["listId"]?.takeIf { repository.lists.value.any { l -> l.id == it } }
+        call.respondRedirect(ShelfPaths.LISTS + (listId?.let { "?list=${it.encodeURLParameter()}" } ?: ""))
+    }
+
+    /** A rejected name must not look like it was saved: say why instead of redirecting. */
+    suspend fun RoutingContext.listNotSaved(message: String?) {
+        val layout = call.chrome()
+        val es = layout.locale == MediaLocale.ES
+        call.respondHtmlPage(HttpStatusCode.UnprocessableEntity) {
+            errorPage(
+                layout,
+                if (es) "No se pudo guardar la lista" else "Could not save the list",
+                message?.takeIf { it.isNotBlank() } ?: if (es) "Comprueba el nombre e inténtalo de nuevo." else "Check the name and try again.",
+                backHref = ShelfPaths.LISTS,
+                backLabel = if (es) "Volver a Listas" else "Back to Lists",
             )
         }
-        val chromeValue = call.chrome()
-        call.respondHtmlPage(status) { listsPage(models, chromeValue, createError) }
     }
 
     route("/lists") {
-        get { respondLists() }
-
-        post {
-            val name = call.receiveParameters()["name"].orEmpty()
-            try {
-                val created = repository.createList(name)
-                respondLists(toast = "Created \"${created.name}\".")
-            } catch (e: IllegalArgumentException) {
-                respondLists(status = HttpStatusCode.UnprocessableEntity, createError = e.message)
+        get {
+            val layout = call.chrome()
+            val shelf = repository.shelf.value
+            val lists = container.shelf.lists()
+            val index = container.shelf.index()
+            call.respondHtmlPage {
+                listsPage(lists, shelf.lists.mapTo(HashSet()) { it.id }, call.request.queryParameters["list"], index, shelf.revision, layout)
             }
         }
 
@@ -61,12 +60,12 @@ fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                     ?: return@post call.respond(HttpStatusCode.NotFound)
                 val name = call.receiveParameters()["name"].orEmpty()
                 try {
-                    val updated = repository.renameList(listId, name)
-                    respondLists(toast = "Renamed to \"${updated.name}\".")
+                    repository.renameList(listId, name)
+                    backToLists()
                 } catch (_: NoSuchElementException) {
                     call.respond(HttpStatusCode.NotFound)
                 } catch (e: IllegalArgumentException) {
-                    respondLists(status = HttpStatusCode.UnprocessableEntity, renameError = listId to e.message.orEmpty())
+                    listNotSaved(e.message)
                 }
             }
 
@@ -74,41 +73,7 @@ fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
                     ?: return@post call.respond(HttpStatusCode.NotFound)
                 if (!repository.deleteList(listId)) return@post call.respond(HttpStatusCode.NotFound)
-                respondLists(toast = "List deleted.")
-            }
-
-            get("/search") {
-                val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
-                    ?: return@get call.respond(HttpStatusCode.NotFound)
-                repository.awaitLoaded()
-                val list = repository.lists.value.firstOrNull { it.id == listId }
-                    ?: return@get call.respond(HttpStatusCode.NotFound)
-                val needle = TextNormalizer.normalize(call.request.queryParameters["q"].orEmpty())
-                val existing = list.appIds.toSet()
-                val matches = if (needle.isEmpty()) {
-                    emptyList()
-                } else {
-                    repository.currentItems()
-                        .asSequence()
-                        .filter { !it.hidden && it.appId !in existing && it.searchKey.contains(needle) }
-                        .sortedWith(compareBy<dev.steamshelf.model.GameItem> { !it.searchKey.startsWith(needle) }.thenBy { it.name.lowercase() })
-                        .take(15)
-                        .toList()
-                }
-                call.respondHtmlFragment(listSearchResultsFragment(list.id, matches, needle))
-            }
-
-            post("/games") {
-                val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
-                    ?: return@post call.respond(HttpStatusCode.NotFound)
-                val appId = call.receiveParameters()["appId"]?.toIntOrNull()
-                    ?: return@post call.respond(HttpStatusCode.BadRequest)
-                try {
-                    repository.addGameToList(listId, appId)
-                    respondLists(toast = "Added to list.")
-                } catch (_: NoSuchElementException) {
-                    call.respond(HttpStatusCode.NotFound)
-                }
+                backToLists()
             }
 
             post("/games/{appId}/move") {
@@ -123,7 +88,7 @@ fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 }
                 try {
                     repository.moveGameInList(listId, appId, delta)
-                    respondLists()
+                    backToLists()
                 } catch (_: NoSuchElementException) {
                     call.respond(HttpStatusCode.NotFound)
                 }
@@ -136,28 +101,7 @@ fun Route.listRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                     ?: return@post call.respond(HttpStatusCode.BadRequest)
                 try {
                     repository.removeGameFromList(listId, appId)
-                    respondLists(toast = "Removed from list.")
-                } catch (_: NoSuchElementException) {
-                    call.respond(HttpStatusCode.NotFound)
-                }
-            }
-
-            post("/reorder") {
-                val listId = call.parameters["listId"]?.takeIf { it.isNotBlank() }
-                    ?: return@post call.respond(HttpStatusCode.NotFound)
-                val params = call.receiveParameters()
-                val rawIds = params.getAll("appId")
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: params["appIds"]?.split(',')?.filter { it.isNotBlank() }
-                    ?: return@post call.respond(HttpStatusCode.BadRequest)
-                val appIds = rawIds.map { it.trim().toIntOrNull() ?: return@post call.respond(HttpStatusCode.BadRequest) }
-                try {
-                    repository.reorderListGames(listId, appIds)
-                    if (call.request.header("X-SteamShelf-Reorder") == "1") {
-                        call.respond(HttpStatusCode.NoContent)
-                    } else {
-                        respondLists()
-                    }
+                    backToLists()
                 } catch (_: NoSuchElementException) {
                     call.respond(HttpStatusCode.NotFound)
                 }

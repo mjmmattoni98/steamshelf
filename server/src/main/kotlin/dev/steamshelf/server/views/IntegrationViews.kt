@@ -12,7 +12,7 @@ fun HTML.integrationPage(chrome: PageChrome, state: IntegrationState, work: Stri
             input(InputType.hidden, name = "action") { value = action }
             if (provider != null) input(InputType.hidden, name = "provider") { value = provider.name }
         }
-        val back = if (work.isEmpty()) "/media" else "/media?key=$work"
+        val back = if (work.isEmpty()) dev.steamshelf.server.views.shelf.ShelfPaths.HOME else dev.steamshelf.server.views.shelf.ShelfPaths.title(work)
         a(back, classes = "back-link") {
             icon("arrow-left")
             +if (work.isEmpty()) (if (es) "Inicio" else "Home") else (if (es) "Volver a la ficha" else "Back to title")

@@ -38,7 +38,7 @@ class SettingsViewModel(
     val syncPrefs: StateFlow<SyncPrefs> = settings.syncPrefs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncPrefs())
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.SYSTEM)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.DEFAULT)
     val sync: StateFlow<SyncStatus> = repository.sync
     val importedGames = settings.importedGames.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

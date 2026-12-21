@@ -5,11 +5,9 @@
     <!-- Common -->
     <string name="back">Back</string>
     <string name="close">Close</string>
-    <string name="done">Done</string>
     <string name="cancel">Cancel</string>
     <string name="save">Save</string>
     <string name="change">Change</string>
-    <string name="clear">Clear</string>
     <string name="undo">Undo</string>
     <string name="settings_title">Settings</string>
     <string name="joined_with_dot">%1$s · %2$s</string>
@@ -107,47 +105,21 @@
 
     <!-- Library -->
     <string name="library_title">Library</string>
-    <plurals name="library_count">
-        <item quantity="one">%1$s game</item>
-        <item quantity="other">%1$s games</item>
-    </plurals>
-    <plurals name="library_count_filtered">
-        <item quantity="one">%1$s of %2$s game</item>
-        <item quantity="other">%1$s of %2$s games</item>
-    </plurals>
-    <string name="random_pick">Pick a random game</string>
     <string name="sort">Sort</string>
     <string name="sort_descending">Descending</string>
     <string name="sort_ascending">Ascending</string>
     <string name="switch_layout">Switch layout</string>
     <string name="library_loading">Loading your library…</string>
-    <string name="library_empty_title">No games yet</string>
-    <string name="library_empty_message">Pull down to load your Steam library.</string>
     <string name="library_empty_action">Load library</string>
-    <string name="library_no_match_title">No games match</string>
     <string name="library_no_match_message">Try removing a filter or changing the search.</string>
     <string name="library_no_match_action">Clear filters</string>
-    <string name="search_hint">Search your library</string>
     <string name="search_clear">Clear search</string>
-    <string name="filters">Filters</string>
     <string name="filters_count">Filters · %1$d</string>
     <string name="quick_in_progress">In progress</string>
-    <string name="quick_linux">Runs great on Linux</string>
     <string name="quick_deck_verified">Deck Verified</string>
     <string name="quick_under_15h">Under 15 h</string>
-    <string name="quick_recent">Played recently</string>
     <string name="quick_check_hltb">Check HLTB matches · %1$d</string>
     <string name="quick_check_hltb_none">Check HLTB matches</string>
-    <plurals name="stats_line">
-        <item quantity="one">%1$s game · %2$s played</item>
-        <item quantity="other">%1$s games · %2$s played</item>
-    </plurals>
-    <string name="stats_left_to_beat">%1$s · ≈ %2$s left to beat</string>
-    <string name="subtitle_last_played">Last played %1$s</string>
-    <string name="subtitle_left">%1$s · %2$s left</string>
-    <string name="subtitle_reviews">%1$s · %2$d%% positive</string>
-    <string name="subtitle_user_rating">%1$s · Rated %2$s/10</string>
-    <string name="subtitle_recent">%1$s · %2$s last 2 weeks</string>
     <string name="library_hide_game">Hide %1$s</string>
     <string name="library_unhide_game">Unhide %1$s</string>
     <string name="library_game_hidden">Hidden “%1$s”</string>
@@ -155,12 +127,7 @@
 
     <!-- Filters -->
     <string name="filters_reset_all">Reset all</string>
-    <string name="filter_section_play_status">Play status</string>
-    <string name="filter_section_proton">ProtonDB &amp; Linux</string>
-    <string name="filter_section_proton_hint">How well it runs on Linux / Steam Deck via Proton</string>
     <string name="filter_section_deck">Steam Deck</string>
-    <string name="filter_section_length">Time to beat</string>
-    <string name="filter_section_length_hint">HowLongToBeat main story</string>
     <string name="filter_section_players">Players</string>
     <string name="filter_full_controller">Full controller support</string>
     <string name="filter_section_reviews">Steam reviews</string>
@@ -168,22 +135,13 @@
     <string name="filter_reviews_70" formatted="false">70%+ positive</string>
     <string name="filter_reviews_80" formatted="false">80%+</string>
     <string name="filter_reviews_90" formatted="false">90%+</string>
-    <string name="filter_section_tags">Tags</string>
-    <string name="filter_section_tags_hint">Games must have every selected tag</string>
     <string name="filter_tag_with_count">%1$s · %2$d</string>
-    <string name="filter_search_tags">Search tags</string>
     <string name="filter_tags_no_match">No tags match your search.</string>
     <string name="filter_show_fewer_tags">Show fewer tags</string>
     <plurals name="filter_show_all_tags">
         <item quantity="one">Show the %1$d tag</item>
         <item quantity="other">Show all %1$d tags</item>
     </plurals>
-    <plurals name="filter_show_results">
-        <item quantity="one">Show %1$d game</item>
-        <item quantity="other">Show %1$d games</item>
-    </plurals>
-    <string name="filter_hltb_needs_review">Match needs review</string>
-    <string name="filter_show_hidden">Show hidden games</string>
 
     <!-- Your status -->
     <string name="status_playing">Playing</string>
@@ -380,7 +338,6 @@
     <string name="settings_library_remove_title">Remove imported library?</string>
     <string name="settings_library_remove_hint">Remove all imported %s titles from your library?</string>
     <string name="settings_library_remove">Remove library</string>
-    <string name="filter_library_source">Library source</string>
     <string name="playtime_unavailable">Playtime unavailable</string>
     <string name="playtime_manual_hint">Steam doesn\'t track this library, so you can enter the playtime yourself.</string>
     <string name="playtime_hours">Hours</string>
@@ -429,39 +386,12 @@
     <string name="lists_name_label">List name</string>
     <string name="lists_name_placeholder">Play next, Weekend, Steam Deck…</string>
     <string name="lists_create">Create</string>
-    <string name="lists_rename">Rename</string>
-    <string name="lists_rename_title">Rename list</string>
     <string name="lists_delete">Delete</string>
-    <string name="lists_delete_title">Delete list?</string>
-    <string name="lists_delete_message">Delete “%1$s”? Your games stay in your library.</string>
-    <string name="lists_empty_title">No custom lists yet</string>
-    <string name="lists_empty_message">Create a list for the games you want to play next so you always know what to pick up.</string>
-    <string name="lists_card_empty">No games in this list yet.</string>
-    <string name="lists_add_game">Add game</string>
-    <string name="lists_add_game_title">Add to %1$s</string>
-    <string name="lists_add_games">Add games</string>
-    <string name="lists_add_game_search">Search your library</string>
-    <string name="lists_add_game_empty">No games match your search.</string>
-    <plurals name="lists_in_list">
-        <item quantity="one">%1$s game in this list · tap to add or remove</item>
-        <item quantity="other">%1$s games in this list · tap to add or remove</item>
-    </plurals>
-    <string name="lists_more_actions">More actions for %1$s</string>
-    <string name="lists_game_actions">More actions for %1$s</string>
-    <string name="lists_move_top">Move to top</string>
-    <string name="lists_move_bottom">Move to bottom</string>
-    <string name="lists_stat_left">≈ %1$s left</string>
-    <string name="lists_stat_played">%1$s played</string>
-    <string name="lists_open_in_library">Open in library</string>
     <string name="lists_move_up">Move up</string>
     <string name="lists_move_down">Move down</string>
-    <string name="lists_drag_handle">Drag to reorder %1$s</string>
     <string name="lists_position">#%1$d of %2$d</string>
-    <string name="lists_remove_game">Remove from list</string>
     <string name="lists_add_to_new">New list</string>
     <string name="lists_detail_hint">Tap a list to add or remove this game, or create a new list.</string>
-    <string name="filter_section_lists">Custom lists</string>
-    <string name="filter_lists_all">All games</string>
 
     <!-- Steam Family -->
     <string name="family_title">Steam Family</string>
@@ -569,9 +499,7 @@
     <string name="rec_reason_progress_left">%1$d%% complete · ~%2$s left</string>
 
     <!-- OmniShelf Media & Integrations -->
-    <string name="library_back_to_omnishelf">‹ Back to OmniShelf</string>
     <string name="detail_opinions">Reviews</string>
-    <string name="persistence_warning_title">Local data warning</string>
     <string name="persistence_warning_dismiss">Dismiss</string>
 
     <string name="media_games_action">Games</string>
@@ -707,4 +635,155 @@
     <string name="integrations_error_check_credential">Check the credential and try again.</string>
     <string name="integrations_error_server_access">Couldn\'t reach the server. Check your connection and token.</string>
     <string name="integrations_error_network">Couldn\'t contact the server.</string>
+    <!-- Direction C: navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_lists">Lists</string>
+    <string name="nav_stats">Stats</string>
+
+    <!-- Direction C: categories, statuses, time -->
+    <string name="kind_game">Game</string>
+    <string name="kind_movie">Movie</string>
+    <string name="kind_series">Series</string>
+    <string name="kind_anime">Anime</string>
+    <string name="kind_book">Book</string>
+    <string name="kinds_game">Games</string>
+    <string name="kinds_movie">Movies</string>
+    <string name="kinds_series">Series</string>
+    <string name="kinds_anime">Anime</string>
+    <string name="kinds_book">Books</string>
+    <string name="stage_pending">Pending</string>
+    <string name="stage_active">In progress</string>
+    <string name="stage_done">Completed</string>
+    <string name="stage_dropped">Dropped</string>
+    <string name="time_under_2h">Under 2 h</string>
+    <string name="time_short">Under 5 h</string>
+    <string name="time_medium">5–15 h</string>
+    <string name="time_long">15–40 h</string>
+    <string name="time_very_long">40 h+</string>
+    <string name="time_unknown">No data</string>
+    <string name="unit_hours_minutes">%1$d h %2$d min</string>
+
+    <!-- Direction C: progress lines -->
+    <string name="line_game_of">%1$s of ~%2$s</string>
+    <string name="line_game_length">%1$s · ~%2$s</string>
+    <string name="line_left">≈ %1$s left</string>
+    <string name="line_series">S%1$d · E%2$d</string>
+    <string name="line_series_total">S%1$d · E%2$d of %3$d</string>
+    <string name="line_anime">Ep %1$d</string>
+    <string name="line_anime_total">Ep %1$d / %2$d</string>
+    <string name="line_book_percent">%1$d %%</string>
+    <string name="line_book_page">p. %1$d</string>
+    <string name="line_book_page_total">p. %1$d / %2$d</string>
+    <plurals name="line_book_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
+
+    <!-- Direction C: Library -->
+    <string name="shelf_search_hint">Search titles, authors, studios</string>
+    <string name="shelf_category_all">All</string>
+    <plurals name="shelf_count">
+        <item quantity="one">%1$s title</item>
+        <item quantity="other">%1$s titles</item>
+    </plurals>
+    <plurals name="shelf_count_filtered">
+        <item quantity="one">%1$s of %2$s title</item>
+        <item quantity="other">%1$s of %2$s titles</item>
+    </plurals>
+    <string name="shelf_count_left">%1$s · ≈ %2$s left</string>
+    <string name="shelf_random_pick">Pick one at random</string>
+    <string name="shelf_sort_by_status">By status</string>
+    <string name="shelf_sort_last_activity">Last activity</string>
+    <string name="shelf_sort_time_to_finish">Time to finish</string>
+    <string name="shelf_sort_time_left">Time left</string>
+    <string name="shelf_sort_community">Community score</string>
+    <string name="shelf_sort_playtime">Playtime (games)</string>
+    <string name="shelf_sort_protondb">ProtonDB (games)</string>
+    <string name="shelf_sort_steam_reviews">Steam reviews (games)</string>
+    <string name="shelf_quick_pending">Pending</string>
+    <string name="shelf_quick_linux">Linux-ready</string>
+    <string name="shelf_clear_all">Clear all</string>
+    <string name="shelf_empty_title">Nothing here yet</string>
+    <string name="shelf_empty_message">Sync your games or add a movie, series or book from Explore.</string>
+    <string name="shelf_no_match_title">No titles match</string>
+    <string name="shelf_chip_hidden">Including hidden</string>
+    <string name="shelf_chip_rating">Your rating %1$s</string>
+    <string name="shelf_chip_community">Community %1$d %%+</string>
+    <string name="shelf_chip_list">List: %1$s</string>
+    <string name="shelf_chip_steam_reviews">Steam %1$d %%+</string>
+    <string name="shelf_chip_paused"> (paused)</string>
+    <string name="shelf_remove_filter">Remove filter: %1$s</string>
+
+    <!-- Direction C: All filters -->
+    <string name="shelf_all_filters">All filters</string>
+    <string name="shelf_filter_status">Status</string>
+    <string name="shelf_filter_hidden">Hidden</string>
+    <string name="shelf_filter_time">Time to finish</string>
+    <string name="shelf_filter_time_hint">Main story for games, runtime for movies and series, pages for books</string>
+    <string name="shelf_filter_community">Community score</string>
+    <string name="shelf_filter_community_hint">Steam reviews, IMDb, AniList, Open Library…</string>
+    <string name="shelf_percent_plus">%1$d %%+</string>
+    <string name="shelf_filter_critics">Critics</string>
+    <string name="shelf_filter_critics_75" formatted="false">Critics 75 %+</string>
+    <string name="shelf_filter_lists">Lists</string>
+    <string name="shelf_filter_lists_all">Whole library</string>
+    <string name="shelf_filter_genres">Genres and tags</string>
+    <string name="shelf_filter_genres_hint">Titles must have every one you select</string>
+    <string name="shelf_filter_genres_search">Search genres and tags</string>
+    <plurals name="shelf_show_results">
+        <item quantity="one">Show %1$d title</item>
+        <item quantity="other">Show %1$d titles</item>
+    </plurals>
+    <string name="shelf_games_block">Games</string>
+    <string name="shelf_games_hint">Only narrows games; other categories ignore these filters.</string>
+    <plurals name="shelf_games_active">
+        <item quantity="one">Only narrows games · %1$d on</item>
+        <item quantity="other">Only narrows games · %1$d on</item>
+    </plurals>
+    <string name="shelf_games_paused">Paused: games aren\'t in the chosen category.</string>
+    <string name="shelf_games_will_it_run">Will it run? ProtonDB &amp; Linux</string>
+    <string name="shelf_games_play">Play</string>
+    <string name="shelf_games_store">Store</string>
+    <string name="shelf_games_data">Data</string>
+    <string name="shelf_games_steam_tags">Steam tags</string>
+
+    <!-- Direction C: Home -->
+    <string name="tonight_title">Tonight I have…</string>
+    <string name="tonight_label_time">Time</string>
+    <string name="tonight_label_what">To</string>
+    <string name="tonight_label_where">Where (games only)</string>
+    <string name="tonight_time_30m">30 min</string>
+    <string name="tonight_time_1h">1 h</string>
+    <string name="tonight_time_2h">2 h</string>
+    <string name="tonight_time_evening">An evening</string>
+    <string name="tonight_time_any">No limit</string>
+    <string name="tonight_what_anything">Anything</string>
+    <string name="tonight_what_play">Play</string>
+    <string name="tonight_what_watch">Watch</string>
+    <string name="tonight_what_read">Read</string>
+    <string name="tonight_where_anywhere">Anywhere</string>
+    <string name="tonight_where_deck">Steam Deck</string>
+    <string name="tonight_where_linux">Linux</string>
+    <string name="tonight_nothing_fits">Nothing fits</string>
+    <plurals name="tonight_fits">
+        <item quantity="one">1 thing fits</item>
+        <item quantity="other">%1$d things fit</item>
+    </plurals>
+    <string name="tonight_order_hint">What uses the time best first, alternating categories</string>
+    <string name="tonight_try_more">Try more time or “anything”.</string>
+    <string name="tonight_open_in_library">Open in Library</string>
+    <string name="plan_finish">Finish it · %1$s</string>
+    <plurals name="plan_episodes">
+        <item quantity="one">Next episode · %2$s</item>
+        <item quantity="other">Next %1$d episodes · %2$s</item>
+    </plurals>
+    <plurals name="plan_pages">
+        <item quantity="one">Read %1$d page · %2$s</item>
+        <item quantity="other">Read %1$d pages · %2$s</item>
+    </plurals>
+    <string name="plan_session">A session · %1$s</string>
+    <string name="plan_session_left">A session · %1$s (≈ %2$s left)</string>
+    <string name="home_continue">Pick up where you left off</string>
 </resources>

@@ -154,6 +154,8 @@ data class Work(
 data class Entry(
     val work: Work, val stage: Stage = Stage.PENDING, val progress: Int = 0, val season: Int = 1,
     val rating: Double? = null, val notes: String = "", val changed: Long = 0, val percent: Boolean = false,
+    /** Kept in the library but left out of lists, stats and picks unless "show hidden" is on. */
+    val hidden: Boolean = false,
 ) {
     val canAdvance: Boolean get() = stage in setOf(Stage.PENDING, Stage.ACTIVE) &&
         (work.kind == Kind.SERIES || work.kind == Kind.ANIME && progress < (work.total ?: Int.MAX_VALUE))

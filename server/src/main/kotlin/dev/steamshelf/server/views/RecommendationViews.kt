@@ -1,5 +1,7 @@
 package dev.steamshelf.server.views
 
+import io.ktor.http.encodeURLParameter
+
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.GameRecommendation
@@ -145,7 +147,8 @@ private fun FlowContent.tasteProfileCard(profile: TasteProfile, libraryPrefs: Li
                         span("rec-profile-label") { +"Favorite tags" }
                         div("pills") {
                             profile.topTags.take(6).forEach { tag ->
-                                val tagHref = LibraryParams.url(LibraryView(libraryPrefs.copy(filter = LibraryFilter(tags = setOf(tag.tagId)))))
+                                // Every title with this genre or tag in the unified Library, games and media alike.
+                                val tagHref = "/library?genre=" + dev.steamshelf.shelf.ShelfItem.genreKey(tag.name).encodeURLParameter()
                                 a(href = tagHref, classes = "pill neutral tag-link") {
                                     attributes["title"] = "Show ${tag.name} games in library"
                                     span { +tag.name }

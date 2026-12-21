@@ -207,7 +207,7 @@ fun FlowContent.settingsContent(model: SettingsModel) {
         a(href = "/", classes = "back-link") {
             attributes["data-back"] = ""
             icon("arrow-left")
-            span { +"Library" }
+            span { +"Home" }
         }
         h1 { +"Settings" }
         a("/settings/integrations", classes = "btn primary") {

@@ -13,6 +13,8 @@ import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.sync.WorkManagerSyncLauncher
+import dev.steamshelf.ui.shelf.ShelfSource
+import dev.steamshelf.ui.shelf.ShelfViewStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +28,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
+private val Context.shelfViewDataStore by preferencesDataStore(name = "shelf_view")
 
 private fun deviceStoreCountry(): String =
     Locale.getDefault().country.takeIf { it.length == 2 }?.uppercase(Locale.ROOT) ?: "US"
@@ -92,4 +95,8 @@ class AppContainer(context: Context) {
         ),
         serverApi,
     )
+
+    /** The unified library (games and saved titles) that Home and Library read. */
+    val shelfSource = ShelfSource(repository, appScope)
+    val shelfView = ShelfViewStore(context.applicationContext.shelfViewDataStore, json)
 }

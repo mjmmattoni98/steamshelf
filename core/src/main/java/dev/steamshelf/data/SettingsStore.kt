@@ -193,7 +193,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
     }
 
     suspend fun setThemeMode(mode: ThemeMode) = store.edit {
-        if (mode == ThemeMode.SYSTEM) it.remove(Keys.THEME_MODE) else it[Keys.THEME_MODE] = mode.name
+        if (mode == ThemeMode.DEFAULT) it.remove(Keys.THEME_MODE) else it[Keys.THEME_MODE] = mode.name
     }
 
     private fun androidx.datastore.preferences.core.MutablePreferences.setOrRemove(

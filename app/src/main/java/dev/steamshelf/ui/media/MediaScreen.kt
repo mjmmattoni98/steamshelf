@@ -67,10 +67,18 @@ fun MediaScreen(
     vm: MediaViewModel,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
-    onGames: () -> Unit,
+    onGames: (() -> Unit)?,
     onGame: (Int) -> Unit,
-    onSettings: () -> Unit,
+    onSettings: (() -> Unit)?,
     onIntegrations: () -> Unit,
+    title: String? = null,
+    showBack: Boolean = vm.initialKey.isNotEmpty(),
+    /** Its own tab bar; off when the app's bottom navigation hosts the screen. */
+    showSectionTabs: Boolean = true,
+    onOpenListInLibrary: ((String) -> Unit)? = null,
+    extraActions: @Composable RowScope.() -> Unit = {},
+    /** Rows shown above the base section's content (Home's Tonight picker). */
+    header: LazyListScope.() -> Unit = {},
 ) {
     val v = vm.view
     val b = vm.browse
@@ -87,8 +95,8 @@ fun MediaScreen(
     var reviewFilters by remember(b.key) { mutableStateOf(Filters()) }
     var showAllReviews by remember(b.key) { mutableStateOf(false) }
 
-    BackHandler(enabled = b.key.isEmpty() && b.section != Section.HOME) {
-        vm.show(Browse(Section.HOME))
+    BackHandler(enabled = b.key.isEmpty() && b.section != vm.baseSection) {
+        vm.show(Browse(vm.baseSection))
     }
 
     LaunchedEffect(sync.errorId) {
@@ -110,28 +118,33 @@ fun MediaScreen(
                 TopAppBar(
                     title = {
                         Text(
-                            v?.detail?.work?.title ?: stringResource(R.string.app_name),
+                            v?.detail?.work?.title ?: title ?: stringResource(R.string.app_name),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
                     navigationIcon = {
-                        if (vm.initialKey.isNotEmpty()) {
+                        if (showBack) {
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                             }
                         }
                     },
                     actions = {
-                        TextButton(onClick = onGames) { Text(stringResource(R.string.media_games_action)) }
+                        if (onGames != null) {
+                            TextButton(onClick = onGames) { Text(stringResource(R.string.media_games_action)) }
+                        }
+                        extraActions()
                         IconButton(
                             onClick = { vm.show(refresh = true, forceRefresh = true) },
                             enabled = !vm.busy,
                         ) {
                             Icon(Icons.Default.Refresh, stringResource(R.string.media_refresh))
                         }
-                        IconButton(onClick = onSettings) {
-                            Icon(Icons.Default.Settings, stringResource(R.string.settings_title))
+                        if (onSettings != null) {
+                            IconButton(onClick = onSettings) {
+                                Icon(Icons.Default.Settings, stringResource(R.string.settings_title))
+                            }
                         }
                     },
                 )
@@ -168,7 +181,7 @@ fun MediaScreen(
             }
         },
         bottomBar = {
-            if (b.key.isEmpty()) {
+            if (b.key.isEmpty() && showSectionTabs) {
                 NavigationBar {
                     Section.entries.forEach { tab ->
                         val icon = when (tab) {
@@ -203,6 +216,7 @@ fun MediaScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = gap,
         ) {
+            if (b.key.isEmpty() && b.section == vm.baseSection) header()
             if (v == null) {
                 items(3, key = { "skeleton-$it" }) { SkeletonCard() }
                 return@LazyColumn
@@ -301,7 +315,7 @@ fun MediaScreen(
                             }
                         }
                     }
-                    Section.LISTS -> mixed(v, vm, onOpen)
+                    Section.LISTS -> mixed(v, vm, onOpen, onOpenListInLibrary)
                     Section.STATS -> {
                         item(key = "stats-heading") { Heading(stringResource(R.string.media_stats_heading)) }
                         items(v.library.stats(locale), key = { "stat-${it.name}" }) { metric ->
@@ -699,7 +713,9 @@ private fun Details(
                                     Change(
                                         Operation.SAVE,
                                         work.key,
-                                        tracking(work, stage, progress, season, rating, notes, percent),
+                                        // The form doesn't edit visibility: keep a hidden title hidden.
+                                        tracking(work, stage, progress, season, rating, notes, percent)
+                                            .copy(hidden = current?.hidden == true),
                                         revision = v.shelf.revision,
                                     )
                                 }) { show = false }
@@ -931,7 +947,7 @@ private fun LazyListScope.opinions(
     }
 }
 
-private fun LazyListScope.mixed(v: View, vm: MediaViewModel, onOpen: (String) -> Unit) {
+private fun LazyListScope.mixed(v: View, vm: MediaViewModel, onOpen: (String) -> Unit, onOpenInLibrary: ((String) -> Unit)?) {
     val list = v.selectedList
     val rev = v.shelf.revision
     item(key = "mixed-header") {
@@ -968,6 +984,11 @@ private fun LazyListScope.mixed(v: View, vm: MediaViewModel, onOpen: (String) ->
                 ) { Text(stringResource(R.string.media_rename)) }
                 TextButton(onClick = { confirmDelete = true }, enabled = !vm.busy) {
                     Text(stringResource(R.string.media_delete_list), color = MaterialTheme.colorScheme.error)
+                }
+                if (onOpenInLibrary != null) {
+                    TextButton(onClick = { onOpenInLibrary(list.id) }) {
+                        Text(stringResource(R.string.tonight_open_in_library))
+                    }
                 }
             }
         }

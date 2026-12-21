@@ -1,5 +1,9 @@
 package dev.steamshelf.server.views
 
+import dev.steamshelf.server.views.shelf.ShelfNav
+import dev.steamshelf.server.views.shelf.Tx
+import dev.steamshelf.server.views.shelf.shelfHeader
+
 import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.SyncStatus
@@ -78,13 +82,22 @@ fun HTML.page(
         link(rel = "icon", href = "/static/icon.svg", type = "image/svg+xml")
         link(rel = "apple-touch-icon", href = "/static/icon-192.png")
         link(rel = "stylesheet", href = "/static/app.css?v=${chrome.assetVersion}")
+        link(rel = "stylesheet", href = "/static/shelf.css?v=${chrome.assetVersion}")
         script(src = "/static/htmx.min.js?v=${chrome.assetVersion}") { defer = true }
         script(src = "/static/app.js?v=${chrome.assetVersion}") { defer = true }
     }
-    body(classes = bodyClass) {
+    body(classes = "shelf $bodyClass") {
         unsafe { +ICON_SPRITE }
         a(href = "#main", classes = "skip-link") { +(if (es) "Saltar al contenido" else "Skip to content") }
-        topBar(chrome, activeNav, es)
+        // Every page shares the unified header; older pages keep their own content layout.
+        val nav = when (activeNav) {
+            NavSection.MEDIA, NavSection.RECOMMENDATIONS -> ShelfNav.HOME
+            NavSection.LIBRARY -> ShelfNav.LIBRARY
+            NavSection.LISTS -> ShelfNav.LISTS
+            NavSection.SETTINGS -> ShelfNav.SETTINGS
+            NavSection.OTHER -> ShelfNav.NONE
+        }
+        shelfHeader(chrome, nav, Tx(if (es) MediaLocale.ES else MediaLocale.EN))
         main {
             id = "main"
             chrome.persistenceWarning?.let { warning ->
@@ -186,7 +199,7 @@ private fun BODY.topBar(chrome: PageChrome, activeNav: NavSection, es: Boolean) 
 }
 
 /** Filled in by app.js from /events; rendered here so the first paint is already right. */
-private fun FlowContent.syncBar(sync: SyncStatus, es: Boolean) {
+internal fun FlowContent.syncBar(sync: SyncStatus, es: Boolean) {
     val pct = if (sync.total > 0) (sync.done * 100 / sync.total).coerceIn(0, 100) else 0
     val stopLabel = if (es) "Detener sincronización" else "Stop syncing"
     div("sync") {
@@ -258,7 +271,7 @@ fun FlowContent.emptyState(title: String, message: String, action: (FlowContent.
 }
 
 /** Feather-style icons (MIT), stroked with currentColor so they follow the text colour. */
-private val ICON_SPRITE = """
+internal val ICON_SPRITE = """
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
 <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10m8 10V4m8 16v-7"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></symbol>

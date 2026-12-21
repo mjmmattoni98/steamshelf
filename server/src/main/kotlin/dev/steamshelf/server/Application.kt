@@ -9,6 +9,7 @@ import dev.steamshelf.server.routes.libraryRoutes
 import dev.steamshelf.server.routes.listRoutes
 import dev.steamshelf.server.routes.recommendationRoutes
 import dev.steamshelf.server.routes.settingsRoutes
+import dev.steamshelf.server.routes.shelfRoutes
 import dev.steamshelf.server.routes.setupRoutes
 import dev.steamshelf.server.routes.syncRoutes
 import dev.steamshelf.server.views.PageChrome
@@ -58,7 +59,7 @@ object BuildInfo {
     /** Changes whenever the CSS or JS does, so browsers can cache them for a year (`?v=` in their URLs). */
     val assetVersion: String by lazy {
         val crc = CRC32()
-        listOf("static/app.css", "static/app.js", "static/htmx.min.js").forEach { path ->
+        listOf("static/app.css", "static/shelf.css", "static/app.js", "static/htmx.min.js").forEach { path ->
             BuildInfo::class.java.classLoader.getResourceAsStream(path)?.use { crc.update(it.readBytes()) }
         }
         java.lang.Long.toHexString(crc.value)
@@ -152,7 +153,8 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
         authenticate(OWNER_AUTH) {
             get("/artwork/{reference}") { call.artwork(container) }
             mediaRoutes(container, chrome)
-            libraryRoutes(container, chrome)
+            shelfRoutes(container, chrome)
+            libraryRoutes()
             recommendationRoutes(container, chrome)
             listRoutes(container, chrome)
             gameRoutes(container, chrome)

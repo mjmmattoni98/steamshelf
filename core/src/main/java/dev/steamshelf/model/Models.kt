@@ -288,7 +288,10 @@ enum class ThemeMode {
     DARK;
 
     companion object {
-        fun parse(raw: String?): ThemeMode = entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SYSTEM
+        /** OmniShelf is dark until the user picks Light or System. */
+        val DEFAULT = DARK
+
+        fun parse(raw: String?): ThemeMode = entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DEFAULT
     }
 }
 

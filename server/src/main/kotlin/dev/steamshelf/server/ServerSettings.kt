@@ -39,6 +39,14 @@ class ServerSettings private constructor(
         val SESSION_KEY = stringPreferencesKey("session_signing_key")
         val INTEGRATIONS = stringPreferencesKey("media_integrations_v1")
         val API_TOKEN_HASH = stringPreferencesKey("api_token_hash")
+        val SHELF_VIEW = stringPreferencesKey("shelf_view_v1")
+    }
+
+    /** The Library's last view as its canonical query string; a bare /library opens it again. */
+    suspend fun shelfView(): String? = store.data.first()[Keys.SHELF_VIEW]
+
+    suspend fun saveShelfView(query: String) {
+        store.edit { if (query.isEmpty()) it.remove(Keys.SHELF_VIEW) else it[Keys.SHELF_VIEW] = query.take(2000) }
     }
 
     internal suspend fun integrations(): String? = store.data.first()[Keys.INTEGRATIONS]

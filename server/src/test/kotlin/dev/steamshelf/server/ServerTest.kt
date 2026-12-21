@@ -169,6 +169,19 @@ class ServerTest {
         return get(pathAndQuery, block)
     }
 
+    /** GETs [url] and follows the server's redirects (old URLs redirect to the new pages), keeping cookies. */
+    private suspend fun HttpClient.follow(
+        url: String,
+        block: io.ktor.client.request.HttpRequestBuilder.() -> Unit = {},
+    ): HttpResponse {
+        var response = get(url, block)
+        repeat(5) {
+            if (response.status != HttpStatusCode.Found) return response
+            response = get(requireNotNull(response.headers[HttpHeaders.Location]), block)
+        }
+        return response
+    }
+
     /** Signs in as the owner, enters the API key and waits for the first sync to finish. */
     private suspend fun HttpClient.setUpOwner() {
         assertEquals("/setup", signIn().headers[HttpHeaders.Location])
@@ -214,9 +227,10 @@ class ServerTest {
         assertEquals(HttpStatusCode.NotModified, phone.get("/api/v1/media") {
             header(HttpHeaders.Authorization, token); header(HttpHeaders.IfNoneMatch, etag)
         }.status)
-        val details = web.get("/media?key=${work.key}").bodyAsText()
-        assertEquals(2, details.split("src=\"$url\"").size - 1)
-        assertTrue(web.get("/media?tab=SHELF&kind=BOOK").bodyAsText().contains(url))
+        assertEquals("/titles/${work.key}", web.get("/media?key=${work.key}").headers[HttpHeaders.Location])
+        val details = web.get("/titles/${work.key}").bodyAsText()
+        assertEquals(1, details.split("src=\"$url\"").size - 1)
+        assertTrue(web.get("/library?category=book").bodyAsText().contains(url))
         assertFalse(details.contains("https://covers.openlibrary.org/"))
         val art = web.get(url)
         assertEquals("image/png", art.headers[HttpHeaders.ContentType])
@@ -257,12 +271,14 @@ class ServerTest {
         }
         val series = Work("maze-44933", Kind.SERIES, "Severance", imdb = "tt11280740")
         container.repository.changeShelf(Change(Operation.SAVE, series.key, Entry(series, notes = "PRIVATE-NOTES"), revision = 0))
-        val detail = "/media?key=maze-44933"
+        val detail = "/titles/maze-44933"
+        val reviews = "/media?key=maze-44933&opinions=1"
+        assertEquals(detail, web.get("/media?key=maze-44933").headers[HttpHeaders.Location])
         val empty = web.get(detail) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(empty.contains("Conectar TMDB o Trakt"))
         assertTrue(empty.contains("https://www.imdb.com/title/tt11280740/reviews/"))
         assertFalse(empty.contains("https://letterboxd.com/search/Severance/"))
-        assertTrue(web.get("$route?work=ol-OL893414W") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("/media?key=ol-OL893414W"))
+        assertTrue(web.get("$route?work=ol-OL893414W") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("/titles/ol-OL893414W"))
         assertTrue(web.get("$route?work=maze-44933") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Volver a la ficha"))
         // Verify English locale renders consistent English UI on the same media route too.
         assertTrue(web.get(detail).bodyAsText().contains("Connect TMDB or Trakt"))
@@ -282,16 +298,17 @@ class ServerTest {
         assertEquals(HttpStatusCode.OK, save(IntegrationEdit(1, Integration.TMDB, "test-tmdb-private")).status)
         val fast = web.get(detail) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(fast.contains("Severance") && fast.contains("hx-trigger=\"load\""))
-        val html = web.get("$detail&opinions=1") {
+        val html = web.get(reviews) {
             header("HX-Request", "true")
             header(HttpHeaders.AcceptLanguage, "es")
         }.bodyAsText()
-        assertFalse(html.contains("om-hero"))
+        assertFalse(html.contains("s-hero"))
+        assertFalse(html.contains("<!DOCTYPE html>"))
         assertTrue(html.contains("Una serie excelente"))
         assertTrue(html.contains("Beautiful shots"))
         assertTrue(web.get(detail) { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Beautiful shots"))
         assertTrue(html.contains("Español (1)") && html.contains("Inglés (1)"))
-        val english = web.get("$detail&language=en") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
+        val english = web.get("$detail?language=en") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(english.contains("Beautiful shots"))
         assertFalse(english.contains("Una serie excelente"))
         assertFalse(html.contains("Analizar opiniones con IA"))
@@ -347,7 +364,8 @@ class ServerTest {
         web.setUpOwner()
         val key = "ol-OL8479867W"
         suspend fun search(q: String): String {
-            val page = web.get("/media?tab=SEARCH&kind=BOOK&q=$q").bodyAsText()
+            assertTrue(web.get("/media?tab=SEARCH&kind=BOOK&q=$q").headers[HttpHeaders.Location]!!.startsWith("/explore?"))
+            val page = web.get("/explore?kind=BOOK&q=$q").bodyAsText()
             return requireNotNull(Regex("$key~[a-f0-9-]+").find(page)).value
         }
         suspend fun save(preview: String) {
@@ -355,23 +373,23 @@ class ServerTest {
                 append("revision", container.repository.shelf.value.revision.toString())
                 append("op", "SAVE"); append("key", preview); append("progress", "24")
                 append("stage", "ACTIVE"); append("notes", "Keep this")
-            })
+            }) { header(HttpHeaders.Referrer, "http://localhost/titles/$preview") }
             assertEquals(HttpStatusCode.Found, result.status)
-            assertEquals("/media?key=$key", result.headers[HttpHeaders.Location])
+            assertEquals("/titles/$key", result.headers[HttpHeaders.Location])
         }
         val spanish = search("El%20nombre%20del%20viento")
         val english = search("The%20Name%20of%20the%20Wind")
-        val es = web.get("/media?key=$spanish").bodyAsText()
+        val es = web.get("/titles/$spanish").bodyAsText()
         assertTrue(es.contains("<h1>El nombre del viento</h1>"))
         assertTrue(es.contains("value=\"$spanish\""))
-        assertTrue(web.get("/media?key=$english").bodyAsText().contains("<h1>The Name of the Wind</h1>"))
+        assertTrue(web.get("/titles/$english").bodyAsText().contains("<h1>The Name of the Wind</h1>"))
         save(english)
         val before = container.repository.shelf.value.entries.getValue(key)
         assertTrue(before.work.image!!.endsWith("/123-M.jpg"))
-        val preview = web.get("/media?key=$spanish").bodyAsText()
+        val preview = web.get("/titles/$spanish").bodyAsText()
         assertTrue(preview.contains("<h1>El nombre del viento</h1>"))
         assertTrue(preview.contains("Keep this"))
-        assertTrue(web.get("/media?key=$key").bodyAsText().contains("<h1>The Name of the Wind</h1>"))
+        assertTrue(web.get("/titles/$key").bodyAsText().contains("<h1>The Name of the Wind</h1>"))
         assertEquals(before, container.repository.shelf.value.entries.getValue(key))
         save(spanish)
         val after = container.repository.shelf.value.entries.values.single()
@@ -398,9 +416,11 @@ class ServerTest {
             contentType(ContentType.Application.Json)
             setBody(container.json.encodeToString(Change.serializer(), change))
         }
-        assertTrue(web.get("/media") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Qué te apetece"))
-        assertTrue(web.get("/media").bodyAsText().contains("What are you in the mood for"))
-        assertTrue(web.get("/media?tab=SEARCH&kind=GAME&q=Portal") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("owned-620"))
+        assertEquals("/", web.get("/media").headers[HttpHeaders.Location])
+        assertTrue(web.get("/") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Ciencia ficción en menos de dos horas"))
+        assertTrue(web.get("/").bodyAsText().contains("Sci-fi I can finish in under two hours"))
+        // Owned games found in Explore open their game page.
+        assertTrue(web.follow("/media?tab=SEARCH&kind=GAME&q=Portal") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("href=\"/games/620\""))
         val add = web.submitForm("/media/change", parameters {
             append("revision", "0"); append("op", "SAVE"); append("kind", "BOOK"); append("manual", "1")
             append("title", "Dune <script>alert(1)</script>"); append("genres", "Ciencia ficción")
@@ -411,8 +431,8 @@ class ServerTest {
         val changed = Change(Operation.SAVE, key, book.copy(progress = 200, stage = Stage.ACTIVE, rating = 9.5), revision = 1)
         assertEquals(HttpStatusCode.OK, save(changed).status)
         assertEquals(HttpStatusCode.UnprocessableEntity, save(changed).status)
-        val html = web.get("/media?key=$key") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
-        assertTrue(html.contains("Página 200"))
+        val html = web.get("/titles/$key") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
+        assertTrue(html, html.contains("p. 200"))
         assertTrue(html.contains("9.5"))
         assertFalse(html.contains("<script>alert"))
         assertEquals(HttpStatusCode.OK, save(Change(Operation.CREATE, name = "Next", revision = 2)).status)
@@ -420,18 +440,20 @@ class ServerTest {
         for ((i, id) in listOf(key, "owned-620").withIndex()) {
             assertEquals(HttpStatusCode.OK, save(Change(Operation.ADD, id, list = list, revision = i + 3L)).status)
         }
-        val mixed = web.get("/media?tab=LISTS&list=$list") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
+        assertEquals("/lists?list=$list", web.get("/media?tab=LISTS&list=$list").headers[HttpHeaders.Location])
+        val mixed = web.get("/lists?list=$list") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(mixed.contains("Dune"))
         assertTrue(mixed.contains("Portal 2"))
-        assertTrue(web.get("/media?tab=STATS") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Página 200"))
-        assertTrue(web.get("/media?tab=SHELF&kind=BOOK") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Dune"))
+        assertTrue(web.follow("/media?tab=STATS") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Página 200"))
+        assertTrue(web.follow("/media?tab=SHELF&kind=BOOK") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText().contains("Dune"))
         val snapshot = mobile.get("/api/v1/library") { header(HttpHeaders.Authorization, bearer) }
         assertEquals(state(), container.json.decodeFromString(LibrarySnapshot.serializer(), snapshot.bodyAsText()).shelf)
         assertEquals(HttpStatusCode.Forbidden, web.submitForm("/media/change", parameters {
             append("revision", "5"); append("op", "REMOVE"); append("key", key)
         }) { header(HttpHeaders.Origin, "https://example.org") }.status)
-        assertEquals(HttpStatusCode.NotFound, web.get("/media?key=missing").status)
-        assertEquals(HttpStatusCode.UnprocessableEntity, web.get("/media?kind=INVALID").status)
+        assertEquals(HttpStatusCode.NotFound, web.follow("/media?key=missing").status)
+        // An unknown category is ignored rather than failing the page.
+        assertEquals(HttpStatusCode.OK, web.get("/explore?kind=INVALID").status)
         assertEquals(5L, state().revision)
         container.repository.clearEnrichment()
         assertEquals(5L, state().revision)
@@ -462,9 +484,10 @@ class ServerTest {
         val client = browser()
         client.setUpOwner()
 
-        val library = client.get("/").bodyAsText()
+        assertEquals(HttpStatusCode.OK, client.get("/").status)
+        val library = client.get("/library?category=game").bodyAsText()
         listOf("Hollow Knight", "Portal 2", "Hades").forEach { assertTrue(it, library.contains(it)) }
-        assertTrue(library.contains("3 games"))
+        assertTrue(library, Regex("""id="shelf-count">3\b""").containsMatchIn(library))
         assertEquals(1, backend.openIdChecks.get())
     }
 
@@ -515,22 +538,30 @@ class ServerTest {
         val client = browser()
         client.setUpOwner()
 
-        val unplayed = client.get("/?play=unplayed").bodyAsText()
+        // Old games library URLs on "/" open the same games in the unified Library.
+        assertEquals("/library?category=game&play=unplayed", client.get("/?play=unplayed").headers[HttpHeaders.Location])
+        val unplayed = client.follow("/?play=unplayed").bodyAsText()
         assertTrue(unplayed.contains("Hades"))
         assertFalse(unplayed.contains("Hollow Knight"))
-        assertTrue(unplayed.contains("1 of 3 games"))
+        assertTrue(unplayed, unplayed.contains("1 of 3"))
 
-        val search = client.get("/?q=portal").bodyAsText()
+        val search = client.follow("/?q=portal").bodyAsText()
         assertTrue(search.contains("Portal 2"))
         assertFalse(search.contains("Hades"))
+        val librarySearch = client.get("/library?category=game&q=portal").bodyAsText()
+        assertTrue(librarySearch.contains("Portal 2"))
+        assertFalse(librarySearch.contains("Hades"))
 
-        val fragment = client.get("/library/items?q=portal&offset=0").bodyAsText()
+        val fragment = client.get("/library/more?category=game&q=portal&offset=0").bodyAsText()
         assertTrue(fragment.contains("Portal 2"))
         assertFalse(fragment.contains("Hades"))
 
+        // The old "random game" link picks from the same games in the unified Library.
         val random = client.get("/random?q=portal")
         assertEquals(HttpStatusCode.Found, random.status)
-        assertEquals("/games/620", random.headers[HttpHeaders.Location])
+        assertEquals("/library/random?category=game&q=portal", random.headers[HttpHeaders.Location])
+        assertEquals("/library/random?category=game", client.get("/random").headers[HttpHeaders.Location])
+        assertEquals("/games/620", client.get("/library/random?category=game&q=portal").headers[HttpHeaders.Location])
     }
 
     @Test
@@ -538,12 +569,17 @@ class ServerTest {
         val client = browser()
         client.setUpOwner()
 
-        val response = client.get("/?toggle=unplayed&sort=name&sorted=name&desc=0") { header("HX-Request", "true") }
-        assertEquals("/?play=unplayed", response.headers["HX-Push-Url"])
+        val response = client.get("/library?toggle=flip:play=unplayed&sort=name&sorted=name&desc=0") { header("HX-Request", "true") }
+        assertEquals("/library?play=unplayed&sort=name", response.headers["HX-Push-Url"])
         val body = response.bodyAsText()
-        assertTrue(body.contains("""id="filters-body" hx-swap-oob="true""""))
-        // The view is remembered for a bare "/".
-        assertTrue(client.get("/").bodyAsText().contains("1 of 3 games"))
+        assertTrue(body.contains("""id="shelf-filters-body" hx-swap-oob="true""""))
+        assertTrue(body.contains("Hades"))
+        assertFalse(body.contains("Hollow Knight"))
+        // The view is remembered for a bare "/library".
+        assertTrue(client.get("/library").bodyAsText().contains("1 of 3"))
+        // An old quick-chip URL on "/" still applies its toggle on the way to the Library.
+        val legacy = client.get("/?toggle=unplayed").headers[HttpHeaders.Location].orEmpty()
+        assertTrue(legacy, legacy.startsWith("/library?category=game") && legacy.contains("play=unplayed"))
     }
 
     @Test
@@ -623,17 +659,19 @@ class ServerTest {
         val unmatched = container.repository.items.first().single { it.source == LibrarySource.PLAYSTATION }
         assertEquals(null, unmatched.steamAppId)
 
-        val filtered = client.get("/?source=gog").bodyAsText()
+        val filtered = client.get("/library?category=game&source=gog").bodyAsText()
         assertTrue(filtered.contains("Hollow Knight"))
-        assertTrue(filtered.contains("Playtime unavailable"))
+        assertTrue(filtered, filtered.contains("Playtime unknown"))
+        // The imported game shows the matched Steam game's artwork, served locally.
         assertTrue(filtered.contains(artworkUrl("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/367520/header.jpg")))
-        assertTrue(filtered.contains("Verified"))
         assertFalse(filtered.contains("Alan Wake 2"))
+        assertTrue(filtered.contains("/games/${imported.appId}"))
         assertFalse(filtered.contains("/games/367520"))
-        assertFalse(client.get("/?source=gog&play=unplayed").bodyAsText().contains("Hollow Knight"))
-        assertTrue(client.get("/?source=gog&proton=platinum").bodyAsText().contains("Hollow Knight"))
-        assertTrue(client.get("/?source=ea").bodyAsText().contains("Mass Effect Legendary Edition"))
-        assertTrue(client.get("/?source=battle_net").bodyAsText().contains("Diablo IV"))
+        assertTrue(client.get("/library?category=game&source=gog&deck=verified").bodyAsText().contains("Hollow Knight"))
+        assertFalse(client.get("/library?category=game&source=gog&play=unplayed").bodyAsText().contains("Hollow Knight"))
+        assertTrue(client.get("/library?category=game&source=gog&proton=platinum").bodyAsText().contains("Hollow Knight"))
+        assertTrue(client.follow("/?source=ea").bodyAsText().contains("Mass Effect Legendary Edition"))
+        assertTrue(client.get("/library?category=game&source=battle_net").bodyAsText().contains("Diablo IV"))
 
         val gamePath = "/games/${imported.appId}"
         val matchedPage = client.get(gamePath).bodyAsText()
@@ -717,7 +755,7 @@ class ServerTest {
         assertEquals(HttpStatusCode.OK, client.submitForm("$path/status", parameters { append("status", "playing") }).status)
         val playing = container.repository.items.first().single { it.appId == imported.appId }
         assertEquals(PlayStatus.PLAYING, playing.status)
-        assertTrue(client.get("/?play=playing").bodyAsText().contains("Shadow of the Colossus"))
+        assertTrue(client.get("/library?category=game&play=playing").bodyAsText().contains("Shadow of the Colossus"))
 
         val cleared = client.submitForm("$path/playtime", parameters { append("clear", "1") })
         assertEquals(HttpStatusCode.OK, cleared.status)
@@ -820,7 +858,7 @@ class ServerTest {
         }
         assertEquals(HttpStatusCode.NoContent, statusRes.status)
         assertEquals(PlayStatus.FINISHED, container.repository.items.first().single { it.appId == 367520 }.status)
-        assertTrue(web.get("/?play=beaten").bodyAsText().contains("Hollow Knight"))
+        assertTrue(web.follow("/?play=beaten").bodyAsText().contains("Hollow Knight"))
 
         // Cross-site API write is still blocked.
         val crossSite = api.put("/api/v1/games/367520/status") {
@@ -934,60 +972,59 @@ class ServerTest {
         val web = browser()
         web.setUpOwner()
 
-        // Create a list on web and reject duplicate name.
-        val createRes = web.submitForm("/lists", parameters { append("name", "Play next") })
-        assertEquals(HttpStatusCode.OK, createRes.status)
-        assertTrue(createRes.bodyAsText().contains("Play next"))
-        val dupRes = web.submitForm("/lists", parameters { append("name", "play next") })
-        assertEquals(HttpStatusCode.UnprocessableEntity, dupRes.status)
+        // Create a list on web the way the Lists page does: every list lives in the shelf.
+        val createRes = web.submitForm("/media/change", parameters {
+            append("op", "CREATE")
+            append("name", "Play next")
+            append("revision", container.repository.shelf.value.revision.toString())
+        })
+        assertEquals(HttpStatusCode.Found, createRes.status)
+        assertTrue(web.get("/lists").bodyAsText().contains("Play next"))
         val listId = container.repository.lists.value.single().id
 
-        // Add games from game page and list page, then reorder.
+        // Add games from the game pages.
         val firstAdded = web.post("/games/367520/lists/$listId")
         assertEquals(HttpStatusCode.OK, firstAdded.status)
         val firstAddedBody = firstAdded.bodyAsText()
         assertTrue(firstAddedBody.contains("#1 of 1"))
         // Selected list chips use CSS ::before for their checkmark, never a duplicate inline check icon.
         assertFalse(firstAddedBody.contains("""aria-pressed="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"/>"""))
-        assertEquals(HttpStatusCode.OK, web.submitForm("/lists/$listId/games", parameters { append("appId", "620") }).status)
+        val listPage = "/lists?list=$listId"
+        assertEquals(HttpStatusCode.OK, web.post("/games/620/lists/$listId").status)
         assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
 
-        val listsHtml = web.get("/lists").bodyAsText()
-        assertTrue(listsHtml.contains("list-rank top"))
-        assertTrue(listsHtml.contains("list-thumb"))
-        assertTrue(listsHtml.contains("drag-handle"))
-        assertTrue(listsHtml.contains("""data-reorder-url="/lists/$listId/reorder""""))
-        assertTrue(listsHtml.contains("""href="/lists" class="icon-btn active" aria-current="page""""))
+        // The Lists page ranks the games in order, with move/remove controls, under the active Lists nav item.
+        val listsHtml = web.get(listPage).bodyAsText()
+        assertTrue(listsHtml.contains("""<span class="s-rank">1</span>"""))
+        assertTrue(listsHtml.indexOf("Hollow Knight") < listsHtml.indexOf("Portal 2"))
+        // Every list lives in the shelf now, so its rows change through /media/change like any mixed list.
+        assertTrue(listsHtml.contains("""action="/media/change""""))
+        assertTrue(listsHtml.contains("""name="key" value="owned-620""""))
+        assertTrue(listsHtml.contains("""name="op" value="UP""""))
+        assertTrue(listsHtml.contains("""name="op" value="UNLINK""""))
+        assertTrue(container.repository.shelf.value.lists.single().keys.containsAll(listOf("owned-367520", "owned-620")))
+        assertTrue(listsHtml.contains("""href="/library?list=$listId""""))
+        assertTrue(listsHtml.contains("""<a href="/lists" aria-current="page">"""))
 
-        // Drag-and-drop reorder endpoint (silent 204 for X-SteamShelf-Reorder, HTML otherwise) and CSRF guard.
+        // Game-list form posts go back to the Lists page (htmx ones too), behind the CSRF guard.
         assertEquals(
             HttpStatusCode.Forbidden,
-            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "620,367520") }) {
+            web.submitForm("/lists/$listId/games/620/move", parameters { append("dir", "up") }) {
                 header(HttpHeaders.Origin, "https://evil.example")
             }.status,
         )
+        assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
         assertEquals(
-            HttpStatusCode.NoContent,
-            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "620,367520") }) {
-                header("X-SteamShelf-Reorder", "1")
-            }.status,
+            listPage,
+            web.submitForm("/lists/$listId/games/620/move", parameters { append("dir", "up") }) {
+                header("HX-Request", "true")
+            }.headers[HttpHeaders.Location],
         )
         assertEquals(listOf(620, 367520), container.repository.lists.value.single().appIds)
         assertEquals(
             HttpStatusCode.BadRequest,
-            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "not-an-id") }).status,
+            web.submitForm("/lists/$listId/games/620/move", parameters { append("dir", "sideways") }).status,
         )
-        assertEquals(
-            HttpStatusCode.OK,
-            web.submitForm("/lists/$listId/reorder", parameters { append("appIds", "367520,620") }).status,
-        )
-        assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
-
-        assertEquals(
-            HttpStatusCode.OK,
-            web.submitForm("/lists/$listId/games/620/move", parameters { append("dir", "up") }).status,
-        )
-        assertEquals(listOf(620, 367520), container.repository.lists.value.single().appIds)
 
         // Move priority directly from the game detail page as well.
         val detailPage = web.get("/games/367520").bodyAsText()
@@ -1004,14 +1041,18 @@ class ServerTest {
         assertEquals(listOf(620, 367520), container.repository.lists.value.single().appIds)
 
         // Filter library by the custom list.
-        val filtered = web.get("/?list=$listId").bodyAsText()
+        val filtered = web.get("/library?list=$listId").bodyAsText()
         assertTrue(filtered.contains("Portal 2"))
         assertTrue(filtered.contains("Hollow Knight"))
         assertFalse(filtered.contains("Hades"))
+        assertTrue(web.follow("/?list=$listId").bodyAsText().let { it.contains("Portal 2") && !it.contains("Hades") })
 
-        // Quick toggle chip toggles the list filter on and off.
-        val toggledOff = web.get("/?list=$listId&toggle_list=$listId") { header("HX-Request", "true") }
+        // The list chip toggles the list filter on and off.
+        val toggledOn = web.get("/library?toggle=flip:list=$listId") { header("HX-Request", "true") }
+        assertEquals("/library?list=$listId", toggledOn.headers["HX-Push-Url"])
+        val toggledOff = web.get("/library?list=$listId&toggle=flip:list=$listId") { header("HX-Request", "true") }
         assertFalse(toggledOff.headers["HX-Push-Url"].orEmpty().contains("list="))
+        assertFalse(web.get("/?list=$listId&toggle_list=$listId").headers[HttpHeaders.Location].orEmpty().contains("list="))
 
         // Mobile API can create, edit, add/remove games, merge overrides, and delete lists.
         val token = runBlocking { container.serverSettings.generateApiToken() }
@@ -1023,6 +1064,15 @@ class ServerTest {
         }
         assertEquals(HttpStatusCode.Created, apiCreated.status)
         val weekend = container.json.decodeFromString(GameList.serializer(), apiCreated.bodyAsText())
+
+        // Renaming a game list from the Lists page refuses a duplicate name with an error page, else goes back.
+        val dupRename = web.submitForm("/lists/${weekend.id}/rename", parameters { append("name", "play next") })
+        assertEquals(HttpStatusCode.UnprocessableEntity, dupRename.status)
+        assertTrue(dupRename.bodyAsText().contains("/lists"))
+        assertEquals(
+            "/lists?list=${weekend.id}",
+            web.submitForm("/lists/${weekend.id}/rename", parameters { append("name", "Weekend") }).headers[HttpHeaders.Location],
+        )
 
         val added = api.put("/api/v1/lists/${weekend.id}/games/1145360") {
             header(HttpHeaders.Authorization, "Bearer $token")
@@ -1087,6 +1137,16 @@ class ServerTest {
         assertEquals(listOf(620, 367520, 1145360), mergedSnapshot.lists.single { it.name == "Play next" }.appIds)
         assertEquals(listOf(620), mergedSnapshot.lists.single { it.name == "Deck" }.appIds)
 
+        // Removing a game and deleting a list from the Lists page go back to it.
+        assertEquals(
+            "/lists?list=${weekend.id}",
+            web.post("/lists/${weekend.id}/games/620/remove").headers[HttpHeaders.Location],
+        )
+        assertEquals(listOf(1145360), container.repository.lists.value.single { it.id == weekend.id }.appIds)
+        val deck = mergedSnapshot.lists.single { it.name == "Deck" }
+        assertEquals("/lists", web.post("/lists/${deck.id}/delete").headers[HttpHeaders.Location])
+        assertFalse(container.repository.lists.value.any { it.id == deck.id })
+
         assertEquals(
             HttpStatusCode.NoContent,
             api.delete("/api/v1/lists/${weekend.id}") { header(HttpHeaders.Authorization, "Bearer $token") }.status,
@@ -1100,70 +1160,60 @@ class ServerTest {
         web.setUpOwner()
 
         // Both list and grid views expose hide controls.
-        val listHtml = web.get("/").bodyAsText()
-        assertTrue(listHtml.contains("data-game-hide"))
-        assertTrue(listHtml.contains("""data-app-id="367520""""))
-        val gridHtml = web.get("/?view=grid").bodyAsText()
-        assertTrue(gridHtml.contains("data-game-hide"))
+        val listHtml = web.get("/library?category=game&view=list").bodyAsText()
+        assertTrue(listHtml.contains("""hx-post="/library/hide""""))
+        assertTrue(listHtml, listHtml.contains("owned-367520"))
+        val gridHtml = web.get("/library?category=game").bodyAsText()
+        assertTrue(gridHtml.contains("""hx-post="/library/hide""""))
 
-        // Set a non-default status first so we can verify previousStatus is returned for Undo.
+        // Set a non-default status first, so hiding can hand it back for Undo.
         assertEquals(
             HttpStatusCode.OK,
             web.submitForm("/games/367520/status", parameters { append("status", "finished") }).status,
         )
 
-        // Cross-site POSTs are refused.
-        assertEquals(
-            HttpStatusCode.Forbidden,
-            web.submitForm("/library/games/367520/status", parameters { append("status", "hidden") }) {
-                header(HttpHeaders.Origin, "https://evil.example")
-                header(HttpHeaders.Accept, "application/json")
-            }.status,
-        )
-
-        // Hide Hollow Knight from main view: stillVisible=false, count drops from 3 to 2, previousStatus="finished".
-        val hideRes = web.submitForm("/library/games/367520/status", parameters { append("status", "hidden") }) {
-            header(HttpHeaders.Accept, "application/json")
-        }
+        // Hiding answers with the redrawn item, whose unhide button remembers the old status.
+        val hideRes = web.submitForm("/library/hide", parameters {
+            append("key", "owned-367520"); append("hidden", "true"); append("layout", "list")
+        })
         assertEquals(HttpStatusCode.OK, hideRes.status)
         val hideBody = hideRes.bodyAsText()
-        assertTrue(hideBody, hideBody.contains(""""status":"hidden""""))
-        assertTrue(hideBody, hideBody.contains(""""previousStatus":"finished""""))
-        assertTrue(hideBody, hideBody.contains(""""stillVisible":false"""))
-        assertTrue(hideBody, hideBody.contains(""""itemCount":2"""))
-        assertTrue(hideBody, hideBody.contains("2 games"))
+        assertTrue(hideBody, hideBody.contains("""data-hidden="true""""))
+        assertTrue(hideBody, hideBody.contains("restore") && hideBody.contains("FINISHED"))
+        assertTrue(hideRes.headers["HX-Trigger"].orEmpty().contains("toast"))
         assertEquals(PlayStatus.HIDDEN, container.repository.items.first().single { it.appId == 367520 }.status)
-        assertFalse(web.get("/").bodyAsText().contains("Hollow Knight"))
+        assertFalse(web.get("/library?category=game").bodyAsText().contains("Hollow Knight"))
 
-        // With showHidden enabled, unhiding keeps the game visible and clears HIDDEN status.
-        val hiddenView = web.get("/?hidden=1").bodyAsText()
+        // With hidden titles shown, the game is still listed; unhiding with the remembered status restores it (Undo).
+        val hiddenView = web.get("/library?category=game&hidden=1").bodyAsText()
         assertTrue(hiddenView.contains("Hollow Knight"))
         assertTrue(hiddenView.contains("""data-hidden="true""""))
-        val unhideRes = web.submitForm("/library/games/367520/status?hidden=1", parameters { append("status", "") }) {
-            header(HttpHeaders.Accept, "application/json")
-        }
-        assertEquals(HttpStatusCode.OK, unhideRes.status)
-        val unhideBody = unhideRes.bodyAsText()
-        assertTrue(unhideBody, unhideBody.contains(""""previousStatus":"hidden""""))
-        assertTrue(unhideBody, unhideBody.contains(""""stillVisible":true"""))
-        assertEquals(null, container.repository.items.first().single { it.appId == 367520 }.status)
-
-        // Undo restores the previous status, and invalid inputs return 400 / 404.
-        assertEquals(
-            HttpStatusCode.OK,
-            web.submitForm("/library/games/367520/status", parameters { append("status", "finished") }) {
-                header(HttpHeaders.Accept, "application/json")
-            }.status,
-        )
+        val undo = web.submitForm("/library/hide", parameters {
+            append("key", "owned-367520"); append("hidden", "false"); append("restore", "FINISHED")
+        })
+        assertTrue(undo.bodyAsText().contains("""data-hidden="false""""))
         assertEquals(PlayStatus.FINISHED, container.repository.items.first().single { it.appId == 367520 }.status)
         assertEquals(
-            HttpStatusCode.BadRequest,
-            web.submitForm("/library/games/367520/status", parameters { append("status", "bogus") }).status,
-        )
-        assertEquals(
             HttpStatusCode.NotFound,
-            web.submitForm("/library/games/999999/status", parameters { append("status", "hidden") }).status,
+            web.submitForm("/library/hide", parameters { append("key", "owned-999999"); append("hidden", "true") }).status,
         )
+
+        // The Library's hide button hides and restores in place, answering with the redrawn item.
+        val hidden = web.submitForm("/library/hide", parameters {
+            append("key", "owned-367520"); append("hidden", "true"); append("layout", "list")
+        })
+        assertEquals(HttpStatusCode.OK, hidden.status)
+        assertTrue(hidden.bodyAsText().contains("""data-hidden="true""""))
+        assertEquals(PlayStatus.HIDDEN, container.repository.items.first().single { it.appId == 367520 }.status)
+        assertFalse(web.get("/library?category=game").bodyAsText().contains("Hollow Knight"))
+        assertEquals(HttpStatusCode.Forbidden, web.submitForm("/library/hide", parameters {
+            append("key", "owned-367520"); append("hidden", "false")
+        }) { header(HttpHeaders.Origin, "https://evil.example") }.status)
+        val restored = web.submitForm("/library/hide", parameters { append("key", "owned-367520"); append("hidden", "false") })
+        assertTrue(restored.bodyAsText().contains("""data-hidden="false""""))
+        // Without a status to give back, unhiding clears HIDDEN.
+        assertEquals(null, container.repository.items.first().single { it.appId == 367520 }.status)
+        assertTrue(web.get("/library?category=game").bodyAsText().contains("Hollow Knight"))
     }
 
     @Test
@@ -1225,8 +1275,8 @@ class ServerTest {
         assertEquals("Avatar: Frontiers of Pandora", updated.hltb?.name)
 
         // Library search matches both the alternative title and the original imported title.
-        assertTrue(web.get("/?q=Avatar").bodyAsText().contains("Avatar: Frontiers of Pandora"))
-        assertTrue(web.get("/?q=AFOP").bodyAsText().contains("Avatar: Frontiers of Pandora"))
+        assertTrue(web.get("/library?q=Avatar").bodyAsText().contains("Avatar: Frontiers of Pandora"))
+        assertTrue(web.get("/library?q=AFOP").bodyAsText().contains("Avatar: Frontiers of Pandora"))
 
         // Reset restores the original title.
         val resetHtml = web.submitForm("/games/${afop.appId}/title", parameters { append("reset", "1") }).bodyAsText()
@@ -1296,11 +1346,10 @@ class ServerTest {
         web.setUpOwner()
 
         // Steam games render the same neutral source pill as other platforms.
-        val libraryHtml = web.get("/").bodyAsText()
-        assertTrue(libraryHtml.contains("""<span class="pill neutral source-pill"><span>Steam</span></span>"""))
+        val gamePageHtml = web.get("/games/367520").bodyAsText()
+        assertTrue(gamePageHtml, Regex("""<p class="s-label">Game · [^<]*· Steam</p>""").containsMatchIn(gamePageHtml))
 
         // Game page displays rating control, syncs saves against metadata polls, and preserves unsaved edits across polls.
-        val gamePageHtml = web.get("/games/367520").bodyAsText()
         assertTrue(gamePageHtml.contains("Your rating"))
         assertTrue(gamePageHtml.contains("""step="0.5""""))
         assertTrue(gamePageHtml.contains("""hx-post="/games/367520/rating""""))
@@ -1329,16 +1378,17 @@ class ServerTest {
         val ratedRes = web.submitForm("/games/367520/rating", parameters { append("rating", "9.5") })
         assertEquals(HttpStatusCode.OK, ratedRes.status)
         assertEquals(9.5, runBlocking { container.repository.item(367520)?.rating })
-        assertTrue(ratedRes.bodyAsText().contains("Your rating: 9.5 / 10"))
+        assertTrue(ratedRes.bodyAsText().contains("★ 9.5"))
         assertFalse(ratedRes.bodyAsText().contains("""hx-preserve="true""""))
 
         // Library filters and sorts by personal rating and shows the rating badge.
-        val ratedOnly = web.get("/?rating=at_least_9").bodyAsText()
+        val ratedOnly = web.get("/library?category=game&rating=at_least_9").bodyAsText()
         assertTrue(ratedOnly.contains("Hollow Knight"))
         assertFalse(ratedOnly.contains("Portal 2"))
-        assertTrue(ratedOnly.contains("rating-pill"))
+        assertTrue(ratedOnly.contains("""<span class="s-badge">★ 9.5</span>"""))
+        assertTrue(web.get("/library?category=game&sort=user_rating").bodyAsText().let { it.indexOf("Hollow Knight") < it.indexOf("Portal 2") })
 
-        val unratedOnly = web.get("/?rating=unrated").bodyAsText()
+        val unratedOnly = web.get("/library?category=game&rating=unrated").bodyAsText()
         assertFalse(unratedOnly.contains("Hollow Knight"))
         assertTrue(unratedOnly.contains("Hades"))
 
@@ -1414,62 +1464,62 @@ class ServerTest {
         val web = browser()
         web.setUpOwner()
 
-        // Full page includes color-scheme meta, high-priority LCP image without lazy loading, and back-to-top button.
-        val fullPage = web.get("/").bodyAsText()
+        // Full page includes color-scheme meta and a high-priority LCP image without lazy loading.
+        val fullPage = web.get("/library?category=game&sort=name").bodyAsText()
         assertTrue(fullPage.contains("""<meta name="color-scheme" content="light dark">"""))
-        assertTrue(fullPage.contains("""fetchpriority="high""""))
-        assertTrue(fullPage.contains("""id="back-to-top""""))
+        assertTrue(fullPage, Regex("""<img [^>]*fetchpriority="high"""").containsMatchIn(fullPage))
+        assertFalse(Regex("""<img [^>]*loading="lazy"[^>]*fetchpriority="high"""").containsMatchIn(fullPage))
 
-        // Regular HTMX search/filter omits full document chrome and #filters-body, keeping #results + OOB counts.
-        val htmxSearch = web.get("/?q=portal") { header("HX-Request", "true") }
+        // Regular HTMX search/filter omits full document chrome and the filter drawer, keeping #shelf-results + OOB counts.
+        val htmxSearch = web.get("/library?q=portal") { header("HX-Request", "true") }
         assertEquals(HttpStatusCode.OK, htmxSearch.status)
         assertEquals("HX-Request", htmxSearch.headers[HttpHeaders.Vary])
         val searchBody = htmxSearch.bodyAsText()
         assertFalse(searchBody.contains("<!DOCTYPE html>"))
-        assertTrue(searchBody.contains("""id="results""""))
-        assertTrue(searchBody.contains("""id="filter-badge" hx-swap-oob="true""""))
-        assertTrue(searchBody.contains("""id="sheet-count" hx-swap-oob="true""""))
-        assertFalse(searchBody.contains("""id="filters-body""""))
+        assertTrue(searchBody.contains("""id="shelf-results""""))
+        assertTrue(searchBody.contains("""id="shelf-count" hx-swap-oob="true""""))
+        assertTrue(searchBody, searchBody.contains("""id="shelf-filter-count" hx-swap-oob="true""""))
+        assertFalse(searchBody.contains("""id="shelf-filters-body""""))
         assertTrue(searchBody.contains("Portal 2"))
 
         // History restore still receives the full HTML page.
-        val restore = web.get("/?q=portal") {
+        val restore = web.get("/library?q=portal") {
             header("HX-Request", "true")
             header("HX-History-Restore-Request", "true")
         }.bodyAsText()
         assertTrue(restore.contains("<!DOCTYPE html>"))
 
-        // Game page includes hero backdrop, high-priority header art, closedby="any" dialog, and clickable tag links.
+        // Game page: unified title header, high-priority cover art, closedby="any" dialog, and tag links into the Library.
         val gameHtml = web.get("/games/367520").bodyAsText()
-        assertTrue(gameHtml.contains("""class="game-hero-backdrop""""))
+        assertTrue(gameHtml.contains("""class="s-hero""""))
         assertTrue(gameHtml.contains("""fetchpriority="high""""))
         assertTrue(gameHtml.contains("""closedby="any""""))
-        assertTrue(gameHtml.contains("""href="/?tag="""))
+        assertTrue(gameHtml.contains("""href="/library?genre="""))
 
-        // Tag links from game details and recommendations preserve saved sort and view mode.
-        assertEquals(HttpStatusCode.OK, web.get("/?sort=playtime&desc=1&view=grid").status)
-        val gameWithPrefsHtml = web.get("/games/367520").bodyAsText()
-        assertTrue(gameWithPrefsHtml.contains("&amp;sort=playtime&amp;desc=1&amp;view=grid"))
-        val recWithPrefsHtml = web.get("/recommendations").bodyAsText()
-        assertTrue(recWithPrefsHtml.contains("&amp;sort=playtime&amp;desc=1&amp;view=grid"))
+        // Tag links from recommendations open that tag's games in the Library.
+        val recHtml = web.get("/recommendations").bodyAsText()
+        val tagHref = Regex("""href="(/library\?genre=[^"]+)" class="pill neutral tag-link"""").find(recHtml)!!.groupValues[1].replace("&amp;", "&")
+        val tagPage = web.get(tagHref)
+        assertEquals(HttpStatusCode.OK, tagPage.status)
+        assertTrue(tagPage.bodyAsText().contains("id=\"shelf-results\""))
 
         // Settings page exposes the 3-state Appearance selector.
         val settingsHtml = web.get("/settings").bodyAsText()
         assertTrue(settingsHtml.contains("""data-theme-control"""))
         assertTrue(settingsHtml.contains("Appearance"))
 
-        // Play status filter and quick chip expose "Finished" and match only games marked finished.
-        assertTrue(fullPage.contains("""name="play"""") && fullPage.contains("""value="finished""""))
-        assertTrue(fullPage.contains("""name="toggle"""") && fullPage.contains("""value="finished""""))
+        // The play filter exposes "Finished", its chip toggles it, and it matches only games marked finished.
+        assertTrue(fullPage.contains("""<input type="checkbox" name="play" value="finished">"""))
         assertEquals(
             HttpStatusCode.OK,
             web.submitForm("/games/367520/status", parameters { append("status", "finished") }).status,
         )
-        val finishedToggle = web.get("/?toggle=finished&view=list") { header("HX-Request", "true") }
+        val finishedToggle = web.get("/library?toggle=flip:play=finished&view=list") { header("HX-Request", "true") }
         assertEquals(HttpStatusCode.OK, finishedToggle.status)
-        assertEquals("/?play=finished", finishedToggle.headers["HX-Push-Url"])
+        assertEquals("/library?play=finished&view=list", finishedToggle.headers["HX-Push-Url"])
         val finishedBody = finishedToggle.bodyAsText()
-        assertTrue(finishedBody.contains("""id="filters-body" hx-swap-oob="true""""))
+        assertTrue(finishedBody.contains("""id="shelf-filters-body" hx-swap-oob="true""""))
+        assertTrue(finishedBody.contains("""<input type="checkbox" name="play" value="finished" checked="checked">"""))
         assertTrue(finishedBody.contains("Hollow Knight"))
         assertFalse(finishedBody.contains("Portal 2"))
         assertFalse(finishedBody.contains("Hades"))
@@ -1565,9 +1615,9 @@ class ServerTest {
         assertTrue(body, body.contains("role=\"alert\""))
 
         // Accept-Language q-weights negotiate Spanish over lower-priority English and vice versa.
-        val weightedEs = web.get("/media") { header(HttpHeaders.AcceptLanguage, "fr-FR,es;q=0.9,en;q=0.8") }.bodyAsText()
+        val weightedEs = web.get("/") { header(HttpHeaders.AcceptLanguage, "fr-FR,es;q=0.9,en;q=0.8") }.bodyAsText()
         assertTrue(weightedEs.contains("<html lang=\"es\">"))
-        val weightedEn = web.get("/media") { header(HttpHeaders.AcceptLanguage, "es;q=0.1,en;q=0.9") }.bodyAsText()
+        val weightedEn = web.get("/") { header(HttpHeaders.AcceptLanguage, "es;q=0.1,en;q=0.9") }.bodyAsText()
         assertTrue(weightedEn.contains("<html lang=\"en\">"))
     }
 

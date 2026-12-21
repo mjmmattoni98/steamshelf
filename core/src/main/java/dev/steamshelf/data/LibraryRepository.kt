@@ -25,6 +25,7 @@ import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamLanguage
 import dev.steamshelf.data.steam.SteamMatcher
 import dev.steamshelf.data.steam.SteamStoreMatch
+import dev.steamshelf.media.CollectionList
 import dev.steamshelf.media.Shelf
 import dev.steamshelf.media.ArtworkStore
 import dev.steamshelf.media.CatalogCache
@@ -171,6 +172,8 @@ class LibraryRepository(
                 throw e
             }
             _shelf.value = value
+            // A paired phone shows the server's lists (an older server keeps them outside the shelf).
+            if (settings.serverConnection.first() == null) _lists.value = UnifiedLists.project(value)
             bumpRevision()
             artwork?.pin(value)
         }
@@ -437,6 +440,7 @@ class LibraryRepository(
         Persisted(statuses, STATUS_FILE, MapSerializer(Int.serializer(), PlayStatus.serializer())) { it },
         Persisted(customTitles, TITLES_FILE, MapSerializer(Int.serializer(), String.serializer())) { it },
         Persisted(ratings, RATINGS_FILE, MapSerializer(Int.serializer(), Double.serializer())) { it },
+        // Standalone: a mirror of the lists in the shelf. Paired with a server: the offline copy of its lists.
         Persisted(_lists, LISTS_FILE, ListSerializer(GameList.serializer())) { it },
         Persisted(_tagNames, TAGS_FILE, MapSerializer(Int.serializer(), String.serializer())) { it },
         Persisted(tagLanguage, TAG_LANGUAGE_FILE, String.serializer()) { it ?: SteamLanguage.ENGLISH },
@@ -867,7 +871,7 @@ class LibraryRepository(
         if (incomingHltb.isNotEmpty()) requireWritable(HLTB_FILE)
         if (incomingStore.isNotEmpty()) requireWritable(STORE_FILE)
         if (incomingTitles.isNotEmpty()) requireWritable(TITLES_FILE)
-        if (overrides.lists.isNotEmpty()) requireWritable(LISTS_FILE)
+        if (overrides.lists.isNotEmpty()) requireWritable(MEDIA_FILE)
 
         overrides.shelf?.let { other ->
             remoteSyncLock.withLock {
@@ -932,27 +936,35 @@ class LibraryRepository(
             }
         }
         if (overrides.lists.isNotEmpty()) {
-            listLock.withLock {
-                val merged = _lists.value.toMutableList()
-                for (incoming in overrides.lists) {
-                    val cleanName = runCatching { GameList.normalizeName(incoming.name) }.getOrNull() ?: continue
-                    val resolved = incoming.entries.mapNotNull { entry ->
-                        when {
-                            entry.appId != null && entry.appId > 0 && entry.appId in steamIds -> entry.appId
-                            entry.source != null && entry.name != null ->
-                                importedByKey[entry.source to entry.name.lowercase(Locale.ROOT)]?.appId
-                            else -> null
+            // A phone's game lists join the server's lists (all kept in the shelf) by name.
+            remoteSyncLock.withLock {
+                listLock.withLock {
+                    val before = _shelf.value
+                    val merged = before.lists.toMutableList()
+                    val touched = LinkedHashSet<String>()
+                    for (incoming in overrides.lists) {
+                        val cleanName = runCatching { GameList.normalizeName(incoming.name) }.getOrNull() ?: continue
+                        val resolved = incoming.entries.mapNotNull { entry ->
+                            when {
+                                entry.appId != null && entry.appId > 0 && entry.appId in steamIds -> entry.appId
+                                entry.source != null && entry.name != null ->
+                                    importedByKey[entry.source to entry.name.lowercase(Locale.ROOT)]?.appId
+                                else -> null
+                            }
+                        }.distinct().map(UnifiedLists::ownedKey)
+                        val existingIdx = merged.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+                        if (existingIdx >= 0) {
+                            val existing = merged[existingIdx]
+                            merged[existingIdx] = existing.copy(keys = (existing.keys + resolved).distinct())
+                            touched += existing.id
+                        } else if (merged.size < UnifiedLists.MAX_LISTS) {
+                            val created = CollectionList(UUID.randomUUID().toString(), cleanName, resolved)
+                            merged += created
+                            touched += created.id
                         }
-                    }.distinct()
-                    val existingIdx = merged.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
-                    if (existingIdx >= 0) {
-                        val existing = merged[existingIdx]
-                        merged[existingIdx] = existing.copy(appIds = (existing.appIds + resolved).distinct())
-                    } else if (merged.size < GameList.MAX_LISTS) {
-                        merged += GameList(UUID.randomUUID().toString(), cleanName, resolved)
                     }
+                    storeShelf(before.withLists(merged, touched))
                 }
-                _lists.value = merged
             }
         }
         if (acceptedTitleIds.isNotEmpty()) {
@@ -992,7 +1004,12 @@ class LibraryRepository(
             }
             ListOverride(list.name, entries)
         }
-        val media = shelf.value.takeIf { it.entries.isNotEmpty() || it.lists.isNotEmpty() || it.history.isNotEmpty() }
+        // Lists of games alone also travel as list overrides, which every server version understands; the shelf
+        // goes along only when it holds media (so pairing with a server too old for media still works).
+        val media = shelf.value.takeIf { shelf ->
+            shelf.entries.isNotEmpty() || shelf.history.isNotEmpty() ||
+                shelf.lists.any { list -> list.keys.any { UnifiedLists.appIdOf(it) == null } }
+        }
         val refs = media?.lists.orEmpty().flatMap { it.keys }.distinct().mapNotNull { key ->
             importedById[key.removePrefix("owned-").toIntOrNull()]?.let {
                 key to ListEntryOverride(source = it.source, name = it.name)
@@ -1150,11 +1167,18 @@ class LibraryRepository(
                             }
                         }
                     }
-                    _lists.update { all ->
-                        all.map { list ->
-                            list.copy(appIds = list.appIds.mapNotNull { id -> if (id > 0) id else remoteIdToLocalId[id] }.distinct())
-                        }
+                    // Lists live in the shelf: point the server's imported-game IDs at this phone's own.
+                    // The server's lists (from an older server, only in its game list snapshot) stay on the phone too.
+                    val before = _shelf.value
+                    fun localId(id: Int): Int? = if (id > 0) id else remoteIdToLocalId[id]
+                    val remapped = before.lists.map { list ->
+                        list.copy(keys = list.keys.mapNotNull { key ->
+                            val id = UnifiedLists.appIdOf(key) ?: return@mapNotNull key
+                            localId(id)?.let(UnifiedLists::ownedKey)
+                        }.distinct())
                     }
+                    val fromServer = _lists.value.map { list -> list.copy(appIds = list.appIds.mapNotNull(::localId).distinct()) }
+                    storeShelf(before.withLists(UnifiedLists.adoptServerLists(remapped, fromServer), (remapped.map { it.id } + fromServer.map { it.id })))
                     bumpRevision()
                 }
             }
@@ -1723,14 +1747,14 @@ class LibraryRepository(
                 listLock.withLock { _lists.update { current -> current.filterNot { it.id == created.id } + created } }
                 return@withLock created
             }
-            requireWritable(LISTS_FILE)
+            requireWritable(MEDIA_FILE)
             listLock.withLock {
-                val current = _lists.value
-                require(current.size < GameList.MAX_LISTS) { "You can create up to ${GameList.MAX_LISTS} lists." }
-                require(current.none { it.name.equals(clean, ignoreCase = true) }) { "A list named \"$clean\" already exists." }
-                val created = GameList(UUID.randomUUID().toString(), clean)
-                _lists.value = current + created
-                created
+                val before = _shelf.value
+                require(before.lists.size < UnifiedLists.MAX_LISTS) { "You can create up to ${UnifiedLists.MAX_LISTS} lists." }
+                require(before.lists.none { it.name.equals(clean, ignoreCase = true) }) { "A list named \"$clean\" already exists." }
+                val created = CollectionList(UUID.randomUUID().toString(), clean)
+                storeShelf(before.withLists(before.lists + created, listOf(created.id)))
+                UnifiedLists.project(created)
             }
         }
     }
@@ -1746,18 +1770,10 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
-            requireWritable(LISTS_FILE)
-            listLock.withLock {
-                val current = _lists.value
-                val index = current.indexOfFirst { it.id == listId }
-                if (index < 0) throw NoSuchElementException("List not found.")
-                require(current.none { it.id != listId && it.name.equals(clean, ignoreCase = true) }) {
-                    "A list named \"$clean\" already exists."
-                }
-                val updated = current[index].copy(name = clean)
-                _lists.value = current.toMutableList().apply { set(index, updated) }
-                updated
+            require(_shelf.value.lists.none { it.id != listId && it.name.equals(clean, ignoreCase = true) }) {
+                "A list named \"$clean\" already exists."
             }
+            updateLocalList(listId) { it.copy(name = clean) }
         }
     }
 
@@ -1771,12 +1787,12 @@ class LibraryRepository(
                 listLock.withLock { _lists.update { current -> current.filterNot { it.id == listId } } }
                 return@withLock true
             }
-            requireWritable(LISTS_FILE)
+            requireWritable(MEDIA_FILE)
             listLock.withLock {
-                val current = _lists.value
-                val remaining = current.filterNot { it.id == listId }
-                if (remaining.size == current.size) return@withLock false
-                _lists.value = remaining
+                val before = _shelf.value
+                val remaining = before.lists.filterNot { it.id == listId }
+                if (remaining.size == before.lists.size) return@withLock false
+                storeShelf(before.withLists(remaining, listOf(listId)))
                 true
             }
         }
@@ -1793,17 +1809,10 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
-            requireWritable(LISTS_FILE)
             val knownIds = knownAppIds()
-            listLock.withLock {
-                val current = _lists.value
-                val index = current.indexOfFirst { it.id == listId }
-                if (index < 0) throw NoSuchElementException("List not found.")
-                val existingIds = current[index].appIds.toSet()
-                val valid = distinct.filter { it in knownIds || it in existingIds }
-                val updated = current[index].copy(appIds = valid)
-                _lists.value = current.toMutableList().apply { set(index, updated) }
-                updated
+            updateLocalList(listId) { list ->
+                val existingIds = UnifiedLists.gameIds(list.keys).toSet()
+                list.copy(keys = UnifiedLists.replaceGames(list.keys, distinct.filter { it in knownIds || it in existingIds }))
             }
         }
     }
@@ -1818,17 +1827,9 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
-            requireWritable(LISTS_FILE)
             if (findGame(appId) == null) throw NoSuchElementException("Game not found.")
-            listLock.withLock {
-                val current = _lists.value
-                val index = current.indexOfFirst { it.id == listId }
-                if (index < 0) throw NoSuchElementException("List not found.")
-                val existing = current[index]
-                val updated = if (appId in existing.appIds) existing else existing.copy(appIds = existing.appIds + appId)
-                _lists.value = current.toMutableList().apply { set(index, updated) }
-                updated
-            }
+            val key = UnifiedLists.ownedKey(appId)
+            updateLocalList(listId) { list -> if (key in list.keys) list else list.copy(keys = list.keys + key) }
         }
     }
 
@@ -1842,15 +1843,8 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
-            requireWritable(LISTS_FILE)
-            listLock.withLock {
-                val current = _lists.value
-                val index = current.indexOfFirst { it.id == listId }
-                if (index < 0) throw NoSuchElementException("List not found.")
-                val updated = current[index].copy(appIds = current[index].appIds.filterNot { it == appId })
-                _lists.value = current.toMutableList().apply { set(index, updated) }
-                updated
-            }
+            val key = UnifiedLists.ownedKey(appId)
+            updateLocalList(listId) { list -> list.copy(keys = list.keys - key) }
         }
     }
 
@@ -1866,20 +1860,15 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
-            requireWritable(LISTS_FILE)
             val knownIds = knownAppIds()
-            listLock.withLock {
-                val existing = _lists.value.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
-                val ids = existing.appIds.toMutableList()
+            updateLocalList(listId) { list ->
+                val ids = UnifiedLists.gameIds(list.keys).toMutableList()
                 val idx = ids.indexOf(appId)
-                if (idx < 0) return@withLock existing
                 var target = idx + normalizedDelta
-                while (target in ids.indices && ids[target] !in knownIds) target += normalizedDelta
-                if (target !in ids.indices) return@withLock existing
+                while (idx >= 0 && target in ids.indices && ids[target] !in knownIds) target += normalizedDelta
+                if (idx < 0 || target !in ids.indices) return@updateLocalList list
                 ids[idx] = ids[target].also { ids[target] = ids[idx] }
-                val reordered = existing.copy(appIds = ids)
-                replaceListLocked(reordered)
-                reordered
+                list.copy(keys = UnifiedLists.replaceGames(list.keys, ids))
             }
         }
     }
@@ -1905,14 +1894,10 @@ class LibraryRepository(
                 listLock.withLock { replaceListLocked(updated) }
                 return@withLock updated
             }
-            requireWritable(LISTS_FILE)
-            listLock.withLock {
-                val existing = _lists.value.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
-                val merged = mergeListOrder(existing.appIds, distinct)
-                if (merged == existing.appIds) return@withLock existing
-                val reordered = existing.copy(appIds = merged)
-                replaceListLocked(reordered)
-                reordered
+            updateLocalList(listId) { list ->
+                val ids = UnifiedLists.gameIds(list.keys)
+                val merged = mergeListOrder(ids, distinct)
+                if (merged == ids) list else list.copy(keys = UnifiedLists.replaceGames(list.keys, merged))
             }
         }
     }
@@ -1923,6 +1908,19 @@ class LibraryRepository(
             settings.importedGames.first().forEach { steamIds += it.appId }
         }
         return steamIds
+    }
+
+    /** Changes one list in the shelf, where every list lives, and answers with the games in it. */
+    private suspend fun updateLocalList(listId: String, change: (CollectionList) -> CollectionList): GameList {
+        requireWritable(MEDIA_FILE)
+        return listLock.withLock {
+            val before = _shelf.value
+            val index = before.lists.indexOfFirst { it.id == listId }
+            if (index < 0) throw NoSuchElementException("List not found.")
+            val updated = change(before.lists[index])
+            storeShelf(before.withLists(before.lists.toMutableList().apply { set(index, updated) }, listOf(listId)))
+            UnifiedLists.project(updated)
+        }
     }
 
     private fun replaceListLocked(updated: GameList) {
@@ -2660,6 +2658,7 @@ class LibraryRepository(
         val loadedTitles = readAsync(TITLES_FILE, MapSerializer(Int.serializer(), String.serializer()))
         val loadedRatings = readAsync(RATINGS_FILE, MapSerializer(Int.serializer(), Double.serializer()))
         val loadedLists = readAsync(LISTS_FILE, ListSerializer(GameList.serializer()))
+        val loadedListsBackup = readAsync(LISTS_BACKUP_FILE, ListSerializer(GameList.serializer()))
         val loadedTags = readAsync(TAGS_FILE, MapSerializer(Int.serializer(), String.serializer()))
         val loadedTagLang = readAsync(TAG_LANGUAGE_FILE, String.serializer())
         val loadedMedia = readAsync(MEDIA_FILE, Shelf.serializer())
@@ -2716,7 +2715,24 @@ class LibraryRepository(
                 runCatching { id to GameRating.validate(v) }.getOrNull()
             }.toMap()
         }
-        listsVal?.let { _lists.value = it }
+        // Game lists used to live only in lists.json. Fold them into the shelf once; the backup marks it done.
+        val standalone = settings.serverConnection.first() == null
+        val legacyLists = listsVal.orEmpty()
+        val alreadyMerged = loadedListsBackup.await().second !is CacheReadResult.Missing
+        // Runs once even with no lists, so the lists.json mirror written afterwards is never merged again.
+        if (standalone && !alreadyMerged && MEDIA_FILE !in corruptUserFiles && LISTS_FILE !in corruptUserFiles) {
+            val migrated = UnifiedLists.migrate(_shelf.value, legacyLists)
+            try {
+                cache.write(LISTS_BACKUP_FILE, ListSerializer(GameList.serializer()), legacyLists)
+                if (migrated != _shelf.value) cache.write(MEDIA_FILE, Shelf.serializer(), migrated)
+                _shelf.value = migrated
+                artwork?.pin(migrated)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _persistenceWarning.value = "Could not move lists.json into media.json: ${e.message ?: "disk write error"}"
+            }
+        }
+        _lists.value = if (standalone) UnifiedLists.project(_shelf.value) else listsVal.orEmpty()
         tagsVal?.let { _tagNames.value = it }
         tagLangVal?.let { tagLanguage.value = it }
     }
@@ -2821,6 +2837,7 @@ class LibraryRepository(
         private const val TITLES_FILE = "titles.json"
         private const val RATINGS_FILE = "ratings.json"
         private const val LISTS_FILE = "lists.json"
+        private const val LISTS_BACKUP_FILE = "lists-before-merge.json"
         private const val TAGS_FILE = "tags.json"
         private const val TAG_LANGUAGE_FILE = "tags-language.json"
         private const val FAMILY_FILE = "family.json"

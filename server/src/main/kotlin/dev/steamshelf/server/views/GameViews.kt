@@ -1,5 +1,17 @@
 package dev.steamshelf.server.views
 
+import dev.steamshelf.media.Kind
+import dev.steamshelf.media.Stage
+import dev.steamshelf.server.views.shelf.ShelfNav
+import dev.steamshelf.server.views.shelf.ShelfPaths
+import dev.steamshelf.server.views.shelf.Tx
+import dev.steamshelf.server.views.shelf.cover
+import dev.steamshelf.server.views.shelf.duration
+import dev.steamshelf.server.views.shelf.progressBar as shelfProgress
+import dev.steamshelf.server.views.shelf.shelfPage
+import dev.steamshelf.shelf.ShelfItem
+import io.ktor.http.encodeURLParameter
+
 import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbMatcher
@@ -70,14 +82,73 @@ fun HTML.gamePage(
     preserveRating: Boolean = false,
     libraryPrefs: LibraryPrefs = LibraryPrefs(),
 ) {
-    page(item.name, chrome, "page-game", activeNav = NavSection.LIBRARY) {
-        val es = chrome.locale == MediaLocale.ES
-        a(href = "/media?key=owned-${item.appId}", classes = "btn") {
-            +(if (es) "Opiniones y listas multimedia" else "Reviews & multimedia collections")
+    shelfPage(item.name, chrome, ShelfNav.LIBRARY, "page-game") { t ->
+        gameHero(item, tagNames, t)
+        div("s-wrap") {
+            gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs, embedded = true)
+            section("s-section") {
+                attributes["aria-label"] = t("Opiniones", "Reviews")
+                div {
+                    attributes["hx-get"] = "/media?key=owned-${item.appId}&opinions=1"
+                    attributes["hx-trigger"] = "revealed"
+                    attributes["hx-swap"] = "outerHTML"
+                    attributes["aria-live"] = "polite"
+                    p("s-sub") { +t("Cargando opiniones…", "Loading reviews…") }
+                }
+            }
         }
-        gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs)
         hltbDialog(item)
         if (!item.source.isSteam) steamDialog(item)
+    }
+}
+
+/** The direction C header of a game: category colour, big title, the facts that decide whether to play it. */
+private fun FlowContent.gameHero(item: GameItem, tagNames: Map<Int, String>, t: Tx) {
+    val row = ShelfItem.of(item, tagNames)
+    section("s-hero") {
+        attributes["data-kind"] = Kind.GAME.name
+        div("s-hero-inner") {
+            cover(row, lazy = false, fetchPriority = "high")
+            div("s-hero-text") {
+                a(href = ShelfPaths.LIBRARY, classes = "s-sub") {
+                    attributes["data-back"] = ""
+                    +("← " + t("Biblioteca", "Library"))
+                }
+                p("s-label") {
+                    +listOfNotNull(
+                        t("Juego", "Game"),
+                        item.releaseYear?.toString(),
+                        item.store?.developers?.firstOrNull(),
+                        item.source.label + if (item.familyShared) " · Family" else "",
+                    ).joinToString(" · ")
+                }
+                h1 { +item.name }
+                if (item.customTitle != null) p("s-sub") { +t("Importado como ${item.originalName}", "Imported as ${item.originalName}") }
+                item.store?.shortDescription?.takeIf { it.isNotBlank() }?.let { p { +it.take(320) } }
+                div("s-facts") {
+                    fact(t("Jugado", "Played"), if (item.game.playtimeKnown) t.duration(item.game.playtimeForever) else "—")
+                    item.beatHours?.let { fact(t("Historia principal", "Main story"), t.duration((it * 60).roundToInt()) + if (item.hltbNeedsReview) " ?" else "") }
+                    row.minutesLeft?.takeIf { it > 0 }?.let { fact(t("Te falta", "Left"), "≈ " + t.duration(it)) }
+                    when {
+                        item.linuxNative -> fact("Linux", t("Nativo", "Native"))
+                        item.protonTier != null -> fact("ProtonDB", item.protonTier!!.label)
+                    }
+                    if (item.deck != DeckCompat.UNKNOWN) fact("Steam Deck", item.deck.label)
+                    item.store?.reviewPercent?.let { fact(t("Reseñas de Steam", "Steam reviews"), "$it %") }
+                    item.rating?.let { fact(t("Tu nota", "Your rating"), "★ " + GameRating.format(it)) }
+                }
+                row.progress?.takeIf { it > 0f && row.stage == Stage.ACTIVE }?.let {
+                    shelfProgress(it, t("Parte de una partida típica ya jugada", "Share of a typical main-story run played"))
+                }
+            }
+        }
+    }
+}
+
+private fun FlowContent.fact(label: String, value: String) {
+    div {
+        span("s-label") { +label }
+        span("s-big") { +value }
     }
 }
 
@@ -90,6 +161,8 @@ fun FlowContent.gameContent(
     now: Long,
     preserveRating: Boolean = false,
     libraryPrefs: LibraryPrefs = LibraryPrefs(),
+    /** On the unified title page the hero above already shows the title and the way back. */
+    embedded: Boolean = false,
 ) {
     div("game") {
         id = "game"
@@ -105,12 +178,14 @@ fun FlowContent.gameContent(
             attributes["hx-swap"] = "outerHTML"
             attributes["hx-sync"] = "this:abort"
         }
-        a(href = "/", classes = "back-link") {
-            attributes["data-back"] = ""
-            icon("arrow-left")
-            span { +"Library" }
+        if (!embedded) {
+            a(href = "/", classes = "back-link") {
+                attributes["data-back"] = ""
+                icon("arrow-left")
+                span { +"Library" }
+            }
+            gameHeader(item)
         }
-        gameHeader(item)
         div("game-grid") {
             div("game-column") {
                 playtimeCard(item, now, preserve = preserveRating)
@@ -573,7 +648,8 @@ private fun FlowContent.storeCard(item: GameItem, tagNames: Map<Int, String>, li
         if (tags.isNotEmpty()) {
             div("pills tags") {
                 tags.forEach { (id, name) ->
-                    val tagHref = LibraryParams.url(LibraryView(libraryPrefs.copy(filter = LibraryFilter(tags = setOf(id)))))
+                    // Every title with this genre or tag, games and media alike.
+                    val tagHref = "/library?genre=" + ShelfItem.genreKey(name).encodeURLParameter()
                     a(href = tagHref, classes = "pill muted tag-link") {
                         attributes["title"] = "Show all $name games in library"
                         span { +name }
