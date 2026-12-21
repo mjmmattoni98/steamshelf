@@ -730,6 +730,69 @@ class ServerSyncTest {
         assertEquals(30, mergedNames["Celeste"]) // newly migrated from phone
     }
 
+    @Test
+    fun `ServerApi changeShelf handles delta ack, proxy-stripped response header, local-apply fallback, and full shelf`() = runTest {
+        val api = ServerApi(http, testJson)
+        val conn = dev.steamshelf.model.ServerConnection(server.url("").toString().trimEnd('/'), "tok")
+        val bookA = manual(Kind.BOOK, "Dune", "1965", "Sci-Fi")
+        val bookB = manual(Kind.BOOK, "Foundation", "1951", "Sci-Fi")
+        val bookC = manual(Kind.BOOK, "Hyperion", "1989", "Sci-Fi")
+
+        // 1. Happy path: delta ack with header + self-identifying deltaAck field.
+        val changeA = Change(Operation.SAVE, bookA.key, Entry(bookA, Stage.ACTIVE), revision = 0)
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader(dev.steamshelf.media.MEDIA_DELTA_HEADER, "1")
+                .body(testJson.encodeToString(dev.steamshelf.media.ShelfChangeAck.serializer(), dev.steamshelf.media.ShelfChangeAck(revision = 1, changedAt = 1000L)))
+                .build(),
+        )
+        val afterA = api.changeShelf(conn, changeA, Shelf(), emptySet())
+        assertEquals(1L, afterA.revision)
+        assertEquals(1000L, afterA.entries.getValue(bookA.key).changed)
+
+        // 2. Reverse proxy strips X-OmniShelf-Media-Delta response header -> body's deltaAck:true MUST still trigger delta apply (never wipe shelf!).
+        val changeB = Change(Operation.SAVE, bookB.key, Entry(bookB, Stage.PENDING), revision = 1)
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body(testJson.encodeToString(dev.steamshelf.media.ShelfChangeAck.serializer(), dev.steamshelf.media.ShelfChangeAck(revision = 2, changedAt = 2000L)))
+                .build(),
+        )
+        val afterB = api.changeShelf(conn, changeB, afterA, emptySet())
+        assertEquals(2L, afterB.revision)
+        assertEquals(setOf(bookA.key, bookB.key), afterB.entries.keys)
+        assertEquals(2000L, afterB.entries.getValue(bookB.key).changed)
+
+        // 3. Local apply fails (e.g., revision mismatch in ack) -> transparently falls back to GET /api/v1/media.
+        val serverShelf = afterB.apply(Change(Operation.SAVE, bookC.key, Entry(bookC), revision = 2), emptySet(), 3000L)
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader(dev.steamshelf.media.MEDIA_DELTA_HEADER, "1")
+                .body(testJson.encodeToString(dev.steamshelf.media.ShelfChangeAck.serializer(), dev.steamshelf.media.ShelfChangeAck(revision = 99, changedAt = 3000L)))
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body(testJson.encodeToString(Shelf.serializer(), serverShelf))
+                .build(),
+        )
+        val afterFallback = api.changeShelf(conn, Change(Operation.SAVE, bookC.key, Entry(bookC), revision = 2), afterB, emptySet())
+        assertEquals(serverShelf, afterFallback)
+
+        // 4. Full Shelf response (no header, no deltaAck — e.g. older server or behind client) decodes normally.
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body(testJson.encodeToString(Shelf.serializer(), serverShelf))
+                .build(),
+        )
+        val afterFull = api.changeShelf(conn, Change(Operation.SAVE, bookC.key, Entry(bookC), revision = 1), afterA, emptySet())
+        assertEquals(serverShelf, afterFull)
+    }
+
     private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(
         steam = SteamApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
         protonDb = ProtonDbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),

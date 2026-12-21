@@ -205,8 +205,11 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
         } ?: return Results()
         val id = ids.num("trakt") ?: return Results()
         val path = "$base/${type}s/$id"
-        val score = api.request("$path/ratings", headers = headers).obj()
-        val comments = api.request("$path/comments/likes", "limit" to 20, headers = headers) as JsonArray
+        val (score, comments) = coroutineScope {
+            val scoreTask = async { api.request("$path/ratings", headers = headers).obj() }
+            val commentsTask = async { api.request("$path/comments/likes", "limit" to 20, headers = headers) as JsonArray }
+            scoreTask.await() to commentsTask.await()
+        }
         return Results(scores = listOfNotNull(score.number("rating")?.let { Score("Trakt", it, 10, score.num("votes")) }),
             reviews = comments.mapNotNull { raw ->
                 val r = raw.obj()

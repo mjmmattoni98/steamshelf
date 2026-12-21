@@ -68,6 +68,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -1568,5 +1569,86 @@ class ServerTest {
         assertTrue(weightedEs.contains("<html lang=\"es\">"))
         val weightedEn = web.get("/media") { header(HttpHeaders.AcceptLanguage, "es;q=0.1,en;q=0.9") }.bodyAsText()
         assertTrue(weightedEn.contains("<html lang=\"en\">"))
+    }
+
+    @Test
+    fun `media change delta ack returns lightweight payload when up to date and falls back to full shelf when behind`() = app {
+        val web = browser()
+        web.setUpOwner()
+        val token = runBlocking { container.serverSettings.generateApiToken() }
+        val api = createClient { followRedirects = false }
+        val json = container.json
+
+        var localShelf = json.decodeFromString(
+            Shelf.serializer(),
+            api.get("/api/v1/media") { header(HttpHeaders.Authorization, "Bearer $token") }.bodyAsText(),
+        )
+        val bookA = manual(Kind.BOOK, "Hyperion", "1989", "Sci-Fi")
+        val saveA = Change(Operation.SAVE, bookA.key, Entry(bookA, stage = Stage.ACTIVE), revision = localShelf.revision)
+        val saveRes = api.post("/api/v1/media/change") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(MEDIA_DELTA_HEADER, "1")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(Change.serializer(), saveA))
+        }
+        assertEquals(HttpStatusCode.OK, saveRes.status)
+        assertEquals("1", saveRes.headers[MEDIA_DELTA_HEADER])
+        val ackSave = json.decodeFromString(ShelfChangeAck.serializer(), saveRes.bodyAsText())
+        localShelf = localShelf.apply(saveA, emptySet(), ackSave.changedAt ?: 0L)
+        assertEquals(container.repository.shelf.value, localShelf)
+        assertEquals(container.repository.shelf.value.etag, localShelf.etag)
+
+        // CREATE list also works via delta ack with server-chosen list ID.
+        val createList = Change(Operation.CREATE, name = "Classics", revision = localShelf.revision)
+        val createRes = api.post("/api/v1/media/change") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(MEDIA_DELTA_HEADER, "1")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(Change.serializer(), createList))
+        }
+        assertEquals(HttpStatusCode.OK, createRes.status)
+        assertEquals("1", createRes.headers[MEDIA_DELTA_HEADER])
+        val ackCreate = json.decodeFromString(ShelfChangeAck.serializer(), createRes.bodyAsText())
+        assertTrue(!ackCreate.createdListId.isNullOrBlank())
+        localShelf = localShelf.apply(createList, emptySet(), 0L, createdListId = ackCreate.createdListId)
+        assertEquals(container.repository.shelf.value, localShelf)
+
+        // Advance server independently, then send a non-conflicting edit with the older revision -> must fall back to full Shelf!
+        val bookB = manual(Kind.BOOK, "Neuromancer", "1984", "Cyberpunk")
+        container.repository.changeShelf(Change(Operation.SAVE, bookB.key, Entry(bookB), revision = localShelf.revision))
+
+        val bookC = manual(Kind.BOOK, "Snow Crash", "1992", "Cyberpunk")
+        val behindChange = Change(Operation.SAVE, bookC.key, Entry(bookC), revision = localShelf.revision)
+        val fallbackRes = api.post("/api/v1/media/change") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(MEDIA_DELTA_HEADER, "1")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(Change.serializer(), behindChange))
+        }
+        assertEquals(HttpStatusCode.OK, fallbackRes.status)
+        assertNull(fallbackRes.headers[MEDIA_DELTA_HEADER])
+        val fullShelf = json.decodeFromString(Shelf.serializer(), fallbackRes.bodyAsText())
+        assertEquals(container.repository.shelf.value, fullShelf)
+        assertTrue(bookB.key in fullShelf.entries && bookC.key in fullShelf.entries)
+    }
+
+    @Test
+    fun `closing ServerContainer flushes pending debounced library prefs to disk`() {
+        val dir = tmp.newFolder("prefs-flush")
+        val c1 = ServerContainer(ServerConfig(dataDir = dir, allowHttp = true))
+        val updated = dev.steamshelf.model.LibraryPrefs(
+            filter = dev.steamshelf.model.LibraryFilter(playStates = setOf(dev.steamshelf.model.PlayStateFilter.UNPLAYED)),
+        )
+        c1.rememberLibraryPrefs(updated)
+        assertEquals(updated, runBlocking { c1.currentLibraryPrefs() })
+        // Close immediately before the 1s debounce fires; close() must flush to DataStore.
+        c1.close()
+
+        val c2 = ServerContainer(ServerConfig(dataDir = dir, allowHttp = true))
+        try {
+            assertEquals(updated, runBlocking { c2.currentLibraryPrefs() })
+        } finally {
+            c2.close()
+        }
     }
 }

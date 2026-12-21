@@ -18,6 +18,9 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -220,9 +223,48 @@ class ServerApi(
         return executeJson(request.build(), IntegrationState.serializer())
     }
 
-    suspend fun changeShelf(connection: ServerConnection, change: Change): Shelf {
+    /**
+     * Requests a lightweight delta ack when the local shelf is up to date with the server,
+     * falling back seamlessly to decoding a full [Shelf] or re-fetching when behind.
+     * Detects delta acks from either the response header or the self-identifying `deltaAck` JSON field
+     * so a proxy stripping custom response headers can never cause an ack to decode as an empty [Shelf].
+     */
+    suspend fun changeShelf(
+        connection: ServerConnection,
+        change: Change,
+        local: Shelf,
+        ownedGameKeys: Set<String>,
+    ): Shelf {
         val body = json.encodeToString(Change.serializer(), change).toRequestBody(JSON_MEDIA_TYPE)
-        return executeJson(request(connection, "api/v1/media/change").post(body).build(), Shelf.serializer())
+        val req = request(connection, "api/v1/media/change")
+            .header(MEDIA_DELTA_HEADER, "1")
+            .post(body)
+            .build()
+        val response = http.fetch(req)
+        if (response.isSuccessful && (response.mediaDelta || isDeltaAckBody(response.body))) {
+            val ack = decode(response, ShelfChangeAck.serializer())
+            val applied = runCatching {
+                local.apply(
+                    change = change,
+                    games = ownedGameKeys,
+                    now = ack.changedAt ?: 0L,
+                    createdListId = ack.createdListId,
+                )
+            }.getOrNull()
+            if (applied != null && applied.revision == ack.revision) return applied
+            return getShelf(connection)
+        }
+        return decode(response, Shelf.serializer())
+    }
+
+    private fun isDeltaAckBody(body: String): Boolean {
+        if (body.length > 1024 || !body.contains("\"deltaAck\"")) return false
+        return runCatching {
+            (json.parseToJsonElement(body) as? JsonObject)
+                ?.get("deltaAck")
+                ?.jsonPrimitive
+                ?.booleanOrNull == true
+        }.getOrDefault(false)
     }
 
     suspend fun getShelf(connection: ServerConnection, local: Shelf? = null): Shelf {

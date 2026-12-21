@@ -234,7 +234,8 @@ fun storeDefaultsFor(acceptLanguage: String?): Pair<String, String> {
 }
 
 object Format {
-    private val integer: NumberFormat get() = NumberFormat.getIntegerInstance(Locale.US)
+    private val integerFormat = ThreadLocal.withInitial { NumberFormat.getIntegerInstance(Locale.US) }
+    private val integer: NumberFormat get() = integerFormat.get()
     private val date = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
     fun number(value: Int): String = integer.format(value)

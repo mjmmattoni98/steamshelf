@@ -24,14 +24,14 @@ application {
     mainClass = "dev.steamshelf.server.MainKt"
     // Small and steady: the library state is a few MB even for big libraries. JAVA_OPTS overrides these.
     // Exiting on OOM lets Docker restart the server instead of leaving it half-working.
-    // On a Raspberry Pi the non-heap areas matter as much as the heap: cap metaspace and the code cache, use
-    // small thread stacks, and stop at the C1 compiler, which needs far less memory than C2 for a small server.
+    // On a Raspberry Pi the non-heap areas matter as much as the heap: cap metaspace, code cache, and
+    // JIT compiler threads while keeping C2 enabled for full peak throughput on larger libraries.
     applicationDefaultJvmArgs = listOf(
         "-Xmx128m",
         "-Xss512k",
         "-XX:MaxMetaspaceSize=64m",
-        "-XX:ReservedCodeCacheSize=32m",
-        "-XX:TieredStopAtLevel=1",
+        "-XX:ReservedCodeCacheSize=48m",
+        "-XX:CICompilerCount=2",
         "-XX:+UseSerialGC",
         "-XX:+ExitOnOutOfMemoryError",
         "-Dfile.encoding=UTF-8",

@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -65,13 +64,9 @@ class GameDetailViewModel(
     private val repository: LibraryRepository,
 ) : ViewModel() {
 
-    private val targetItem = repository.items
-        .map { items -> items.firstOrNull { it.appId == appId } }
-        .distinctUntilChanged()
+    private val targetItem = repository.itemFlow(appId)
 
-    private val knownIds = repository.items
-        .map { items -> items.mapTo(HashSet(items.size)) { it.appId } }
-        .distinctUntilChanged()
+    private val knownIds = repository.knownAppIds
 
     val loadState: StateFlow<GameLoadState> = combine(targetItem, repository.loaded) { found, loaded ->
         when {

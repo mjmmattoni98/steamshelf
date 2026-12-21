@@ -10,6 +10,7 @@ import dev.steamshelf.media.Kind
 import dev.steamshelf.media.Operation
 import dev.steamshelf.media.manual
 import dev.steamshelf.model.Account
+import dev.steamshelf.model.PlayStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -206,6 +207,26 @@ class PersistenceHardeningTest {
         } finally {
             realScope.cancel()
         }
+    }
+
+    @Test
+    fun `hard-linked rolling backup remains intact if primary file is corrupted in place`() = runBlocking {
+        val store = CacheStore(cacheDir, testJson)
+        val serializer = MapSerializer(Int.serializer(), PlayStatus.serializer())
+        store.write("statuses.json", serializer, mapOf(10 to PlayStatus.PLAYING))
+        store.write("statuses.json", serializer, mapOf(10 to PlayStatus.FINISHED))
+
+        val primary = File(cacheDir, "statuses.json")
+        val backup = File(cacheDir, "statuses.json.bak")
+        assertTrue(primary.isFile && backup.isFile)
+
+        // Corrupt primary in place; the rolling backup must hold the prior version untouched.
+        primary.writeText("{broken-json")
+        val result = store.readResult("statuses.json", serializer)
+        assertTrue(result is CacheReadResult.Ok)
+        val ok = result as CacheReadResult.Ok
+        assertTrue(ok.recoveredFromBackup)
+        assertEquals(mapOf(10 to PlayStatus.PLAYING), ok.value)
     }
 
     private fun TestScope.newRepository(): LibraryRepository = newRepository(backgroundScope)

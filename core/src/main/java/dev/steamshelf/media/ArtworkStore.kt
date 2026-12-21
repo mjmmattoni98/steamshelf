@@ -16,12 +16,22 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Only public artwork, never arbitrary URLs supplied through imported metadata or a redirect. */
 object Artwork {
     private val book = Regex("/b/id/[0-9]+-[SML]\\.jpg")
     private val encoder = Base64.getUrlEncoder().withoutPadding()
+    private val sha256 = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+
+    internal class AcceptedUrl(val url: HttpUrl, val id: String)
+
+    private val INVALID_URL = Any()
+    private const val MAX_ACCEPTED_CACHE = 8_192
+    private val acceptedCache = object : LinkedHashMap<String, Any>(512, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>) = size > MAX_ACCEPTED_CACHE
+    }
 
     fun accepts(url: HttpUrl): Boolean {
         if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
@@ -57,8 +67,25 @@ object Artwork {
             .getOrNull()?.takeIf(::accepts)
     }
 
-    fun id(url: HttpUrl): String =
-        encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(url.toString().toByteArray()))
+    fun id(url: HttpUrl): String {
+        val digest = sha256.get()
+        digest.reset()
+        return encoder.encodeToString(digest.digest(url.toString().toByteArray()))
+    }
+
+    internal fun acceptAndId(raw: String): AcceptedUrl? {
+        synchronized(acceptedCache) {
+            acceptedCache[raw]?.let { cached ->
+                return if (cached === INVALID_URL) null else cached as AcceptedUrl
+            }
+        }
+        val parsed = raw.toHttpUrlOrNull()?.takeIf(::accepts)
+        val result = parsed?.let { AcceptedUrl(it, id(it)) }
+        synchronized(acceptedCache) {
+            acceptedCache[raw] = result ?: INVALID_URL
+        }
+        return result
+    }
 }
 
 /**
@@ -73,12 +100,15 @@ class ArtworkStore(
     private val clock: () -> Long = System::currentTimeMillis,
     private val relay: suspend (String) -> Request? = { null },
 ) {
+    private class CachedFile(val file: File, val size: Long)
+    private class InFlightLoad(val generation: Long, val deferred: CompletableDeferred<File?>)
+
     private val http = client.newBuilder().cache(null).followRedirects(false)
         .callTimeout(15, TimeUnit.SECONDS).build()
     private val downloads = Semaphore(6)
-    private val locks = Array(128) { Mutex() }
+    private val inFlight = ConcurrentHashMap<String, InFlightLoad>()
     private val disk = Mutex()
-    private val files = LinkedHashMap<String, File>(128, .75f, true)
+    private val files = LinkedHashMap<String, CachedFile>(128, .75f, true)
     private val retryAfter = LinkedHashMap<String, Long>()
     private var indexed = false
     private var transientBytes = 0L
@@ -90,12 +120,30 @@ class ArtworkStore(
 
     private fun index() {
         if (indexed) return
-        dir.listFiles()?.sortedBy(File::lastModified)?.forEach { file ->
-            if (file.extension == "tmp") file.delete()
-            else if (file.isFile) files[file.nameWithoutExtension] = file
+        val listed = dir.listFiles()
+        if (listed != null && listed.isNotEmpty()) {
+            class FileStat(val key: String, val file: File, val modified: Long, val size: Long)
+            val stats = ArrayList<FileStat>(listed.size)
+            for (file in listed) {
+                if (file.extension == "tmp") {
+                    file.delete()
+                } else if (file.isFile) {
+                    stats.add(FileStat(file.nameWithoutExtension, file, file.lastModified(), file.length()))
+                }
+            }
+            stats.sortBy { it.modified }
+            var tBytes = 0L
+            var pBytes = 0L
+            for (stat in stats) {
+                files[stat.key] = CachedFile(stat.file, stat.size)
+                if (stat.key in pinned) pBytes += stat.size else tBytes += stat.size
+            }
+            transientBytes = tBytes
+            pinnedBytes = pBytes
+        } else {
+            transientBytes = 0L
+            pinnedBytes = 0L
         }
-        transientBytes = files.entries.sumOf { (key, file) -> if (key in pinned) 0L else file.length() }
-        pinnedBytes = files.entries.sumOf { (key, file) -> if (key in pinned) file.length() else 0L }
         cleanupStaleStagingFiles()
         indexed = true
     }
@@ -113,51 +161,59 @@ class ArtworkStore(
     private fun trim() {
         val entries = files.iterator()
         while (transientBytes > budget && entries.hasNext()) {
-            val (key, file) = entries.next()
+            val (key, cached) = entries.next()
             if (key in pinned) continue
-            transientBytes = (transientBytes - file.length()).coerceAtLeast(0L)
+            transientBytes = (transientBytes - cached.size).coerceAtLeast(0L)
             entries.remove()
-            file.delete()
+            cached.file.delete()
         }
         if (pinnedBytes > pinnedBudget) {
             val pinnedEntries = files.iterator()
             while (pinnedBytes > pinnedBudget && pinnedEntries.hasNext()) {
-                val (key, file) = pinnedEntries.next()
+                val (key, cached) = pinnedEntries.next()
                 if (key !in pinned) continue
-                pinnedBytes = (pinnedBytes - file.length()).coerceAtLeast(0L)
+                pinnedBytes = (pinnedBytes - cached.size).coerceAtLeast(0L)
                 pinnedEntries.remove()
-                file.delete()
+                cached.file.delete()
             }
         }
     }
 
     /** Called after a successful local write, a server snapshot, or a cold start. Never waits for HTTP. */
     suspend fun pin(shelf: Shelf) = withContext(Dispatchers.IO) {
-        val urls = shelf.entries.values.mapNotNull { it.work.image?.toHttpUrlOrNull()?.takeIf(Artwork::accepts) }
-            .associateBy(Artwork::id)
+        val urls = LinkedHashMap<String, HttpUrl>((shelf.entries.size * 4) / 3 + 1)
+        for (entry in shelf.entries.values) {
+            val raw = entry.work.image ?: continue
+            val accepted = Artwork.acceptAndId(raw) ?: continue
+            urls[accepted.id] = accepted.url
+        }
         disk.withLock {
             if (indexed && pinned == urls.keys) return@withLock
             if (indexed) {
-                for (id in pinned - urls.keys) {
-                    val len = files[id]?.length() ?: 0L
-                    transientBytes += len
-                    pinnedBytes = (pinnedBytes - len).coerceAtLeast(0L)
+                for (id in pinned) {
+                    if (id !in urls) {
+                        val len = files[id]?.size ?: 0L
+                        transientBytes += len
+                        pinnedBytes = (pinnedBytes - len).coerceAtLeast(0L)
+                    }
                 }
-                for (id in urls.keys - pinned) {
-                    val len = files[id]?.length() ?: 0L
-                    transientBytes = (transientBytes - len).coerceAtLeast(0L)
-                    pinnedBytes += len
+                for (id in urls.keys) {
+                    if (id !in pinned) {
+                        val len = files[id]?.size ?: 0L
+                        transientBytes = (transientBytes - len).coerceAtLeast(0L)
+                        pinnedBytes += len
+                    }
                 }
             }
-            pinned = urls.keys
+            pinned = urls.keys.toHashSet()
             index()
             trim()
             pending.clear()
             urls.forEach { (key, url) -> if (key !in files) pending.addLast(url) }
-            // Keep the remaining slots available for visible artwork, even on a large initial sync.
+            // Keep 2 of the 6 download slots free for visible on-demand artwork, even on a large initial sync.
             // A second save updates the queue without cancelling a download already in progress.
             val start = generation
-            while (workers.size < minOf(2, pending.size)) {
+            while (workers.size < minOf(4, pending.size)) {
                 workers += scope.launch(Dispatchers.IO) {
                     while (isActive) {
                         val next = disk.withLock {
@@ -181,6 +237,7 @@ class ArtworkStore(
             workers.forEach { it.cancel() }
             workers.clear()
             pending.clear()
+            inFlight.clear()
             files.clear()
             indexed = false
             retryAfter.clear()
@@ -199,49 +256,87 @@ class ArtworkStore(
 
     private suspend fun load(url: HttpUrl, start: Long): File? {
         val id = Artwork.id(url)
-        return locks[(id.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
-            disk.withLock {
+        while (true) {
+            val cachedFile = disk.withLock {
                 if (start != generation) return null
                 index()
-                files[id]?.let { file ->
-                    if (file.length() in 1..MAX_BYTES) return file
+                files[id]?.let { cached ->
+                    if (cached.file.length() in 1..MAX_BYTES) return@withLock cached.file
                     files.remove(id)
+                    if (id in pinned) pinnedBytes = (pinnedBytes - cached.size).coerceAtLeast(0L)
+                    else transientBytes = (transientBytes - cached.size).coerceAtLeast(0L)
                 }
                 if ((retryAfter[id] ?: 0) > clock()) return null
+                null
             }
-            // Stream directly to a temp file outside the disk mutex to avoid buffering 4 MiB images in heap or stalling readers.
-            var staged: StagedPicture? = null
+            if (cachedFile != null) return cachedFile
+
+            val created = InFlightLoad(start, CompletableDeferred())
+            val existing = inFlight.putIfAbsent(id, created)
+            if (existing != null) {
+                if (existing.generation != start) {
+                    if (existing.generation < start) {
+                        inFlight.remove(id, existing)
+                        continue
+                    }
+                    // A clear() occurred and a newer generation is already downloading; do not evict it.
+                    return null
+                }
+                return try {
+                    existing.deferred.await()
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+
             try {
-                staged = try {
-                    downloads.withPermit { downloadToTemp(url, id, start) }
+                val result = fetchAndStore(url, id, start)
+                created.deferred.complete(result)
+                return result
+            } catch (t: Throwable) {
+                created.deferred.completeExceptionally(t)
+                throw t
+            } finally {
+                inFlight.remove(id, created)
+            }
+        }
+    }
+
+    private suspend fun fetchAndStore(url: HttpUrl, id: String, start: Long): File? {
+        // Stream directly to a temp file outside the disk mutex to avoid buffering 4 MiB images in heap or stalling readers.
+        var staged: StagedPicture? = null
+        try {
+            staged = try {
+                downloads.withPermit { downloadToTemp(url, id, start) }
+            } catch (_: IOException) {
+                null
+            }
+            return disk.withLock {
+                if (start != generation) return null
+                if (staged == null) {
+                    retryAfter[id] = clock() + 60_000
+                    if (retryAfter.size > 1024) retryAfter.remove(retryAfter.keys.first())
+                    return null
+                }
+                retryAfter.remove(id)
+                try {
+                    dir.mkdirs()
+                    val file = File(dir, "$id.${staged.extension}")
+                    Files.move(staged.tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    val old = files.put(id, CachedFile(file, staged.size))
+                    val oldSize = old?.size ?: 0L
+                    val delta = staged.size - oldSize
+                    if (id in pinned) pinnedBytes = (pinnedBytes + delta).coerceAtLeast(0L)
+                    else transientBytes = (transientBytes + delta).coerceAtLeast(0L)
+                    trim()
+                    file.takeIf { it.isFile }
                 } catch (_: IOException) {
                     null
                 }
-                disk.withLock {
-                    if (start != generation) return null
-                    if (staged == null) {
-                        retryAfter[id] = clock() + 60_000
-                        if (retryAfter.size > 1024) retryAfter.remove(retryAfter.keys.first())
-                        return null
-                    }
-                    retryAfter.remove(id)
-                    try {
-                        dir.mkdirs()
-                        val file = File(dir, "$id.${staged.extension}")
-                        Files.move(staged.tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        val old = files.put(id, file)
-                        val delta = staged.size - (old?.takeIf { it != file }?.length() ?: 0L)
-                        if (id in pinned) pinnedBytes = (pinnedBytes + delta).coerceAtLeast(0L)
-                        else transientBytes = (transientBytes + delta).coerceAtLeast(0L)
-                        trim()
-                        file.takeIf { it.isFile }
-                    } catch (_: IOException) {
-                        null
-                    }
-                }
-            } finally {
-                staged?.tmp?.let { if (it.exists()) it.delete() }
             }
+        } finally {
+            staged?.tmp?.let { if (it.exists()) it.delete() }
         }
     }
 

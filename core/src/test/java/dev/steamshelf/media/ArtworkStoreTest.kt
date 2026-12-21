@@ -133,4 +133,65 @@ class ArtworkStoreTest {
         assertNull(job.await())
         assertFalse(dir.exists())
     }
+
+    @Test fun cancellingFirstRequesterLetsAttachedWaiterRecover() = runBlocking {
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val attempt = java.util.concurrent.atomic.AtomicInteger(0)
+        val dir = folder.newFolder()
+        val store = ArtworkStore(dir, client {
+            if (attempt.incrementAndGet() == 1) {
+                firstEntered.countDown()
+                releaseFirst.await(5, TimeUnit.SECONDS)
+            }
+        }, this)
+        val first = async(Dispatchers.IO) { store.get(book) }
+        assertTrue(firstEntered.await(4, TimeUnit.SECONDS))
+        val second = async(Dispatchers.IO) { store.get(book) }
+        // Let second attach to first's inFlight deferred before cancelling first.
+        delay(50)
+        first.cancel()
+        releaseFirst.countDown()
+        val result = second.await()
+        assertNotNull(result)
+        assertArrayEquals(png, result!!.readBytes())
+    }
+
+    @Test fun staleGenerationAfterClearDoesNotEvictNewerInFlightDownload() = runBlocking {
+        val g0Entered = CountDownLatch(1)
+        val releaseG0 = CountDownLatch(1)
+        val g1Entered = CountDownLatch(1)
+        val releaseG1 = CountDownLatch(1)
+        val callNo = java.util.concurrent.atomic.AtomicInteger(0)
+        val dir = folder.newFolder()
+        val store = ArtworkStore(dir, client {
+            when (callNo.incrementAndGet()) {
+                1 -> {
+                    g0Entered.countDown()
+                    releaseG0.await(5, TimeUnit.SECONDS)
+                }
+                2 -> {
+                    g1Entered.countDown()
+                    releaseG1.await(5, TimeUnit.SECONDS)
+                }
+            }
+        }, this)
+
+        val g0 = async(Dispatchers.IO) { store.get(book) }
+        assertTrue(g0Entered.await(4, TimeUnit.SECONDS))
+        store.clear()
+
+        // Start a fresh g1 download and coalesce a second g1 waiter while g0 is still unwinding.
+        val g1Owner = async(Dispatchers.IO) { store.get(book) }
+        assertTrue(g1Entered.await(4, TimeUnit.SECONDS))
+        val g1Waiter = async(Dispatchers.IO) { store.get(book) }
+        delay(40)
+        releaseG0.countDown()
+        assertNull(g0.await())
+        releaseG1.countDown()
+        val f1 = requireNotNull(g1Owner.await())
+        val f2 = requireNotNull(g1Waiter.await())
+        assertEquals(f1, f2)
+        assertEquals(2, callNo.get()) // 1 aborted g0 + 1 coalesced g1
+    }
 }

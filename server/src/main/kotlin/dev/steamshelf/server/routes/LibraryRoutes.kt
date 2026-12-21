@@ -28,7 +28,6 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -49,7 +48,7 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
 
     get("/") {
         val params = call.request.queryParameters
-        val saved = container.settings.libraryPrefs.first()
+        val saved = container.currentLibraryPrefs()
         var view = if (LibraryParams.hasState(params)) LibraryParams.parse(params) else LibraryView(saved)
         val toggle = LibraryToggle.of(params[LibraryParams.TOGGLE])
         if (toggle != null) view = toggle.apply(view)
@@ -65,7 +64,7 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
         val filtersChanged = (toggle != null && toggle != LibraryToggle.DIRECTION) || toggledList != null
         val page = LibraryPage.build(repository, view, includeTags = !partial || filtersChanged)
         // Like the app, the last view is remembered: a bare "/" opens it again.
-        if (page.view.prefs != saved && !restoring) container.settings.saveLibraryPrefs(page.view.prefs)
+        if (page.view.prefs != saved && !restoring) container.rememberLibraryPrefs(page.view.prefs)
 
         // The form's URL carries "toggle" and hidden fields; show the canonical one instead. A background
         // refresh (app.js) and a Back restore mustn't add a history entry at all.
@@ -92,7 +91,7 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
 
     get("/random") {
         val params = call.request.queryParameters
-        val view = if (LibraryParams.hasState(params)) LibraryParams.parse(params) else LibraryView(container.settings.libraryPrefs.first())
+        val view = if (LibraryParams.hasState(params)) LibraryParams.parse(params) else LibraryView(container.currentLibraryPrefs())
         val pick = LibraryPage.randomPick(repository, view)
         call.respondRedirect(if (pick != null) "/games/${pick.appId}" else LibraryParams.url(view))
     }
@@ -116,7 +115,7 @@ fun Route.libraryRoutes(container: ServerContainer, chrome: suspend ApplicationC
 
         val query = call.request.queryParameters
         val view = if (LibraryParams.hasState(query)) LibraryParams.parse(query)
-        else LibraryView(container.settings.libraryPrefs.first())
+        else LibraryView(container.currentLibraryPrefs())
         if (call.request.header(HttpHeaders.Accept)?.contains("application/json") == true) {
             val summary = LibraryPage.summary(repository, view, appId)
             val payload = LibraryStatusResponse(

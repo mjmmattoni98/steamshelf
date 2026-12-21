@@ -80,8 +80,24 @@ fun Route.apiRoutes(container: ServerContainer) {
         post("/media/change") {
             val change = call.receiveJson(json, Change.serializer(), 64 * 1024L) ?: return@post
             try {
-                repository.changeShelf(change)
-                call.respondJson(json, Shelf.serializer(), repository.shelf.value)
+                val result = repository.changeShelfWithResult(change)
+                if (call.request.headers[MEDIA_DELTA_HEADER] == "1" &&
+                    result.beforeRevision == change.revision &&
+                    result.shelf.revision == change.revision + 1
+                ) {
+                    call.response.header(MEDIA_DELTA_HEADER, "1")
+                    call.respondJson(
+                        json,
+                        ShelfChangeAck.serializer(),
+                        ShelfChangeAck(
+                            revision = result.shelf.revision,
+                            changedAt = if (change.op == Operation.SAVE) result.changedAt else null,
+                            createdListId = result.createdListId,
+                        ),
+                    )
+                } else {
+                    call.respondJson(json, Shelf.serializer(), result.shelf)
+                }
             } catch (e: IllegalArgumentException) {
                 call.respondText(e.message.orEmpty(), status = HttpStatusCode.UnprocessableEntity)
             }

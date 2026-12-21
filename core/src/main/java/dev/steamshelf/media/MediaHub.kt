@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 data class Browse(
@@ -43,6 +44,13 @@ class MediaHub(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Work>) = size > 1024
     }
 
+    private class CachedOwnedEntries(
+        val games: List<GameItem>,
+        val tags: Map<Int, String>,
+        val entries: Map<String, Entry>,
+        val ownedTags: ConcurrentHashMap<String, Set<String>>,
+    )
+
     private class CachedDiscovery(
         val shelf: Shelf,
         val games: List<GameItem>,
@@ -50,6 +58,7 @@ class MediaHub(
         val discovery: Discovery,
     )
 
+    @Volatile private var cachedOwned: CachedOwnedEntries? = null
     @Volatile private var cachedDiscovery: CachedDiscovery? = null
 
     private data class CachedStatus(val connectionUrl: String?, val expires: Long, val results: Results)
@@ -65,7 +74,11 @@ class MediaHub(
         if (cur != null && cur.shelf === shelf && cur.games === games && cur.tags === tags) {
             return cur.discovery
         }
-        val built = Discovery(shelf, games, tags)
+        val owned = cachedOwned?.takeIf { it.games === games && it.tags === tags } ?: run {
+            val builtOwned = buildOwnedGameEntries(games, tags)
+            CachedOwnedEntries(games, tags, builtOwned, ConcurrentHashMap()).also { cachedOwned = it }
+        }
+        val built = Discovery(shelf, owned.entries, owned.ownedTags)
         cachedDiscovery = CachedDiscovery(shelf, games, tags, built)
         return built
     }
@@ -173,8 +186,10 @@ class MediaHub(
                 val filtered = pool.filter {
                     (b.kind == null || b.kind == it.work.kind) && (b.stage == null || b.stage == it.stage) &&
                         (queryNorm.isEmpty() || plainText(it.work.title).contains(queryNorm) || plainText(it.work.by).contains(queryNorm))
-                }.sortedWith(compareByDescending<Entry> { it.changed }.thenBy { it.work.title.lowercase() })
-                val picks = filtered.drop(40 * b.page).take(40).map { discovery.pick(it.work, locale) }
+                }.sortedWith(compareByDescending<Entry> { it.changed }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.work.title })
+                val start = (40 * b.page).coerceAtMost(filtered.size)
+                val end = (start + 40).coerceAtMost(filtered.size)
+                val picks = filtered.subList(start, end).map { discovery.pick(it.work, locale) }
                 val label = if (locale == MediaLocale.EN) {
                     "${filtered.size} ${if (filtered.size == 1) "work" else "works"}"
                 } else {

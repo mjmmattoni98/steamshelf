@@ -501,7 +501,9 @@ internal fun sheetCountLabel(itemCount: Int): String =
  * (GET /library/items answers with `<ul class="page">` and the placeholder swaps itself for its items).
  */
 fun UL.gameItems(view: LibraryView, items: List<GameItem>, offset: Int, now: Long) {
-    val chunk = items.drop(offset).take(LibraryPage.PAGE_SIZE)
+    val start = offset.coerceAtMost(items.size)
+    val end = (start + LibraryPage.PAGE_SIZE).coerceAtMost(items.size)
+    val chunk = items.subList(start, end)
     val isGrid = view.prefs.viewMode == ViewMode.GRID
     val eagerCount = if (isGrid) 8 else 6
     val deferredStart = if (isGrid) 18 else 12

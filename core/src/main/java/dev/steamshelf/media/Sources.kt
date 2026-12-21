@@ -161,8 +161,13 @@ internal fun JsonObject.num(key: String) = str(key)?.toIntOrNull()
 internal fun JsonObject.year(key: String) = str(key)?.take(4)?.toIntOrNull()
 internal fun JsonObject.number(key: String) = str(key)?.toDoubleOrNull()?.takeIf(Double::isFinite)
 internal fun JsonObject.bool(key: String) = str(key) == "true"
-internal fun String.clean(limit: Int = 1500) = take(limit * 3).replace(Regex("<[^>]+>"), " ")
-    .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace(Regex("\\s+"), " ").trim().take(limit)
+private val HTML_TAG_REGEX = Regex("<[^>]+>")
+private val WHITESPACE_REGEX = Regex("\\s+")
+private val ISBN13_REGEX = Regex("[0-9]{13}")
+private val OL_EDITION_KEY_REGEX = Regex("/books/OL[0-9]+M")
+
+internal fun String.clean(limit: Int = 1500) = take(limit * 3).replace(HTML_TAG_REGEX, " ")
+    .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace(WHITESPACE_REGEX, " ").trim().take(limit)
 
 internal class ProviderFailure(val code: Int) : IOException("HTTP $code")
 
@@ -396,7 +401,7 @@ class Sources(
             currentCoroutineContext().ensureActive()
             fetch(4)
         }
-        fun JsonObject.isbn() = strings("isbn").firstOrNull { it.matches(Regex("[0-9]{13}")) }
+        fun JsonObject.isbn() = strings("isbn").firstOrNull { it.matches(ISBN13_REGEX) }
         fun JsonObject.editionTitle(): String {
             val name = str("title").orEmpty()
             val parts = name.split(" / ")
@@ -416,7 +421,7 @@ class Sources(
                     .thenBy { it.num("cover_i") != null })
                 ?.takeIf { query.match(it.editionTitle()) >= query.match(original) }
             val name = edition?.editionTitle() ?: original.ifBlank { return@mapNotNull null }
-            val path = edition?.str("key")?.takeIf { it.matches(Regex("/books/OL[0-9]+M")) } ?: "/works/$id"
+            val path = edition?.str("key")?.takeIf { it.matches(OL_EDITION_KEY_REGEX) } ?: "/works/$id"
             val cover = edition?.num("cover_i")?.takeIf { it > 0 } ?: row.num("cover_i")
             Work("ol-$id", Kind.BOOK, name.take(300),
                 row.num("first_publish_year"), row.strings("author_name").take(2).joinToString().take(300),

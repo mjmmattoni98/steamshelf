@@ -5,11 +5,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -86,19 +92,32 @@ class CacheStore(
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     suspend fun <T> write(name: String, serializer: KSerializer<T>, value: T) = withContext(io) {
-        val bytes = json.encodeToString(serializer, value).toByteArray(Charsets.UTF_8)
         lockFor(name).withLock {
             dir.mkdirs()
             val target = File(dir, name)
             val tmp = File(dir, "$name.tmp")
             val bakTmp = File(dir, "$name.bak.tmp")
             val bak = File(dir, "$name.bak")
-            writeAndSync(tmp, bytes)
+            try {
+                writeAndSync(tmp, serializer, value)
+            } catch (e: Throwable) {
+                tmp.delete()
+                throw e
+            }
             if (target.isFile && target.length() > 0) {
                 runCatching {
-                    Files.copy(target.toPath(), bakTmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                    fsyncPath(bakTmp)
+                    val bakTmpPath = bakTmp.toPath()
+                    Files.deleteIfExists(bakTmpPath)
+                    // Hard-link the already-fsync'd target inode so rolling backups don't copy & re-fsync multi-MB files.
+                    // Falls back to copy + fsync on filesystems without hard-link support.
+                    try {
+                        Files.createLink(bakTmpPath, target.toPath())
+                    } catch (_: Exception) {
+                        Files.copy(target.toPath(), bakTmpPath, StandardCopyOption.REPLACE_EXISTING)
+                        fsyncPath(bakTmp)
+                    }
                     moveReplacing(bakTmp, bak)
                 }
             }
@@ -128,9 +147,11 @@ class CacheStore(
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     private fun <T> decodeFile(file: File, serializer: KSerializer<T>): Result<T> = runCatching {
-        val text = file.readText(Charsets.UTF_8)
-        json.decodeFromString(serializer, text)
+        BufferedInputStream(FileInputStream(file), STREAM_BUFFER_BYTES).use { input ->
+            json.decodeFromStream(serializer, input)
+        }
     }
 
     private fun quarantineAndRemove(file: File, name: String): File? = runCatching {
@@ -159,16 +180,13 @@ class CacheStore(
         }
     }
 
-    private fun writeAndSync(file: File, bytes: ByteArray) {
-        FileChannel.open(
-            file.toPath(),
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE,
-        ).use { channel ->
-            val buf = ByteBuffer.wrap(bytes)
-            while (buf.hasRemaining()) channel.write(buf)
-            channel.force(true)
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun <T> writeAndSync(file: File, serializer: KSerializer<T>, value: T) {
+        FileOutputStream(file).use { fos ->
+            val buffered = BufferedOutputStream(fos, STREAM_BUFFER_BYTES)
+            json.encodeToStream(serializer, value, buffered)
+            buffered.flush()
+            fos.channel.force(true)
         }
     }
 
@@ -190,5 +208,9 @@ class CacheStore(
         } catch (_: AtomicMoveNotSupportedException) {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
+    }
+
+    private companion object {
+        const val STREAM_BUFFER_BYTES = 32 * 1024
     }
 }

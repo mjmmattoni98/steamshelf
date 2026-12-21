@@ -114,12 +114,18 @@ class MediaViewModel(
             busy = true
             error = null
             try {
+                var cachedView: View? = null
                 if (view == null && (target.key.isNotEmpty() || target.section != Section.SEARCH || target.query.isBlank())) {
                     try {
-                        view = container.media.page(target, cachedOnly = true, deferOpinions = true, locale = locale)
+                        cachedView = container.media.page(target, cachedOnly = true, deferOpinions = true, locale = locale)
+                        view = cachedView
                     } catch (_: NoSuchElementException) {
                         // A new work may only exist on the server until the next snapshot arrives.
                     }
+                }
+                if (cachedView != null && !refresh && !analyze && target.key.isEmpty() && target.section in LOCAL_ONLY_SECTIONS) {
+                    view = cachedView.copy(offline = false)
+                    return@launch
                 }
                 var networkOffline = false
                 if (refresh) {
@@ -235,6 +241,7 @@ class MediaViewModel(
     }
 
     private companion object {
+        val LOCAL_ONLY_SECTIONS = setOf(Section.SHELF, Section.LISTS, Section.STATS)
         const val SHELF_REFRESH_TIMEOUT_MS = 10_000L
         const val KEY_SECTION = "browse_section"
         const val KEY_QUERY = "browse_query"

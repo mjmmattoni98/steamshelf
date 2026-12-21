@@ -13,7 +13,12 @@ import kotlin.coroutines.resumeWithException
 
 class HttpStatusException(val code: Int, val body: String?) : IOException("HTTP $code")
 
-data class HttpResult(val code: Int, val body: String, val etag: String? = null) {
+data class HttpResult(
+    val code: Int,
+    val body: String,
+    val etag: String? = null,
+    val mediaDelta: Boolean = false,
+) {
     val isSuccessful: Boolean get() = code in 200..299
 }
 
@@ -48,7 +53,7 @@ suspend fun OkHttpClient.fetch(request: Request, maxBytes: Long = DEFAULT_MAX_HT
             }
             val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
             val text = source.readString(charset)
-            HttpResult(res.code, text, res.header("ETag"))
+            HttpResult(res.code, text, res.header("ETag"), res.header("X-OmniShelf-Media-Delta") == "1")
         }
     }
 }

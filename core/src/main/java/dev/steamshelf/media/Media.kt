@@ -3,9 +3,21 @@ package dev.steamshelf.media
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.GameRating
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
+
+private val GAME_KEY_REGEX = Regex("manual-[a-f0-9-]{36}|steam-[0-9]+|owned--?[0-9]+")
+private val BOOK_KEY_REGEX = Regex("manual-[a-f0-9-]{36}|ol-OL[0-9]+W")
+private val ANIME_KEY_REGEX = Regex("manual-[a-f0-9-]{36}|kitsu-[0-9]+")
+private val MOVIE_KEY_REGEX = Regex("manual-[a-f0-9-]{36}|(tmdbmovie|wiki|wikien)-[0-9]+")
+private val SERIES_KEY_REGEX = Regex("manual-[a-f0-9-]{36}|(tmdbtv|maze)-[0-9]+")
+private val IMDB_REGEX = Regex("tt[0-9]{5,12}")
+private val ISBN_REGEX = Regex("[0-9]{13}")
+private val VALID_LANGUAGES = setOf("", "es", "en")
 
 enum class MediaLocale { EN, ES }
 
@@ -101,28 +113,36 @@ data class Work(
     ).joinToString(" · ")
 
     fun validate() {
-        val pattern = when (kind) {
-            Kind.GAME -> "steam-[0-9]+|owned--?[0-9]+"
-            Kind.BOOK -> "ol-OL[0-9]+W"
-            Kind.ANIME -> "kitsu-[0-9]+"
-            Kind.MOVIE -> "(tmdbmovie|wiki|wikien)-[0-9]+"
-            Kind.SERIES -> "(tmdbtv|maze)-[0-9]+"
+        val keyRegex = when (kind) {
+            Kind.GAME -> GAME_KEY_REGEX
+            Kind.BOOK -> BOOK_KEY_REGEX
+            Kind.ANIME -> ANIME_KEY_REGEX
+            Kind.MOVIE -> MOVIE_KEY_REGEX
+            Kind.SERIES -> SERIES_KEY_REGEX
         }
-        require(key.length <= 64 && key.matches(Regex("manual-[a-f0-9-]{36}|$pattern"))) { "Invalid work identifier." }
-        require(language in setOf("", "es", "en")) { "Unsupported language code." }
+        require(key.length <= 64 && key.matches(keyRegex)) { "Invalid work identifier." }
+        require(language in VALID_LANGUAGES) { "Unsupported language code." }
         require(title.isNotBlank() && title.length <= 300) { "Title must be 1–300 characters." }
         require(by.length <= 300) { "Creator name is too long (max 300 characters)." }
         require(description.length <= 2000) { "Description is too long (max 2,000 characters)." }
         require(genres.size <= 16 && genres.all { it.length <= 80 }) { "Too many or overly long genres." }
         require(year == null || year in -5000..3000) { "Year is out of valid range." }
-        require(listOfNotNull(minutes, total, steamId).all { it > 0 }) { "Duration and count values must be positive." }
-        require(imdb == null || imdb.matches(Regex("tt[0-9]{5,12}"))) { "Invalid IMDb identifier." }
-        require(isbn == null || isbn.matches(Regex("[0-9]{13}"))) { "ISBN must be 13 digits." }
-        require(listOfNotNull(link, image, article).all { it.length <= 1024 && it.toHttpUrlOrNull()?.isHttps == true }) {
+        require((minutes == null || minutes > 0) && (total == null || total > 0) && (steamId == null || steamId > 0)) {
+            "Duration and count values must be positive."
+        }
+        require(imdb == null || imdb.matches(IMDB_REGEX)) { "Invalid IMDb identifier." }
+        require(isbn == null || isbn.matches(ISBN_REGEX)) { "ISBN must be 13 digits." }
+        fun validHttps(url: String?) = url == null || (url.length <= 1024 && url.toHttpUrlOrNull()?.isHttps == true)
+        require(validHttps(link) && validHttps(image) && validHttps(article)) {
             "External links must be valid HTTPS URLs."
         }
         require(criticScore?.critic != false && score?.critic != true) { "Invalid score classification." }
-        listOfNotNull(score, criticScore).forEach {
+        score?.let {
+            require(it.scale in 1..100 && it.value in 0.0..it.scale.toDouble() && it.source.length <= 60) {
+                "Score value is out of range."
+            }
+        }
+        criticScore?.let {
             require(it.scale in 1..100 && it.value in 0.0..it.scale.toDouble() && it.source.length <= 60) {
                 "Score value is out of range."
             }
@@ -188,6 +208,18 @@ data class Activity(val title: String, val kind: Kind, val summary: String, val 
 @Serializable
 enum class Operation { SAVE, REMOVE, CREATE, RENAME, DELETE, ADD, UNLINK, UP, DOWN }
 
+const val MEDIA_DELTA_HEADER = "X-OmniShelf-Media-Delta"
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ShelfChangeAck(
+    val revision: Long,
+    val changedAt: Long? = null,
+    val createdListId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val deltaAck: Boolean = true,
+)
+
 @Serializable
 data class Change(
     val op: Operation, val key: String = "", val entry: Entry? = null, val list: String = "",
@@ -201,8 +233,12 @@ data class Shelf(
     val entryRevisions: Map<String, Long> = emptyMap(),
     val listRevisions: Map<String, Long> = emptyMap(),
 ) {
+    @Transient @Volatile private var cachedEtag: String? = null
+
     /** Full content fingerprint covering all mutable entries, works, lists, history, and target revisions. */
-    val etag: String get() {
+    val etag: String get() = cachedEtag ?: computeEtag().also { cachedEtag = it }
+
+    private fun computeEtag(): String {
         var h = 17L
         h = h * 31 + revision
         h = h * 31 + entries.size
@@ -248,7 +284,7 @@ data class Shelf(
         }
     }
 
-    fun apply(change: Change, games: Set<String>, now: Long): Shelf {
+    fun apply(change: Change, games: Set<String>, now: Long, createdListId: String? = null): Shelf {
         checkTargetConflict(change)
         val nextRev = revision + 1
         val key = change.key
@@ -279,7 +315,7 @@ data class Shelf(
             }
             Operation.CREATE -> {
                 require(lists.size < 100) { "List limit reached (100 lists)." }
-                val created = CollectionList(UUID.randomUUID().toString(), newName(change.name))
+                val created = CollectionList(createdListId ?: UUID.randomUUID().toString(), newName(change.name))
                 copy(
                     lists = lists + created,
                     listRevisions = listRevisions + (created.id to nextRev),

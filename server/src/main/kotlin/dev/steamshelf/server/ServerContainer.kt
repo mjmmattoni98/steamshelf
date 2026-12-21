@@ -11,6 +11,7 @@ import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.LibraryPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,11 +19,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import org.slf4j.LoggerFactory
 import java.io.File
@@ -46,6 +51,7 @@ class ServerContainer(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val http: OkHttpClient = httpClient ?: OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 })
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)
@@ -95,6 +101,47 @@ class ServerContainer(
 
     val details = GameDetails(repository, scope, clock)
 
+    private val libraryPrefsLock = Any()
+    private val prefsPersistLock = Mutex()
+    @Volatile private var latestLibraryPrefs: LibraryPrefs? = null
+    @Volatile private var persistedLibraryPrefs: LibraryPrefs? = null
+    @Volatile private var pendingPrefsJob: Job? = null
+
+    suspend fun currentLibraryPrefs(): LibraryPrefs {
+        latestLibraryPrefs?.let { return it }
+        val loaded = settings.libraryPrefs.first()
+        synchronized(libraryPrefsLock) {
+            return latestLibraryPrefs ?: loaded.also {
+                latestLibraryPrefs = it
+                persistedLibraryPrefs = it
+            }
+        }
+    }
+
+    /** Updates remembered library view immediately in memory and coalesces DataStore disk writes in the background. */
+    fun rememberLibraryPrefs(prefs: LibraryPrefs) {
+        synchronized(libraryPrefsLock) {
+            if (latestLibraryPrefs == prefs) return
+            latestLibraryPrefs = prefs
+            pendingPrefsJob?.cancel()
+            pendingPrefsJob = scope.launch {
+                delay(PREFS_SAVE_DEBOUNCE_MS)
+                flushLibraryPrefs()
+            }
+        }
+    }
+
+    private suspend fun flushLibraryPrefs() {
+        prefsPersistLock.withLock {
+            val snapshot = latestLibraryPrefs ?: return
+            if (snapshot == persistedLibraryPrefs) return
+            runCatching {
+                settings.saveLibraryPrefs(snapshot)
+                persistedLibraryPrefs = snapshot
+            }
+        }
+    }
+
     /**
      * Refreshes the library on the same schedule as the app (more than six hours since the last sync, or the
      * store language changed), checking every few minutes, whether or not a browser is open.
@@ -114,7 +161,11 @@ class ServerContainer(
 
     /** Writes pending cache changes and stops background work. */
     override fun close() {
-        runBlocking { repository.flush() }
+        pendingPrefsJob?.cancel()
+        runBlocking {
+            flushLibraryPrefs()
+            repository.flush()
+        }
         scope.cancel()
         ioScope.cancel()
     }
@@ -122,6 +173,7 @@ class ServerContainer(
     companion object {
         private val log = LoggerFactory.getLogger(ServerContainer::class.java)
         const val AUTO_SYNC_CHECK_MS = 10 * 60 * 1000L
+        private const val PREFS_SAVE_DEBOUNCE_MS = 1_000L
     }
 }
 

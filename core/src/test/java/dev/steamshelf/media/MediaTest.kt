@@ -419,6 +419,117 @@ class MediaTest {
         assertEquals("Bearer sample", calls.first { it.url.host == "api.igdb.com" }.header("Authorization"))
     }
 
+    @Test fun textNormalizerAndPlainTextMatchOriginalRegexSemantics() {
+        val oldTrademarks = Regex("[™®©]")
+        val oldNonAlphaNum = Regex("[^\\p{L}\\p{N}]+")
+        val oldSpaces = Regex("\\s+")
+        val oldAccents = Regex("\\p{M}+")
+        fun refNormalize(s: String): String = s
+            .lowercase(java.util.Locale.ROOT)
+            .replace(oldTrademarks, "")
+            .replace("&", " and ")
+            .replace(oldNonAlphaNum, " ")
+            .replace(oldSpaces, " ")
+            .trim()
+        fun refPlain(s: String): String = refNormalize(
+            java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(oldAccents, ""),
+        )
+
+        val corpus = listOf(
+            "",
+            "   ",
+            "&",
+            "&&",
+            "D&D",
+            "a & b",
+            "BioShock™2",
+            "Half-Life® 2: Episode One©",
+            "a™&b",
+            "a ™b",
+            "123_abc---def",
+            "Ciencia ficción · Acción & Fantasía!",
+            "İstanbul İa café naïve résumé",
+            "日本語 Ⅰ ² test",
+            "🚀 Space & Time — 2077!",
+        )
+        for (sample in corpus) {
+            assertEquals("normalize mismatch for '$sample'", refNormalize(sample), dev.steamshelf.model.TextNormalizer.normalize(sample))
+            assertEquals("plainText mismatch for '$sample'", refPlain(sample), plainText(sample))
+        }
+    }
+
+    @Test fun topicsMatcherMatchesOriginal18ThemeRegexesAndHandlesBoundaryCases() {
+        val refThemes = mapOf(
+            "Ciencia ficción" to "sci fi|science fiction|ciencia ficcion|cyberpunk|space opera|futurist",
+            "Cyberpunk" to "cyberpunk|distopia|dystopi|ciberpunk",
+            "Fantasía" to "fantasy|fantasia|magic|magia|hechicer",
+            "Acción" to "action|accion", "Aventura" to "aventura|adventure", "Drama" to "drama",
+            "Terror" to "horror|terror", "Misterio" to "mystery|misterio|detective",
+            "Comedia" to "comedy|comedia|humor", "Romance" to "romance|romantic",
+            "Suspense" to "thriller|suspense|suspenso", "Animación" to "anime|animation|animacion",
+            "Historia" to "history|historical|historico", "Crimen" to "crime|crimen|noir",
+            "Supervivencia" to "survival|supervivencia", "Estrategia" to "strategy|estrategia",
+            "Espacio" to "space|espacio|interstellar", "Música" to "music|musica",
+        ).mapValues { Regex("\\b(${it.value})") }
+
+        val samples = listOf(
+            "",
+            "sci fi",
+            "science fiction space opera",
+            "cyberpunk dystopia",
+            "futuristic detective noir thriller",
+            "myscience 2drama _drama nonhorror",
+            "πdrama",
+            "—drama",
+            "\uD835\uDC1Adrama",
+            "ciencia ficcion ciberpunk fantasia hechiceria accion aventura",
+            "interstellar music comedy romance anime animation",
+            "survival strategy historical crime mystery horror",
+            "plain ordinary everyday words without matching terms",
+        )
+        for (sample in samples) {
+            val expected = refThemes.filterValues { it.containsMatchIn(sample) }.keys
+            assertEquals("topics mismatch for '$sample'", expected, topics(sample))
+        }
+
+        // Cross-field multi-word theme ("Science" + "Fiction" across adjacent genres) must still match Ciencia ficción.
+        val crossField = Work("tmdbmovie-99", Kind.MOVIE, "Untitled", genres = listOf("Science", "Fiction"))
+        val d = Discovery(save(Shelf(), Entry(crossField, stage = Stage.DONE, rating = 9.0)), emptyList(), emptyMap())
+        assertTrue("Ciencia ficción" in d.weights)
+    }
+
+    @Test fun discoveryTagCacheInvalidatesWhenWorkContentChangesAndIndexedFavoritesMatchLinearScan() {
+        val key = "tmdbmovie-777"
+        val v1 = Work(key, Kind.MOVIE, "Alpha", description = "A classic horror story in a haunted house.")
+        val v2 = Work(key, Kind.MOVIE, "Alpha", description = "A romantic comedy full of humor and music.")
+
+        val d1 = Discovery(save(Shelf(), Entry(v1, stage = Stage.DONE, rating = 9.0)), emptyList(), emptyMap())
+        assertTrue("Terror" in d1.weights)
+        assertFalse("Comedia" in d1.weights)
+
+        val d2 = Discovery(save(Shelf(), Entry(v2, stage = Stage.DONE, rating = 9.0)), emptyList(), emptyMap())
+        assertTrue("Comedia" in d2.weights)
+        assertTrue("Música" in d2.weights)
+        assertFalse("Terror" in d2.weights)
+
+        // Indexed favoritesByTag must pick the highest-rated cross-kind favorite, skipping same-kind favorites.
+        val favMovie = Work("tmdbmovie-1", Kind.MOVIE, "Top Sci-Fi Movie", genres = listOf("Sci-Fi"))
+        val favBook = Work("ol-OL1W", Kind.BOOK, "Top Sci-Fi Book", genres = listOf("Sci-Fi"))
+        val candMovie = Work("tmdbmovie-2", Kind.MOVIE, "Candidate Movie", genres = listOf("Sci-Fi"))
+        val candGame = Work("steam-42", Kind.GAME, "Candidate Game", genres = listOf("Sci-Fi"))
+        var shelf = Shelf()
+        shelf = save(shelf, Entry(favMovie, stage = Stage.DONE, rating = 10.0))
+        shelf = save(shelf, Entry(favBook, stage = Stage.DONE, rating = 9.0))
+        val d3 = Discovery(shelf, emptyList(), emptyMap())
+
+        // For a MOVIE candidate, must skip favMovie (same kind) and link to favBook.
+        val moviePick = d3.pick(candMovie, MediaLocale.EN)
+        assertTrue(moviePick.reason.contains("Top Sci-Fi Book"))
+        // For a GAME candidate, must link to the highest-rated favorite (favMovie).
+        val gamePick = d3.pick(candGame, MediaLocale.EN)
+        assertTrue(gamePick.reason.contains("Top Sci-Fi Movie"))
+    }
+
     @Test fun localModelWithSyntheticOpinions() {
         val model = System.getenv("OMNISHELF_TEST_MODEL")
         assumeTrue(!model.isNullOrBlank())

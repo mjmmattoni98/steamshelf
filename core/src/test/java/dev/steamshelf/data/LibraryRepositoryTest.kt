@@ -799,6 +799,48 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `parallel store batches fetch all games across multiple 50-game chunks`() = runTest {
+        signIn()
+        settings.setAutoProtonDb(false)
+        settings.setAutoHltb(false)
+        backend.games = (1..125).map { it to "Batch Game $it" }
+
+        val repository = newRepository()
+        repository.runSync(force = false)
+
+        val items = repository.items.first()
+        assertEquals(125, items.size)
+        assertTrue(items.all { it.store?.found == true })
+        assertEquals(125, backend.storeRequests.toSet().size)
+    }
+
+    @Test
+    fun `proton and hltb sync deduplicate across cross-platform copies sharing Steam ID or title`() = runTest {
+        signIn()
+        backend.games = listOf(1145360 to "Hades")
+        backend.storeCatalog = listOf(1145360 to "Hades")
+        val repository = newRepository()
+        repository.importLibrary(LibrarySource.GOG, "Hades")
+        repository.importLibrary(LibrarySource.NINTENDO_SWITCH, "Super Mario Odyssey")
+        repository.importLibrary(LibrarySource.PLAYSTATION, "Super Mario Odyssey")
+
+        repository.runSync(force = false)
+
+        val items = repository.items.first()
+        val steamHades = items.single { it.appId == 1145360 }
+        val gogHades = items.single { it.source == LibrarySource.GOG }
+        assertEquals(ProtonTier.GOLD, steamHades.protonTier)
+        assertEquals(ProtonTier.GOLD, gogHades.protonTier)
+        // Only ONE ProtonDB request for 1145360 despite both Steam and GOG copies.
+        assertEquals(1, backend.protonRequests.count { it == 1145360 })
+
+        // Only ONE HLTB search for "Hades" and ONE for "Super Mario Odyssey" across all 4 entries.
+        assertEquals(1, backend.hltbSearches.count { it.equals("hades", ignoreCase = true) })
+        assertEquals(1, backend.hltbSearches.count { it.equals("super mario odyssey", ignoreCase = true) })
+        assertTrue(items.all { it.hltb?.found == true })
+    }
+
+    @Test
     fun `in-flight ProtonDB sync does not restore old rating after Not on Steam`() = runTest {
         signIn()
         settings.setAutoHltb(false)

@@ -315,6 +315,70 @@ class GameRecommenderTest {
         )
     }
 
+    @Test
+    fun `untagged mode similarity, duplicate studio casing, and cached model option toggles work cleanly`() {
+        val lovedUntagged = GameItem(
+            game = OwnedGame(appId = 1, name = "Loved Co-op Untagged", playtimeForever = 1200),
+            store = StoreInfo(
+                appId = 1,
+                fetchedAt = now,
+                found = true,
+                developers = listOf("Valve", "valve", "Side Studio"),
+                playerCategoryIds = listOf(1, 9), // Multi-player + Co-op, NO Steam tags
+                reviewPercent = 92,
+                reviewCount = 5000,
+            ),
+            proton = null,
+            hltb = HltbInfo(1, now, hltbId = 1, mainSeconds = 10 * 3600),
+            status = PlayStatus.FINISHED,
+            rating = 9.5,
+        )
+        val candMatchingMode = GameItem(
+            game = OwnedGame(appId = 2, name = "Candidate Co-op Untagged", playtimeForever = 0),
+            store = StoreInfo(
+                appId = 2,
+                fetchedAt = now,
+                found = true,
+                developers = listOf("Other Studio"),
+                playerCategoryIds = listOf(1, 9), // modeSim == 1.0 -> 0.20 >= 0.16 threshold
+                reviewPercent = 80,
+                reviewCount = 500,
+                linux = true,
+            ),
+            proton = null,
+            hltb = HltbInfo(2, now, hltbId = 2, mainSeconds = 8 * 3600),
+        )
+        val candNoMode = GameItem(
+            game = OwnedGame(appId = 3, name = "Candidate Solo Untagged", playtimeForever = 0),
+            store = StoreInfo(
+                appId = 3,
+                fetchedAt = now,
+                found = true,
+                developers = listOf("Another Studio"),
+                playerCategoryIds = listOf(2), // Single-player only -> modeSim == 0.0
+                reviewPercent = 80,
+                reviewCount = 500,
+                linux = false,
+            ),
+            proton = null,
+            hltb = HltbInfo(3, now, hltbId = 3, mainSeconds = 8 * 3600),
+        )
+        val items = listOf(lovedUntagged, candMatchingMode, candNoMode)
+
+        val backlog = GameRecommender.recommend(items, tagNames = tagNames, options = RecommendationOptions(mode = RecommendationMode.BACKLOG))
+        assertEquals(listOf(2, 3), backlog.recommendations.map { it.item.appId })
+        assertTrue(backlog.recommendations[0].score > backlog.recommendations[1].score)
+        assertTrue(backlog.profile.topDevelopers.any { it.name == "Valve" })
+
+        // Toggling options reuses cached LibraryModel while applying the new filter accurately.
+        val linuxOnly = GameRecommender.recommend(
+            items,
+            tagNames = tagNames,
+            options = RecommendationOptions(mode = RecommendationMode.UNPLAYED, linuxOrDeckFriendly = true),
+        )
+        assertEquals(listOf(2), linuxOnly.recommendations.map { it.item.appId })
+    }
+
     private fun game(
         appId: Int,
         name: String,

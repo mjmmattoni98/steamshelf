@@ -109,16 +109,84 @@ data class GameItem(
 }
 
 object TextNormalizer {
-    private val trademarks = Regex("[™®©]")
-    private val nonAlphaNum = Regex("[^\\p{L}\\p{N}]+")
-    private val spaces = Regex("\\s+")
-
     /** Lowercase, drop trademark symbols and punctuation, collapse whitespace. */
-    fun normalize(text: String): String = text
-        .lowercase(Locale.ROOT)
-        .replace(trademarks, "")
-        .replace("&", " and ")
-        .replace(nonAlphaNum, " ")
-        .replace(spaces, " ")
-        .trim()
+    fun normalize(text: String): String {
+        val len = text.length
+        if (len == 0) return ""
+        val out = StringBuilder(len)
+        var needSpace = false
+        for (i in 0 until len) {
+            val c = text[i]
+            val code = c.code
+            if (code >= 128) return normalizeUnicode(text)
+            when {
+                code in 'a'.code..'z'.code || code in '0'.code..'9'.code -> {
+                    if (needSpace && out.isNotEmpty()) out.append(' ')
+                    needSpace = false
+                    out.append(c)
+                }
+                code in 'A'.code..'Z'.code -> {
+                    if (needSpace && out.isNotEmpty()) out.append(' ')
+                    needSpace = false
+                    out.append((code + 32).toChar())
+                }
+                c == '&' -> {
+                    if (out.isNotEmpty()) out.append(' ')
+                    out.append("and")
+                    needSpace = true
+                }
+                else -> {
+                    if (out.isNotEmpty()) needSpace = true
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    private fun normalizeUnicode(text: String): String {
+        val lowered = text.lowercase(Locale.ROOT)
+        val len = lowered.length
+        val out = StringBuilder(len)
+        var needSpace = false
+        var i = 0
+        while (i < len) {
+            val cp = lowered.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            when {
+                cp == 0x2122 || cp == 0x00AE || cp == 0x00A9 -> {
+                    // Drop ™ ® © without inserting a space or breaking adjacent alphanumerics.
+                }
+                cp == '&'.code -> {
+                    if (out.isNotEmpty()) out.append(' ')
+                    out.append("and")
+                    needSpace = true
+                }
+                isUnicodeAlphaNum(cp) -> {
+                    if (needSpace && out.isNotEmpty()) out.append(' ')
+                    needSpace = false
+                    if (charCount == 1) out.append(cp.toChar()) else out.appendCodePoint(cp)
+                }
+                else -> {
+                    if (out.isNotEmpty()) needSpace = true
+                }
+            }
+            i += charCount
+        }
+        return out.toString()
+    }
+
+    private fun isUnicodeAlphaNum(cp: Int): Boolean {
+        if (cp < 128) {
+            return (cp in 'a'.code..'z'.code) || (cp in '0'.code..'9'.code) || (cp in 'A'.code..'Z'.code)
+        }
+        val type = Character.getType(cp)
+        return type == Character.UPPERCASE_LETTER.toInt() ||
+            type == Character.LOWERCASE_LETTER.toInt() ||
+            type == Character.TITLECASE_LETTER.toInt() ||
+            type == Character.MODIFIER_LETTER.toInt() ||
+            type == Character.OTHER_LETTER.toInt() ||
+            type == Character.DECIMAL_DIGIT_NUMBER.toInt() ||
+            type == Character.LETTER_NUMBER.toInt() ||
+            type == Character.OTHER_NUMBER.toInt()
+    }
 }

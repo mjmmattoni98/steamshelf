@@ -24,7 +24,6 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 fun Route.recommendationRoutes(container: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
@@ -55,7 +54,7 @@ fun Route.recommendationRoutes(container: ServerContainer, chrome: suspend Appli
         val items = repository.currentItems()
         val tagNames = repository.tagNames.value
         val lists = repository.lists.value
-        val libraryPrefs = container.settings.libraryPrefs.first()
+        val libraryPrefs = container.currentLibraryPrefs()
         val model = withContext(Dispatchers.Default) {
             val result = GameRecommender.recommend(items, tagNames, lists, options)
             val sources = items.asSequence()

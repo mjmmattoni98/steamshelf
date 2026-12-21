@@ -55,7 +55,7 @@ class RecommendationsViewModel(
         repository.loaded,
     ) { items, tagNames, lists, loaded ->
         RepoInput(items, tagNames, lists, loaded)
-    }.debounce { if (repository.sync.value.running) 500L else 0L }
+    }.debounce { if (repository.sync.value.running) 3_000L else 0L }
 
     val state: StateFlow<RecommendationsUiState> = combine(repoData, _options) { data, options ->
         if (!data.loaded) {
