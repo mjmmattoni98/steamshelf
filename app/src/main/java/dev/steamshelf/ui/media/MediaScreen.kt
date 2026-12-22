@@ -48,7 +48,6 @@ import dev.steamshelf.ui.common.message
 
 private val gap = Arrangement.spacedBy(10.dp)
 private const val INITIAL_REVIEWS_CAP = 20
-private const val HISTORY_DISPLAY_CAP = 100
 private const val DESCRIPTION_PREVIEW_CHARS = 390
 
 @StringRes
@@ -78,6 +77,8 @@ fun MediaScreen(
     extraActions: @Composable RowScope.() -> Unit = {},
     /** Rows shown above the base section's content (Home's Tonight picker). */
     header: LazyListScope.() -> Unit = {},
+    /** The Stats section's content. */
+    stats: @Composable (View) -> Unit = {},
 ) {
     val v = vm.view
     val b = vm.browse
@@ -94,7 +95,8 @@ fun MediaScreen(
     var reviewFilters by remember(b.key) { mutableStateOf(Filters()) }
     var showAllReviews by remember(b.key) { mutableStateOf(false) }
 
-    BackHandler(enabled = b.key.isEmpty() && b.section != vm.baseSection) {
+    val awayFromBase = b.key.isEmpty() && b.section != vm.baseSection
+    BackHandler(enabled = awayFromBase) {
         vm.show(Browse(vm.baseSection))
     }
 
@@ -117,14 +119,16 @@ fun MediaScreen(
                 TopAppBar(
                     title = {
                         Text(
-                            v?.detail?.work?.title ?: title ?: stringResource(R.string.app_name),
+                            v?.detail?.work?.title
+                                ?: title?.let { if (awayFromBase) stringResource(b.section.tabLabelRes()) else it }
+                                ?: stringResource(R.string.app_name),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
                     navigationIcon = {
                         if (showBack) {
-                            IconButton(onClick = onBack) {
+                            IconButton(onClick = { if (awayFromBase) vm.show(Browse(vm.baseSection)) else onBack() }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                             }
                         }
@@ -302,31 +306,7 @@ fun MediaScreen(
                         }
                     }
                     Section.LISTS -> mixed(v, vm, onOpen, onOpenListInLibrary)
-                    Section.STATS -> {
-                        item(key = "stats-heading") { Heading(stringResource(R.string.media_stats_heading)) }
-                        items(v.library.stats(locale), key = { "stat-${it.name}" }) { metric ->
-                            ListItem(headlineContent = { Text(metric.name) }, supportingContent = { Text(metric.value) })
-                        }
-                        item(key = "history-heading") { Heading(stringResource(R.string.media_history_heading)) }
-                        val shownHistory = v.shelf.history.take(HISTORY_DISPLAY_CAP)
-                        itemsIndexed(shownHistory, key = { idx, it -> "hist-$idx-${it.date}-${it.title}" }) { _, event ->
-                            ListItem(
-                                headlineContent = { Text(event.title) },
-                                supportingContent = { Text("${day(event.date)} · ${event.summary}") },
-                            )
-                        }
-                        if (v.shelf.history.size > HISTORY_DISPLAY_CAP) {
-                            item(key = "history-capped") {
-                                Caption(
-                                    stringResource(
-                                        R.string.media_history_capped,
-                                        HISTORY_DISPLAY_CAP,
-                                        v.shelf.history.size,
-                                    ),
-                                )
-                            }
-                        }
-                    }
+                    Section.STATS -> item(key = "stats") { stats(v) }
                 }
             }
             item(key = "footer") {

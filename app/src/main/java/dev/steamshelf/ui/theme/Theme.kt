@@ -8,9 +8,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import dev.steamshelf.R
 
 // Direction C: near-black background, coral accent. Category colours live with the covers (ui/shelf).
-private val Coral = Color(0xFFFF7A45)
+/** The accent as a fill, the same in both themes; text in light mode uses the darker `primary`. */
+internal val Coral = Color(0xFFFF7A45)
+
+/** Space Grotesk, the web's display face for headings and big figures. One variable font file for every weight. */
+@OptIn(ExperimentalTextApi::class)
+internal val DisplayFont = FontFamily(
+    listOf(FontWeight.SemiBold, FontWeight.Bold).map { weight ->
+        Font(R.font.space_grotesk, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
+    },
+)
 
 private val DarkColors = darkColorScheme(
     primary = Coral,

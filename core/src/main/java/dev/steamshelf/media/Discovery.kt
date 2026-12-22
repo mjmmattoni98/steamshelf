@@ -35,8 +35,6 @@ data class Group(
     val previewId: String = "",
 )
 
-data class Metric(val name: String, val value: String)
-
 /** Per-category tally of a library, split by tracking stage. */
 data class KindStats(val kind: Kind, val stages: Map<Stage, Int>) {
     val total: Int get() = stages.values.sum()
@@ -620,43 +618,5 @@ class Discovery internal constructor(
             topRated = ratedEntries
                 .sortedWith(compareByDescending<Entry> { it.rating }.thenByDescending { it.changed }).take(5),
         )
-    }
-
-    fun stats(locale: MediaLocale = MediaLocale.ES): List<Metric> {
-        val saved = shelf.entries.values
-        val all = entries.values
-        var doneCount = 0
-        var ratingSum = 0.0
-        var ratingCount = 0
-        var time = 0L
-        val kindCounts = IntArray(Kind.entries.size)
-        for (entry in all) {
-            if (entry.stage == Stage.DONE) doneCount++
-            entry.rating?.let {
-                ratingSum += it
-                ratingCount++
-            }
-            kindCounts[entry.work.kind.ordinal]++
-            time += when (entry.work.kind) {
-                Kind.GAME -> entry.progress.toLong()
-                Kind.MOVIE -> if (entry.stage == Stage.DONE) entry.work.minutes?.toLong() ?: 0L else 0L
-                Kind.ANIME, Kind.SERIES -> entry.progress.toLong() * (entry.work.minutes ?: 0)
-                else -> 0L
-            }
-        }
-        val en = locale == MediaLocale.EN
-        return buildList {
-            add(Metric(if (en) "Saved works" else "Obras guardadas", saved.size.toString()))
-            add(Metric(if (en) "Owned games" else "Juegos en biblioteca", ownedGameEntries.size.toString()))
-            add(Metric(if (en) "Completed" else "Terminadas", doneCount.toString()))
-            add(Metric(if (en) "Estimated hours played & watched" else "Horas de juego y visionado estimadas", (time / 60).toString()))
-            if (ratingCount > 0) add(Metric(if (en) "Average rating" else "Mi nota media", "%.1f".format(ratingSum / ratingCount)))
-            for (kind in Kind.entries) add(Metric(kind.label(locale), kindCounts[kind.ordinal].toString()))
-            if (interests.isNotEmpty()) add(Metric(if (en) "Favorite themes" else "Temas favoritos", interests.joinToString { themeLabel(it, locale) }))
-            val monthly = shelf.history.filter { it.rating != null }.groupBy { day(it.date).take(7) }
-            for ((month, events) in monthly.entries.take(12)) {
-                add(Metric(if (en) "Average rating · $month" else "Nota media · $month", "%.1f".format(events.mapNotNull { it.rating }.average())))
-            }
-        }
     }
 }

@@ -606,8 +606,6 @@
     <string name="media_move_up">Move up</string>
     <string name="media_move_down">Move down</string>
 
-    <string name="media_stats_heading">Statistics</string>
-    <string name="media_history_heading">Tracking history</string>
     <string name="media_history_capped">Showing the %1$d most recent of %2$d entries.</string>
     <string name="media_sources_footer">Sources · %1$s</string>
     <string name="media_tmdb_attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
@@ -788,4 +786,40 @@
     <string name="plan_session">A session · %1$s</string>
     <string name="plan_session_left">A session · %1$s (≈ %2$s left)</string>
     <string name="home_continue">Pick up where you left off</string>
+    <!-- Stats dashboard: same wording as the web's /stats. -->
+    <string name="stats_heading">Your shelves in numbers</string>
+    <string name="stats_empty_title">No stats yet</string>
+    <string name="stats_empty_message">Save titles or sync your games to see your progress here.</string>
+    <string name="stats_completed">Completed</string>
+    <string name="stats_completed_note">%1$d%% · %2$s in progress</string>
+    <string name="stats_hours">Estimated hours</string>
+    <string name="stats_hours_days">≈ %1$s days played, watched and read</string>
+    <string name="stats_hours_note">Played, watched and read</string>
+    <string name="stats_average">Average rating</string>
+    <string name="stats_no_ratings">No ratings yet</string>
+    <plurals name="stats_ratings">
+        <item quantity="one">%1$s rating</item>
+        <item quantity="other">%1$s ratings</item>
+    </plurals>
+    <string name="stats_in_library">In library</string>
+    <string name="stats_in_library_note" translatable="false">%1$s · %2$s</string>
+    <plurals name="stats_titles">
+        <item quantity="one">%1$s title</item>
+        <item quantity="other">%1$s titles</item>
+    </plurals>
+    <plurals name="stats_games">
+        <item quantity="one">%1$s game</item>
+        <item quantity="other">%1$s games</item>
+    </plurals>
+    <string name="stats_by_category">By category</string>
+    <string name="stats_by_month">Average rating by month</string>
+    <string name="stats_by_month_empty">Rate titles to see how it changes.</string>
+    <string name="stats_by_month_best">Highest: %1$s · %2$s</string>
+    <string name="stats_themes">Favorite themes</string>
+    <string name="stats_themes_note">From your ratings and what you finish.</string>
+    <string name="stats_top_rated">Top rated</string>
+    <string name="stats_top_rated_empty">Titles you rate will appear here.</string>
+    <string name="stats_history">Activity history</string>
+    <string name="stats_history_empty">Progress updates will appear here.</string>
+    <string name="stats_history_more">Show more</string>
 </resources>

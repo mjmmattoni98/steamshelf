@@ -47,7 +47,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import dev.steamshelf.AppContainer
 import dev.steamshelf.R
+import dev.steamshelf.media.Browse
 import dev.steamshelf.media.Section
+import dev.steamshelf.shelf.ShelfFilter
 import dev.steamshelf.shelf.ShelfItem
 import dev.steamshelf.ui.detail.GameDetailScreen
 import dev.steamshelf.ui.detail.GameDetailViewModel
@@ -57,6 +59,7 @@ import dev.steamshelf.ui.media.IntegrationScreen
 import dev.steamshelf.ui.media.IntegrationViewModel
 import dev.steamshelf.ui.media.MediaScreen
 import dev.steamshelf.ui.media.MediaViewModel
+import dev.steamshelf.ui.media.deviceMediaLocale
 import dev.steamshelf.ui.recommendations.RecommendationsScreen
 import dev.steamshelf.ui.recommendations.RecommendationsViewModel
 import dev.steamshelf.ui.settings.SettingsScreen
@@ -65,6 +68,7 @@ import dev.steamshelf.ui.shelf.ShelfScreen
 import dev.steamshelf.ui.shelf.ShelfViewModel
 import dev.steamshelf.ui.shelf.TonightViewModel
 import dev.steamshelf.ui.shelf.tonightSection
+import dev.steamshelf.ui.stats.StatsDashboard
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
 
@@ -250,8 +254,10 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                 )
             }
             composable<StatsRoute> {
+                val vm = viewModel { MediaViewModel(container, "", createSavedStateHandle(), Section.STATS) }
+                val index by container.shelfSource.index.collectAsStateWithLifecycle()
                 MediaScreen(
-                    vm = viewModel { MediaViewModel(container, "", createSavedStateHandle(), Section.STATS) },
+                    vm = vm,
                     onBack = { nav.popBackStack() },
                     onOpen = nav::openTitle,
                     onGames = null,
@@ -261,6 +267,16 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     title = stringResource(R.string.nav_stats),
                     showBack = true,
                     showSectionTabs = false,
+                    stats = { view ->
+                        StatsDashboard(
+                            view = view,
+                            index = index,
+                            locale = deviceMediaLocale(),
+                            onOpenTitle = { nav.openTitle(view.openKey(it)) },
+                            onOpenKind = { kind -> openLibrary { show(ShelfFilter(kinds = setOf(kind))) } },
+                            onOpenTheme = { vm.show(Browse(Section.SEARCH, it, topic = true)) },
+                        )
+                    },
                 )
             }
             composable<MediaRoute> { entry ->

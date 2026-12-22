@@ -606,8 +606,6 @@
     <string name="media_move_up">Subir</string>
     <string name="media_move_down">Bajar</string>
 
-    <string name="media_stats_heading">Estadísticas</string>
-    <string name="media_history_heading">Historial de seguimiento</string>
     <string name="media_history_capped">Mostrando las %1$d entradas más recientes de %2$d.</string>
     <string name="media_sources_footer">Fuentes · %1$s</string>
     <string name="media_tmdb_attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
@@ -797,4 +795,42 @@
     <string name="plan_session">Una sesión · %1$s</string>
     <string name="plan_session_left">Una sesión · %1$s (≈ %2$s restantes)</string>
     <string name="home_continue">Retoma lo que dejaste</string>
+    <!-- Stats dashboard: same wording as the web's /stats. -->
+    <string name="stats_heading">Tus estanterías en números</string>
+    <string name="stats_empty_title">Aún no hay estadísticas</string>
+    <string name="stats_empty_message">Guarda títulos o sincroniza tus juegos para ver aquí tu progreso.</string>
+    <string name="stats_completed">Terminados</string>
+    <string name="stats_completed_note">%1$d %% · %2$s en curso</string>
+    <string name="stats_hours">Horas estimadas</string>
+    <string name="stats_hours_days">≈ %1$s días jugando, viendo y leyendo</string>
+    <string name="stats_hours_note">Jugando, viendo y leyendo</string>
+    <string name="stats_average">Tu nota media</string>
+    <string name="stats_no_ratings">Sin valoraciones</string>
+    <plurals name="stats_ratings">
+        <item quantity="one">%1$s valoración</item>
+        <item quantity="many">%1$s valoraciones</item>
+        <item quantity="other">%1$s valoraciones</item>
+    </plurals>
+    <string name="stats_in_library">En la biblioteca</string>
+    <plurals name="stats_titles">
+        <item quantity="one">%1$s título</item>
+        <item quantity="many">%1$s títulos</item>
+        <item quantity="other">%1$s títulos</item>
+    </plurals>
+    <plurals name="stats_games">
+        <item quantity="one">%1$s juego</item>
+        <item quantity="many">%1$s juegos</item>
+        <item quantity="other">%1$s juegos</item>
+    </plurals>
+    <string name="stats_by_category">Por categoría</string>
+    <string name="stats_by_month">Nota media por mes</string>
+    <string name="stats_by_month_empty">Valora títulos para ver la evolución.</string>
+    <string name="stats_by_month_best">La más alta: %1$s · %2$s</string>
+    <string name="stats_themes">Temas favoritos</string>
+    <string name="stats_themes_note">Según tus notas y lo que terminas.</string>
+    <string name="stats_top_rated">Mejor valorados</string>
+    <string name="stats_top_rated_empty">Los títulos que valores aparecerán aquí.</string>
+    <string name="stats_history">Historial</string>
+    <string name="stats_history_empty">Los cambios de progreso aparecerán aquí.</string>
+    <string name="stats_history_more">Mostrar más</string>
 </resources>
