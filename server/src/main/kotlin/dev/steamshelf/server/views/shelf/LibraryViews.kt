@@ -134,7 +134,7 @@ private fun FlowContent.filterBar(page: ShelfPage, t: Tx, swap: ShelfSwap) {
                 noTextCorrection()
             }
         }
-        div("s-row") {
+        div("s-row s-scroll") {
             attributes["role"] = "group"
             attributes["aria-label"] = t("Categoría", "Category")
             Kind.entries.forEach { kind ->
@@ -217,10 +217,11 @@ private fun FlowContent.kindCounts(page: ShelfPage, t: Tx, swap: ShelfSwap) {
 }
 
 private fun FlowContent.filterCount(page: ShelfPage, t: Tx, swap: ShelfSwap) {
-    span(if (page.view.filter.activeCount > 0) "s-count" else "s-count sr-only") {
+    // As many as there are chips for, so the number can be checked at a glance.
+    val n = activeFilters(page, t).size
+    span(if (n > 0) "s-count" else "s-count sr-only") {
         id = "shelf-filter-count"
         oob(swap)
-        val n = page.view.filter.activeCount
         +(if (n > 0) n.toString() else t("ninguno", "none"))
     }
 }
@@ -269,6 +270,7 @@ private fun FlowContent.drawer(page: ShelfPage, t: Tx, swap: ShelfSwap, tagNames
 private fun FlowContent.drawerBody(page: ShelfPage, t: Tx, swap: ShelfSwap, tagNames: Map<Int, String>) {
     val f = page.view.filter
     val g = f.games
+    val packCount = activeFilters(page, t).count { it.pack }
     div("s-drawer-body") {
         id = "shelf-filters-body"
         oob(swap)
@@ -303,7 +305,7 @@ private fun FlowContent.drawerBody(page: ShelfPage, t: Tx, swap: ShelfSwap, tagN
                 span("s-sub") {
                     +when {
                         f.gamesPaused -> t("en pausa: no hay juegos en la categoría elegida", "paused: games aren't in the chosen category")
-                        g.activeCount > 0 -> t("solo acota los juegos · ${g.activeCount} activos", "only narrows games · ${g.activeCount} on")
+                        packCount > 0 -> t("solo acota los juegos · $packCount activos", "only narrows games · $packCount on")
                         else -> t("solo acota los juegos", "only narrows games")
                     }
                 }
@@ -384,8 +386,7 @@ private fun FlowContent.results(page: ShelfPage, t: Tx, sync: SyncStatus, tagNam
     section {
         id = "shelf-results"
         attributes["aria-label"] = t("Resultados", "Results")
-        activeChips(page, t, tagNames)
-        quickChips(page, t)
+        filterChips(page, t, tagNames)
         when {
             page.shownTotal == 0 && sync.running -> emptyState(
                 t("Cargando tu biblioteca…", "Loading your library…"),
@@ -408,15 +409,12 @@ private fun FlowContent.results(page: ShelfPage, t: Tx, sync: SyncStatus, tagNam
                 }
             }
             else -> {
-                div("s-row") {
-                    attributes["style"] = "justify-content:space-between"
+                div("s-summary") {
                     p("s-sub") { +splitLine(page, t) }
-                    div("s-row") {
-                        a(href = "/library/random?" + ShelfParams.encode(page.view), classes = "s-btn") {
-                            attributes["title"] = t("Elige uno al azar entre estos", "Pick one of these at random")
-                            icon("dice")
-                            +t("Al azar", "Random pick")
-                        }
+                    a(href = "/library/random?" + ShelfParams.encode(page.view), classes = "s-btn") {
+                        attributes["title"] = t("Elige uno al azar entre estos", "Pick one of these at random")
+                        icon("dice")
+                        +t("Al azar", "Random pick")
                     }
                 }
                 if (page.grouped) {
@@ -475,54 +473,105 @@ private fun UL.items(view: ShelfView, items: List<ShelfItem>, offset: Int, t: Tx
     }
 }
 
-private fun FlowContent.activeChips(page: ShelfPage, t: Tx, tagNames: Map<Int, String>) {
+/** One filter that is on: what turns it off (`name=value[,value…]`), its label, and whether it's from the Games pack. */
+private data class ActiveFilter(val flip: String, val label: String, val pack: Boolean = false)
+
+private fun activeFilters(page: ShelfPage, t: Tx, tagNames: Map<Int, String> = emptyMap()): List<ActiveFilter> {
     val f = page.view.filter
     val g = f.games
-    val chips = buildList<Triple<String, String, Boolean>> {
-        f.stages.forEach { add(Triple("${ShelfParams.STATUS}=${it.key}", t.stage(it), false)) }
-        f.time.forEach { add(Triple("${ShelfParams.TIME}=${it.key}", t.time(it), false)) }
-        f.userRating?.let { add(Triple("${ShelfParams.RATING}=${it.key}", t("Tu nota ", "Your rating ") + t.rating(it), false)) }
-        if (f.minCommunity > 0) add(Triple("${ShelfParams.COMMUNITY}=${f.minCommunity}", t("Comunidad ", "Community ") + "${f.minCommunity} %+", false))
-        if (f.wellReviewed) add(Triple("${ShelfParams.CRITICS}=1", t("Crítica 75 %+", "Critics 75 %+"), false))
-        f.listId?.let { id -> page.lists.firstOrNull { it.id == id }?.let { add(Triple("${ShelfParams.LIST}=$id", t("Lista: ", "List: ") + it.name, false)) } }
-        f.genres.forEach { key -> add(Triple("${ShelfParams.GENRE}=$key", page.genres.firstOrNull { it.key == key }?.label ?: key, false)) }
-        if (f.showHidden) add(Triple("${ShelfParams.HIDDEN}=1", t("Incluye ocultos", "Including hidden"), false))
+    return buildList {
+        f.stages.forEach { add(ActiveFilter("${ShelfParams.STATUS}=${it.key}", t.stage(it))) }
+        f.time.forEach { add(ActiveFilter("${ShelfParams.TIME}=${it.key}", t.time(it))) }
+        f.userRating?.let { add(ActiveFilter("${ShelfParams.RATING}=${it.key}", t("Tu nota ", "Your rating ") + t.rating(it))) }
+        if (f.minCommunity > 0) add(ActiveFilter("${ShelfParams.COMMUNITY}=${f.minCommunity}", t("Comunidad ", "Community ") + "${f.minCommunity} %+"))
+        if (f.wellReviewed) add(ActiveFilter("${ShelfParams.CRITICS}=1", t("Crítica 75 %+", "Critics 75 %+")))
+        f.listId?.let { id -> page.lists.firstOrNull { it.id == id }?.let { add(ActiveFilter("${ShelfParams.LIST}=$id", t("Lista: ", "List: ") + it.name)) } }
+        f.genres.forEach { key -> add(ActiveFilter("${ShelfParams.GENRE}=$key", page.genres.firstOrNull { it.key == key }?.label ?: key)) }
+        if (f.showHidden) add(ActiveFilter("${ShelfParams.HIDDEN}=1", t("Incluye ocultos", "Including hidden")))
         if (g.proton.containsAll(ShelfParams.LINUX_READY)) {
-            add(Triple("${ShelfParams.PROTON}=" + ShelfParams.LINUX_READY.joinToString(",") { it.key }, t("Listo para Linux", "Linux-ready"), true))
-            (g.proton - ShelfParams.LINUX_READY.toSet()).forEach { add(Triple("${ShelfParams.PROTON}=${it.key}", t.proton(it), true)) }
+            add(ActiveFilter(LINUX_READY_FLIP, t("Listo para Linux", "Linux-ready"), pack = true))
+            (g.proton - ShelfParams.LINUX_READY.toSet()).forEach { add(ActiveFilter("${ShelfParams.PROTON}=${it.key}", t.proton(it), pack = true)) }
         } else {
-            g.proton.forEach { add(Triple("${ShelfParams.PROTON}=${it.key}", "ProtonDB " + t.proton(it), true)) }
+            g.proton.forEach { add(ActiveFilter("${ShelfParams.PROTON}=${it.key}", "ProtonDB " + t.proton(it), pack = true)) }
         }
-        g.deck.forEach { add(Triple("${ShelfParams.DECK}=${it.key}", "Deck " + t.deck(it), true)) }
-        g.playStates.forEach { add(Triple("${ShelfParams.PLAY}=${it.key}", t.play(it), true)) }
-        g.playerModes.forEach { add(Triple("${ShelfParams.PLAYERS}=${it.key}", t.players(it), true)) }
-        if (g.fullControllerSupport) add(Triple("${ShelfParams.CONTROLLER}=1", t("Mando completo", "Full controller"), true))
-        if (g.minReviewPercent > 0) add(Triple("${ShelfParams.REVIEW}=${g.minReviewPercent}", "Steam ${g.minReviewPercent} %+", true))
-        if (g.hltbNeedsReview) add(Triple("${ShelfParams.HLTB_REVIEW}=1", t("Revisar HowLongToBeat", "Check HLTB matches"), true))
-        g.sources.forEach { add(Triple("${ShelfParams.SOURCE}=${it.key}", t.source(it), true)) }
-        g.tags.forEach { add(Triple("${ShelfParams.TAG}=$it", tagNames[it] ?: "Tag $it", true)) }
+        g.deck.forEach { add(ActiveFilter("${ShelfParams.DECK}=${it.key}", "Deck " + t.deck(it), pack = true)) }
+        g.playStates.forEach { add(ActiveFilter("${ShelfParams.PLAY}=${it.key}", t.play(it), pack = true)) }
+        g.playerModes.forEach { add(ActiveFilter("${ShelfParams.PLAYERS}=${it.key}", t.players(it), pack = true)) }
+        if (g.fullControllerSupport) add(ActiveFilter("${ShelfParams.CONTROLLER}=1", t("Mando completo", "Full controller"), pack = true))
+        if (g.minReviewPercent > 0) add(ActiveFilter("${ShelfParams.REVIEW}=${g.minReviewPercent}", "Steam ${g.minReviewPercent} %+", pack = true))
+        if (g.hltbNeedsReview) add(ActiveFilter(HLTB_FLIP, t("Revisar HowLongToBeat", "Check HLTB matches"), pack = true))
+        g.sources.forEach { add(ActiveFilter("${ShelfParams.SOURCE}=${it.key}", t.source(it), pack = true)) }
+        g.tags.forEach { add(ActiveFilter("${ShelfParams.TAG}=$it", tagNames[it] ?: "Tag $it", pack = true)) }
     }
-    if (chips.isEmpty()) return
-    div("s-active") {
+}
+
+private val LINUX_READY_FLIP = "${ShelfParams.PROTON}=" + ShelfParams.LINUX_READY.joinToString(",") { it.key }
+private const val HLTB_FLIP = "${ShelfParams.HLTB_REVIEW}=1"
+
+/** A filter that is always at hand: the same chip turns it on and off. */
+private data class QuickFilter(val flip: String, val label: String, val on: Boolean, val pack: Boolean = false, val warning: Boolean = false) {
+    /** The single `name=value` filters this chip stands for. */
+    val covers: List<String> get() = flip.substringBefore('=').let { name -> flip.substringAfter('=').split(',').map { "$name=$it" } } + flip
+}
+
+private fun quickFilters(page: ShelfPage, t: Tx): List<QuickFilter> {
+    val f = page.view.filter
+    val g = f.games
+    val underFifteen = listOf(TimeBucket.SHORT, TimeBucket.MEDIUM)
+    return buildList {
+        add(QuickFilter("${ShelfParams.STATUS}=${Stage.ACTIVE.key}", t("En curso", "In progress"), Stage.ACTIVE in f.stages))
+        add(QuickFilter("${ShelfParams.STATUS}=${Stage.PENDING.key}", t("Pendientes", "Pending"), Stage.PENDING in f.stages))
+        add(QuickFilter("${ShelfParams.TIME}=${TimeBucket.UNDER_2H.key}", t("Menos de 2 h", "Under 2 h"), TimeBucket.UNDER_2H in f.time))
+        add(QuickFilter("${ShelfParams.TIME}=" + underFifteen.joinToString(",") { it.key }, t("Menos de 15 h", "Under 15 h"), f.time.containsAll(underFifteen)))
+        add(QuickFilter(LINUX_READY_FLIP, t("Listo para Linux", "Linux-ready"), g.proton.containsAll(ShelfParams.LINUX_READY), pack = true))
+        add(QuickFilter("${ShelfParams.DECK}=${DeckFilter.VERIFIED.key}", "Deck Verified", DeckFilter.VERIFIED in g.deck, pack = true))
+        if (page.reviewCount > 0 || g.hltbNeedsReview) {
+            val label = t("Revisar HowLongToBeat", "Check HLTB matches")
+            add(QuickFilter(HLTB_FLIP, if (page.reviewCount > 0) "$label · ${page.reviewCount}" else label, g.hltbNeedsReview, pack = true, warning = true))
+        }
+    }
+}
+
+/**
+ * One row of chips: the filters that are on and have no quick chip, then the quick ones, which show their own
+ * state. Each filter that is on appears exactly once.
+ */
+private fun FlowContent.filterChips(page: ShelfPage, t: Tx, tagNames: Map<Int, String>) {
+    val active = activeFilters(page, t, tagNames)
+    val quick = quickFilters(page, t)
+    val covered = quick.filter { it.on }.flatMapTo(HashSet()) { it.covers }
+    val paused = page.view.filter.gamesPaused
+    div("s-row s-scroll s-filters") {
         attributes["role"] = "group"
-        attributes["aria-label"] = t("Filtros activos", "Active filters")
-        chips.forEach { (flip, label, pack) ->
-            val classes = when {
-                pack && f.gamesPaused -> "s-chip paused"
-                pack -> "s-chip pack"
-                else -> "s-chip on"
-            }
-            button(type = ButtonType.submit, classes = classes) {
+        attributes["aria-label"] = t("Filtros", "Filters")
+        active.filterNot { it.flip in covered }.forEach { filter ->
+            val off = filter.pack && paused
+            button(type = ButtonType.submit, classes = if (off) "s-chip paused" else if (filter.pack) "s-chip pack on" else "s-chip on") {
                 name = ShelfParams.TOGGLE
-                value = "flip:$flip"
-                attributes["aria-label"] = t("Quitar filtro: ", "Remove filter: ") + label + if (pack && f.gamesPaused) t(" (en pausa)", " (paused)") else ""
-                if (pack) span("s-tag") { +t("Juegos", "Games") }
-                +label
-                if (pack && f.gamesPaused) span("s-sub") { +t(" en pausa", " paused") }
+                value = "flip:${filter.flip}"
+                attributes["aria-label"] = t("Quitar filtro: ", "Remove filter: ") + filter.label + if (off) t(" (en pausa)", " (paused)") else ""
+                chipLabel(filter.label, filter.pack, off, t)
                 icon("x")
             }
         }
-        button(type = ButtonType.submit, classes = "link-btn") {
+        quick.forEach { filter ->
+            val off = filter.on && filter.pack && paused
+            val classes = when {
+                off -> "s-chip paused"
+                filter.warning -> "s-chip warning"
+                filter.pack -> "s-chip pack"
+                else -> "s-chip"
+            }
+            button(type = ButtonType.submit, classes = classes) {
+                name = ShelfParams.TOGGLE
+                value = "flip:${filter.flip}"
+                attributes["aria-pressed"] = filter.on.toString()
+                if (filter.warning) icon("warning")
+                chipLabel(filter.label, filter.pack && !filter.warning, off, t)
+                if (filter.on) icon("x")
+            }
+        }
+        if (active.isNotEmpty()) button(type = ButtonType.submit, classes = "link-btn") {
             name = ShelfParams.TOGGLE
             value = "clear"
             +t("Quitar todos", "Clear all")
@@ -530,38 +579,8 @@ private fun FlowContent.activeChips(page: ShelfPage, t: Tx, tagNames: Map<Int, S
     }
 }
 
-private fun FlowContent.quickChips(page: ShelfPage, t: Tx) {
-    val f = page.view.filter
-    val g = f.games
-    div("s-row") {
-        attributes["role"] = "group"
-        attributes["aria-label"] = t("Filtros rápidos", "Quick filters")
-        quick("${ShelfParams.STATUS}=${Stage.ACTIVE.key}", t("En curso", "In progress"), Stage.ACTIVE in f.stages)
-        quick("${ShelfParams.STATUS}=${Stage.PENDING.key}", t("Pendientes", "Pending"), Stage.PENDING in f.stages)
-        quick("${ShelfParams.TIME}=${TimeBucket.UNDER_2H.key}", t("Menos de 2 h", "Under 2 h"), TimeBucket.UNDER_2H in f.time)
-        quick("${ShelfParams.TIME}=${TimeBucket.SHORT.key},${TimeBucket.MEDIUM.key}", t("Menos de 15 h", "Under 15 h"),
-            f.time.containsAll(listOf(TimeBucket.SHORT, TimeBucket.MEDIUM)))
-        quick("${ShelfParams.PROTON}=" + ShelfParams.LINUX_READY.joinToString(",") { it.key }, t("Listo para Linux", "Linux-ready"),
-            g.proton.containsAll(ShelfParams.LINUX_READY), packTag = t("Juegos", "Games"))
-        quick("${ShelfParams.DECK}=${DeckFilter.VERIFIED.key}", "Deck Verified", DeckFilter.VERIFIED in g.deck, packTag = t("Juegos", "Games"))
-        if (page.reviewCount > 0 || g.hltbNeedsReview) {
-            button(type = ButtonType.submit, classes = "s-chip warning") {
-                name = ShelfParams.TOGGLE
-                value = "flip:${ShelfParams.HLTB_REVIEW}=1"
-                attributes["aria-pressed"] = g.hltbNeedsReview.toString()
-                icon("warning")
-                +(if (page.reviewCount > 0) t("Revisar HowLongToBeat · ${page.reviewCount}", "Check HLTB matches · ${page.reviewCount}") else t("Revisar HowLongToBeat", "Check HLTB matches"))
-            }
-        }
-    }
-}
-
-private fun FlowContent.quick(flip: String, label: String, on: Boolean, packTag: String? = null) {
-    button(type = ButtonType.submit, classes = if (packTag != null) "s-chip pack" else "s-chip") {
-        name = ShelfParams.TOGGLE
-        value = "flip:$flip"
-        attributes["aria-pressed"] = on.toString()
-        if (packTag != null) span("s-tag") { +packTag }
-        +label
-    }
+private fun FlowContent.chipLabel(label: String, pack: Boolean, paused: Boolean, t: Tx) {
+    if (pack) span("s-tag") { +t("Juegos", "Games") }
+    +label
+    if (paused) span("s-sub") { +t(" en pausa", " paused") }
 }

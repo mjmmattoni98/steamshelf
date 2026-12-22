@@ -159,7 +159,9 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val toggled = params[ShelfParams.TOGGLE] != null
         val page = ShelfPage.build(service, view)
         val canonical = ShelfParams.encode(page.view)
-        if (!restoring) container.serverSettings.saveShelfView(canonical)
+        // A link from another page, or a background refresh of one, is a visit: the saved view stays as it was.
+        val visit = params[ShelfParams.VISIT] == "1" || call.request.header("X-SteamShelf-Refresh") != null
+        if (!restoring && !visit) container.serverSettings.saveShelfView(canonical)
         val swap = ShelfSwap(htmx = partial, filtersChanged = toggled)
         val sync = container.repository.sync.value
         val tagNames = container.repository.tagNames.value

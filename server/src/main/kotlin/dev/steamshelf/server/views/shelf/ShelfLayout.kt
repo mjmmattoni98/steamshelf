@@ -130,11 +130,11 @@ internal fun BODY.shelfHeader(chrome: PageChrome, active: ShelfNav, t: Tx) {
         val account = chrome.account ?: return@header
         nav("s-nav") {
             attributes["aria-label"] = t("Navegación principal", "Primary navigation")
-            navLink(ShelfPaths.HOME, t("Inicio", "Home"), active == ShelfNav.HOME)
-            navLink(ShelfPaths.LIBRARY, t("Biblioteca", "Library"), active == ShelfNav.LIBRARY)
-            navLink(ShelfPaths.EXPLORE, t("Explorar", "Explore"), active == ShelfNav.EXPLORE)
-            navLink(ShelfPaths.LISTS, t("Listas", "Lists"), active == ShelfNav.LISTS)
-            navLink(ShelfPaths.STATS, t("Estadísticas", "Stats"), active == ShelfNav.STATS)
+            navLink(ShelfPaths.HOME, "home", t("Inicio", "Home"), active == ShelfNav.HOME)
+            navLink(ShelfPaths.LIBRARY, "library", t("Biblioteca", "Library"), active == ShelfNav.LIBRARY)
+            navLink(ShelfPaths.EXPLORE, "compass", t("Explorar", "Explore"), active == ShelfNav.EXPLORE)
+            navLink(ShelfPaths.LISTS, "bookmark", t("Listas", "Lists"), active == ShelfNav.LISTS)
+            navLink(ShelfPaths.STATS, "chart", t("Estadísticas", "Stats"), active == ShelfNav.STATS)
         }
         div("s-header-end") {
             val sync = chrome.sync ?: SyncStatus()
@@ -165,9 +165,11 @@ internal fun BODY.shelfHeader(chrome: PageChrome, active: ShelfNav, t: Tx) {
     }
 }
 
-private fun kotlinx.html.NAV.navLink(href: String, label: String, current: Boolean) {
+/** The icon only shows on phones, where the same links become the bar at the bottom. */
+private fun kotlinx.html.NAV.navLink(href: String, iconName: String, label: String, current: Boolean) {
     a(href = href) {
         if (current) attributes["aria-current"] = "page"
-        +label
+        icon(iconName)
+        span { +label }
     }
 }

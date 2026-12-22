@@ -5,8 +5,10 @@ import dev.steamshelf.media.Stage
 import dev.steamshelf.server.views.shelf.ShelfNav
 import dev.steamshelf.server.views.shelf.ShelfPaths
 import dev.steamshelf.server.views.shelf.Tx
-import dev.steamshelf.server.views.shelf.cover
 import dev.steamshelf.server.views.shelf.duration
+import dev.steamshelf.server.views.shelf.expandableText
+import dev.steamshelf.server.views.shelf.fact
+import dev.steamshelf.server.views.shelf.hero
 import dev.steamshelf.server.views.shelf.progressBar as shelfProgress
 import dev.steamshelf.server.views.shelf.shelfPage
 import dev.steamshelf.shelf.ShelfItem
@@ -51,9 +53,7 @@ import kotlinx.html.dt
 import kotlinx.html.form
 import kotlinx.html.h1
 import kotlinx.html.h2
-import kotlinx.html.h3
 import kotlinx.html.header
-import kotlinx.html.hr
 import kotlinx.html.id
 import kotlinx.html.input
 import kotlinx.html.label
@@ -102,53 +102,79 @@ fun HTML.gamePage(
     }
 }
 
-/** The direction C header of a game: category colour, big title, the facts that decide whether to play it. */
+/** The shared title header with a game's facts and status. Everything a change can touch has an id, see [gameTarget]. */
 private fun FlowContent.gameHero(item: GameItem, tagNames: Map<Int, String>, t: Tx) {
     val row = ShelfItem.of(item, tagNames)
-    section("s-hero") {
-        attributes["data-kind"] = Kind.GAME.name
-        div("s-hero-inner") {
-            cover(row, lazy = false, fetchPriority = "high")
-            div("s-hero-text") {
-                a(href = ShelfPaths.LIBRARY, classes = "s-sub") {
-                    attributes["data-back"] = ""
-                    +("← " + t("Biblioteca", "Library"))
+    hero(
+        Kind.GAME, row, t,
+        back = ShelfPaths.LIBRARY to t("Biblioteca", "Library"),
+        label = listOfNotNull(
+            t("Juego", "Game"),
+            item.releaseYear?.toString(),
+            item.store?.developers?.firstOrNull(),
+            item.source.label + if (item.familyShared) " · Family" else "",
+        ).joinToString(" · "),
+        title = item.name,
+    ) {
+        div("s-hero-status") {
+            id = "game-summary"
+            div("s-facts") {
+                fact(t("Jugado", "Played"), if (item.game.playtimeKnown) t.duration(item.game.playtimeForever) else t("Desconocido", "Unknown"))
+                item.beatHours?.let { fact(t("Historia principal", "Main story"), t.duration((it * 60).roundToInt()) + if (item.hltbNeedsReview) " ?" else "") }
+                row.minutesLeft?.takeIf { it > 0 }?.let { fact(t("Te falta", "Left"), "≈ " + t.duration(it)) }
+                when {
+                    item.linuxNative -> fact("Linux", t("Nativo", "Native"))
+                    item.protonTier != null -> fact("ProtonDB", item.protonTier!!.label)
                 }
-                p("s-label") {
-                    +listOfNotNull(
-                        t("Juego", "Game"),
-                        item.releaseYear?.toString(),
-                        item.store?.developers?.firstOrNull(),
-                        item.source.label + if (item.familyShared) " · Family" else "",
-                    ).joinToString(" · ")
-                }
-                h1 { +item.name }
-                if (item.customTitle != null) p("s-sub") { +t("Importado como ${item.originalName}", "Imported as ${item.originalName}") }
-                item.store?.shortDescription?.takeIf { it.isNotBlank() }?.let { p { +it.take(320) } }
-                div("s-facts") {
-                    fact(t("Jugado", "Played"), if (item.game.playtimeKnown) t.duration(item.game.playtimeForever) else "—")
-                    item.beatHours?.let { fact(t("Historia principal", "Main story"), t.duration((it * 60).roundToInt()) + if (item.hltbNeedsReview) " ?" else "") }
-                    row.minutesLeft?.takeIf { it > 0 }?.let { fact(t("Te falta", "Left"), "≈ " + t.duration(it)) }
-                    when {
-                        item.linuxNative -> fact("Linux", t("Nativo", "Native"))
-                        item.protonTier != null -> fact("ProtonDB", item.protonTier!!.label)
-                    }
-                    if (item.deck != DeckCompat.UNKNOWN) fact("Steam Deck", item.deck.label)
-                    item.store?.reviewPercent?.let { fact(t("Reseñas de Steam", "Steam reviews"), "$it %") }
-                    item.rating?.let { fact(t("Tu nota", "Your rating"), "★ " + GameRating.format(it)) }
-                }
-                row.progress?.takeIf { it > 0f && row.stage == Stage.ACTIVE }?.let {
-                    shelfProgress(it, t("Parte de una partida típica ya jugada", "Share of a typical main-story run played"))
-                }
+                if (item.deck != DeckCompat.UNKNOWN) fact("Steam Deck", item.deck.label)
+                item.store?.reviewPercent?.let { fact(t("Reseñas de Steam", "Steam reviews"), "$it %") }
+                item.rating?.let { fact(t("Tu nota", "Your rating"), "★ " + GameRating.format(it)) }
             }
+            row.progress?.takeIf { it > 0f && row.stage == Stage.ACTIVE }?.let {
+                shelfProgress(it, t("Parte de una partida típica ya jugada", "Share of a typical main-story run played"))
+            }
+            statusForm(item, t)
         }
+        if (item.customTitle != null) p("s-sub") { +t("Importado como ${item.originalName}", "Imported as ${item.originalName}") }
+        item.store?.shortDescription?.takeIf { it.isNotBlank() }?.let { expandableText(it, 320, t) }
     }
 }
 
-private fun FlowContent.fact(label: String, value: String) {
-    div {
-        span("s-label") { +label }
-        span("s-big") { +value }
+private fun FlowContent.statusForm(item: GameItem, t: Tx) {
+    form(action = "/games/${item.appId}/status", method = FormMethod.post, classes = "s-status") {
+        attributes["hx-post"] = "/games/${item.appId}/status"
+        gameTarget()
+        span("s-label") {
+            id = "game-status-label"
+            +t("Tu estado", "Your status")
+        }
+        div("s-row") {
+            attributes["role"] = "group"
+            attributes["aria-labelledby"] = "game-status-label"
+            listOf(null, PlayStatus.PLAYING, PlayStatus.FINISHED, PlayStatus.DROPPED, PlayStatus.HIDDEN).forEach { option ->
+                val key = option?.name?.lowercase() ?: "auto"
+                button(type = ButtonType.submit, name = "status", classes = "s-chip") {
+                    // htmx puts the focus back on the same button after the swap by its id.
+                    id = "game-status-$key"
+                    value = key
+                    attributes["aria-pressed"] = (item.status == option).toString()
+                    +when (option) {
+                        null -> t("Automático", "Automatic")
+                        PlayStatus.PLAYING -> t("Jugando", "Playing")
+                        PlayStatus.FINISHED -> t("Terminado", "Finished")
+                        PlayStatus.DROPPED -> t("Abandonado", "Dropped")
+                        PlayStatus.HIDDEN -> t("Oculto", "Hidden")
+                    }
+                }
+            }
+        }
+        details {
+            summary { +t("Qué hace cada estado", "What each status does") }
+            p("s-sub") {
+                +t("Automático da el juego por terminado cuando has jugado lo que dura una partida típica. Jugando lo mantiene entre tus pendientes aunque la superes. Terminado y Abandonado mandan sobre eso y lo quitan de los pendientes; Oculto lo quita de la biblioteca, las estadísticas y los picks al azar.",
+                    "Automatic counts a game as beaten once you've played a typical main-story run. Playing keeps it on your backlog even after a typical run. Finished and Dropped override that and take the game off your backlog; Hidden removes it from the library, stats and random picks.")
+            }
+        }
     }
 }
 
@@ -175,6 +201,7 @@ fun FlowContent.gameContent(
             attributes["hx-get"] = "/games/${item.appId}?poll=1"
             attributes["hx-trigger"] = "load delay:1500ms, game-poll-retry"
             attributes["hx-select"] = "#game"
+            attributes["hx-select-oob"] = "#game-summary"
             attributes["hx-swap"] = "outerHTML"
             attributes["hx-sync"] = "this:abort"
         }
@@ -267,15 +294,13 @@ private fun FlowContent.tile(value: String, label: String, caption: String? = nu
     }
 }
 
+/** What the header leaves out: it already has the total, the progress bar and the status. */
 private fun FlowContent.playtimeCard(item: GameItem, now: Long, preserve: Boolean = false) {
     val game = item.game
     card("Your playtime") {
-        div("tiles") {
-            tile(if (game.playtimeKnown) Format.hours(item.playtimeHours) else "Unavailable", "Total")
-            if (item.source.isSteam) {
-                tile(Format.hours(game.playtime2Weeks / 60.0), "Last 2 weeks")
-                tile(Format.shortRelativeDate(game.lastPlayed, now), "Last played")
-            }
+        if (item.source.isSteam) div("tiles") {
+            tile(Format.hours(game.playtime2Weeks / 60.0), "Last 2 weeks")
+            tile(Format.shortRelativeDate(game.lastPlayed, now), "Last played")
         }
         if (game.playtimeDeck > 0 || game.playtimeLinux > 0) {
             div("tiles") {
@@ -289,7 +314,6 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long, preserve: Boolea
         val progress = item.progress
         val beat = item.beatHours
         if (progress != null && beat != null) {
-            progressBar(progress, "progress large", label = "Share of a typical main-story run played")
             val remaining = item.remainingHours ?: 0.0
             p("hint") {
                 +when {
@@ -300,22 +324,6 @@ private fun FlowContent.playtimeCard(item: GameItem, now: Long, preserve: Boolea
                     else -> "${(progress * 100).roundToInt()}% of a typical ${Format.hours(beat)} run · about ${Format.hours(remaining)} to go"
                 }
             }
-        }
-        hr()
-        h3 { +"Your status" }
-        form(classes = "segmented status") {
-            attributes["hx-post"] = "/games/${item.appId}/status"
-            gameTarget()
-            listOf(null, PlayStatus.PLAYING, PlayStatus.FINISHED, PlayStatus.DROPPED, PlayStatus.HIDDEN).forEach { option ->
-                button(type = ButtonType.submit, name = "status", classes = "seg") {
-                    value = option?.name?.lowercase() ?: "auto"
-                    attributes["aria-pressed"] = (item.status == option).toString()
-                    +(option?.label ?: "Automatic")
-                }
-            }
-        }
-        p("hint") {
-            +"Automatic counts a game as beaten once you've played a typical main-story run. Playing keeps it on your backlog even after a typical run. Finished and Dropped override that and take the game off your backlog; Hidden removes it from the library, stats and random picks."
         }
     }
 }
@@ -373,6 +381,8 @@ private fun HTMLTag.gameTarget() {
     attributes["hx-target"] = "#game"
     attributes["hx-select"] = "#game"
     attributes["hx-swap"] = "outerHTML"
+    // The header sits outside #game; its parts come along so they never disagree with the cards below.
+    attributes["hx-select-oob"] = "#title-cover,#title-head,#game-summary"
     attributes["hx-sync"] = "#game:drop"
     attributes["hx-disabled-elt"] = "#game button[type='submit'], #game button[hx-post], dialog button[hx-post]"
 }

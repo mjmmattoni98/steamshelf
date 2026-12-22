@@ -30,6 +30,7 @@ import kotlinx.html.div
 import kotlinx.html.em
 import kotlinx.html.fieldSet
 import kotlinx.html.form
+import kotlinx.html.h1
 import kotlinx.html.h2
 import kotlinx.html.id
 import kotlinx.html.input
@@ -94,7 +95,7 @@ fun HTML.homePage(model: HomeModel, chrome: PageChrome) {
             }
             if (model.continuing.isNotEmpty()) {
                 lane(t("Retoma lo que dejaste", "Pick up where you left off"),
-                    ShelfParams.url(ShelfView(dev.steamshelf.shelf.ShelfFilter(stages = setOf(Stage.ACTIVE)))), t) {
+                    ShelfParams.visitUrl(ShelfView(dev.steamshelf.shelf.ShelfFilter(stages = setOf(Stage.ACTIVE)))), t) {
                     model.continuing.forEachIndexed { i, item -> continueCard(item, t, lazy = i >= 4) }
                 }
             }
@@ -139,7 +140,7 @@ private fun Tx.wherePhrase(where: TonightWhere) = when (where) {
 }
 
 private fun FlowContent.sentence(tonight: Tonight, t: Tx, oob: Boolean) {
-    p("s-tonight") {
+    h1("s-tonight") {
         id = "tonight-sentence"
         if (oob) attributes["hx-swap-oob"] = "true"
         +t("Esta noche tengo ", "Tonight I have ")
@@ -155,24 +156,27 @@ private fun FlowContent.pickers(tonight: Tonight, t: Tx) {
     div("s-pickers") {
         fieldSet {
             legend { +t("Tiempo", "Time") }
-            listOf(
+            div("s-row s-scroll") { listOf(
                 TonightTime.HALF_HOUR to "30 min", TonightTime.HOUR to "1 h", TonightTime.TWO_HOURS to "2 h",
                 TonightTime.EVENING to t("Una tarde", "An evening"), TonightTime.ANY to t("Sin límite", "No limit"),
-            ).forEach { (time, label) -> pickerChip("t", time.key, label, tonight.time == time) }
+            ).forEach { (time, label) -> pickerChip("t", time.key, label, tonight.time == time) } }
         }
         fieldSet {
             legend { +t("Qué", "What") }
-            listOf(
+            div("s-row s-scroll") { listOf(
                 TonightWhat.ANYTHING to t("Lo que sea", "Anything"), TonightWhat.PLAY to t("Jugar", "Play"),
                 TonightWhat.WATCH to t("Ver", "Watch"), TonightWhat.READ to t("Leer", "Read"),
-            ).forEach { (what, label) -> pickerChip("what", what.key, label, tonight.what == what) }
+            ).forEach { (what, label) -> pickerChip("what", what.key, label, tonight.what == what) } }
         }
         fieldSet {
-            legend { +t("Dónde (solo juegos)", "Where (games only)") }
-            listOf(
+            legend {
+                +t("Dónde", "Where")
+                span("s-aside") { +t(" (solo juegos)", " (games only)") }
+            }
+            div("s-row s-scroll") { listOf(
                 TonightWhere.ANYWHERE to t("Donde sea", "Anywhere"), TonightWhere.STEAM_DECK to "Steam Deck",
                 TonightWhere.LINUX to "Linux",
-            ).forEach { (where, label) -> pickerChip("where", where.key, label, tonight.where == where) }
+            ).forEach { (where, label) -> pickerChip("where", where.key, label, tonight.where == where) } }
         }
     }
 }
@@ -192,19 +196,7 @@ private fun FlowContent.tonightResults(model: HomeModel, t: Tx) {
     section("s-section") {
         id = "tonight-results"
         attributes["aria-live"] = "polite"
-        val filter = TonightPlanner.filterFor(tonight.time, tonight.what, tonight.where)
-        div("s-row") {
-            span("s-label") { +t("Igual que estos filtros", "Same as these filters") }
-            span("s-chip on") { +t("Pendiente o en curso", "Pending or in progress") }
-            if (filter.kinds.isNotEmpty()) span("s-chip on") { +filter.kinds.joinToString(", ") { t.kinds(it) } }
-            filter.time.forEach { span("s-chip on") { +t.time(it) } }
-            if (filter.games.deck.isNotEmpty()) span("s-chip pack") { span("s-tag") { +t("Juegos", "Games") }; +"Deck Verified" }
-            if (filter.games.proton.isNotEmpty()) span("s-chip pack") { span("s-tag") { +t("Juegos", "Games") }; +t("Listo para Linux", "Linux-ready") }
-            a(href = ShelfParams.url(ShelfView(filter)), classes = "s-more") {
-                attributes["style"] = "margin-left:auto"
-                +t("Abrir en la Biblioteca", "Open in Library")
-            }
-        }
+        val filter = TonightPlanner.filterFor(tonight.what, tonight.where)
         div("s-section-head") {
             h2 {
                 +when (model.plans.size) {
@@ -215,26 +207,38 @@ private fun FlowContent.tonightResults(model: HomeModel, t: Tx) {
             }
             span("s-sub") { +t("Lo que más aprovecha el tiempo primero, alternando categorías", "What uses the time best first, alternating categories") }
         }
+        div("s-row s-scope") {
+            span("s-sub") { +t("Elegido entre", "Picked from") }
+            note(t("pendiente o en curso", "pending or in progress"))
+            if (filter.kinds.isNotEmpty()) note(filter.kinds.joinToString(", ") { t.kinds(it) })
+            if (filter.games.deck.isNotEmpty()) note("Deck Verified", tag = t("Juegos", "Games"))
+            if (filter.games.proton.isNotEmpty()) note(t("Listo para Linux", "Linux-ready"), tag = t("Juegos", "Games"))
+            a(href = ShelfParams.visitUrl(ShelfView(filter)), classes = "s-more") { +t("Verlos todos en la Biblioteca", "See all of them in Library") }
+        }
         if (model.plans.isEmpty()) {
             p("s-sub") { +t("Prueba con más tiempo o con “lo que sea”.", "Try more time or “anything”.") }
         } else {
             val budget = if (tonight.time.limited) tonight.time.minutes else model.plans.maxOf { it.minutes }.coerceAtLeast(1)
             div("s-plans") {
-                model.plans.forEach { plan -> planCard(plan, budget, t) }
+                model.plans.forEachIndexed { i, plan -> planCard(plan, budget, t, lazy = i >= 8) }
             }
         }
     }
 }
 
-private fun FlowContent.planCard(plan: TonightPlan, budget: Int, t: Tx) {
+private fun FlowContent.planCard(plan: TonightPlan, budget: Int, t: Tx, lazy: Boolean) {
     val item = plan.item
     a(href = ShelfPaths.title(item.key), classes = "s-plan") {
         attributes["data-kind"] = item.kind.name
-        span("s-label") { +"${t.kind(item.kind)} · ${t.duration(plan.minutes)}" }
-        strong { +item.title }
-        span { +t.planText(plan) }
-        progressBar((plan.minutes.toFloat() / budget).coerceIn(0.02f, 1f), t("Parte del tiempo que ocupa", "Share of the time it takes"))
-        span("s-sub") { +t.progressLine(item) }
+        // The card already carries the title and the category colour, so without artwork it's all text.
+        if (item.images.isNotEmpty()) span("s-plan-art") { artwork(item.images, lazy) }
+        span("s-plan-text") {
+            span("s-label") { +"${t.kind(item.kind)} · ${t.duration(plan.minutes)}" }
+            strong { +item.title }
+            span { +t.planText(plan) }
+            progressBar((plan.minutes.toFloat() / budget).coerceIn(0.02f, 1f), t("Parte del tiempo que ocupa", "Share of the time it takes"))
+            span("s-sub") { +t.progressLine(item) }
+        }
     }
 }
 
@@ -289,6 +293,7 @@ private fun FlowContent.continueCard(item: ShelfItem, t: Tx, lazy: Boolean) {
         attributes["data-kind"] = item.kind.name
         a(href = ShelfPaths.title(item.key)) {
             cover(item, lazy = lazy, wide = true, progress = true, badge = t.kind(item.kind))
+            span("s-name") { +item.title }
             span("s-meta") { +t.progressLine(item) }
         }
     }
@@ -315,7 +320,7 @@ private fun FlowContent.shelves(index: ShelfIndex, t: Tx) {
                 val active = items.count { it.stage == Stage.ACTIVE }
                 val pending = items.count { it.stage == Stage.PENDING }
                 val left = items.sumOf { (if (it.stage == Stage.DROPPED) 0 else it.minutesLeft ?: 0).toLong() }
-                a(href = ShelfParams.url(ShelfView(dev.steamshelf.shelf.ShelfFilter(kinds = setOf(kind)))), classes = "s-shelf") {
+                a(href = ShelfParams.visitUrl(ShelfView(dev.steamshelf.shelf.ShelfFilter(kinds = setOf(kind)))), classes = "s-shelf") {
                     attributes["data-kind"] = kind.name
                     span("s-kind") { +t.kinds(kind) }
                     strong("s-kpi") { +t.number(items.size) }

@@ -90,6 +90,12 @@ projection instead of replacing either store: games stay in `LibraryRepository`,
   first filter (light dismiss keeps its fallback for browsers without `closedby`); fallback fonts use
   `font-size-adjust: from-font`; forced-colours and `prefers-contrast: more` rules keep states visible.
 
+- **Design review.** Tonight's cards show the artwork. Its Library link opens everything the plans were picked
+  from, without the time filter: that one is a title's whole length, and a plan can be a single sitting. Links
+  into the Library from Home, Lists and Stats carry `visit=1` and don't replace the saved view. Games and media
+  share one title header, with progress and status before the description. On phones the sections move to a bar at
+  the bottom and chip rows scroll sideways. Read-only labels no longer look like chips.
+
 ## Phases
 
 Each phase leaves the app working and tested. Old screens stay until phase 7.

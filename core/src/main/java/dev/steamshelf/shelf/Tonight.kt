@@ -59,11 +59,14 @@ data class TonightPlan(
 object TonightPlanner {
     const val MAX_PLANS = 24
 
-    /** The library filter the three answers stand for, so the same titles open in the Library. */
-    fun filterFor(time: TonightTime, what: TonightWhat, where: TonightWhere): ShelfFilter = ShelfFilter(
+    /**
+     * The titles the plans are picked from, as a library filter. Time isn't part of it: the library's time
+     * filter is the whole length of a title, while a plan can be a sitting (80 pages of a 15-hour book), so
+     * filtering by it would leave out most of what was just suggested.
+     */
+    fun filterFor(what: TonightWhat, where: TonightWhere): ShelfFilter = ShelfFilter(
         kinds = what.kinds,
         stages = setOf(Stage.PENDING, Stage.ACTIVE),
-        time = if (time.minutes <= TimeBucket.UNDER_2H.maxMinutes) setOf(TimeBucket.UNDER_2H) else emptySet(),
         games = where.pack,
     )
 
@@ -75,7 +78,7 @@ object TonightPlanner {
         now: Long,
         pagesPerHour: Int = DEFAULT_PAGES_PER_HOUR,
     ): List<TonightPlan> {
-        val scope = ShelfFilter(kinds = what.kinds, stages = setOf(Stage.PENDING, Stage.ACTIVE), games = where.pack)
+        val scope = filterFor(what, where)
         val budget = time.minutes
         val ranked = index.items.asSequence()
             .filter { scope.matches(it) }

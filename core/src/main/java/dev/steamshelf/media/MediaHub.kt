@@ -97,7 +97,7 @@ class MediaHub(
         return try {
             if (connection != null) requireNotNull(remote).media(connection, input) else sources.lookup(input)
         } catch (_: IOException) {
-            Results(warnings = listOf("Could not reach the server. Check your connection and OmniShelf version."))
+            Results(warnings = listOf(ProviderWarning.SERVER_UNREACHABLE.text()))
         }
     }
 
@@ -123,6 +123,14 @@ class MediaHub(
         cachedOnly: Boolean = false,
         deferOpinions: Boolean = false,
         locale: MediaLocale = MediaLocale.ES,
+    ): View = pageOf(b, analyze, cachedOnly, deferOpinions, locale).let { it.copy(results = it.results.localized(locale)) }
+
+    private suspend fun pageOf(
+        b: Browse,
+        analyze: Boolean,
+        cachedOnly: Boolean,
+        deferOpinions: Boolean,
+        locale: MediaLocale,
     ): View = withContext(Dispatchers.Default) {
         require(b.query.length <= 160 && b.page in 0..10000) { "Invalid browse query or page number." }
         val games = repo.currentItems()

@@ -67,6 +67,9 @@ object ShelfParams {
     /** `flip:name=value[,value…]`, `clear` or `direction`: one-step changes from chips; never in a canonical URL. */
     const val TOGGLE = "toggle"
 
+    /** Marks a link into the Library from another page: a one-off look that doesn't replace the saved view. */
+    const val VISIT = "visit"
+
     val SCORE_THRESHOLDS = listOf(70, 80, 90)
     val LINUX_READY = listOf(ProtonFilter.NATIVE, ProtonFilter.PLATINUM, ProtonFilter.GOLD)
 
@@ -198,6 +201,9 @@ object ShelfParams {
 
     /** `/library?…`. The default view is spelled out as `?view=grid`, because a bare path opens the saved view. */
     fun url(view: ShelfView, path: String = "/library"): String = "$path?" + encode(view).ifEmpty { "$VIEW=grid" }
+
+    /** [url] for links on other pages (Home, Lists, Stats): it opens the view without remembering it. */
+    fun visitUrl(view: ShelfView): String = url(view) + "&$VISIT=1"
 
     /** The same view with [change] applied to its filter. */
     fun url(view: ShelfView, change: (ShelfFilter) -> ShelfFilter): String = url(view.copy(filter = change(view.filter)))

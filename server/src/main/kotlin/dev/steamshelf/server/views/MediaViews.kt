@@ -3,6 +3,8 @@ package dev.steamshelf.server.views
 import dev.steamshelf.media.*
 import dev.steamshelf.media.Section
 import dev.steamshelf.model.GameRating
+import dev.steamshelf.server.views.shelf.Tx
+import dev.steamshelf.server.views.shelf.expandableText
 import io.ktor.http.encodeURLParameter
 import kotlinx.html.*
 import java.time.LocalDate
@@ -277,10 +279,7 @@ private fun FlowContent.reviewList(
         article("om-box om-opinion") {
             a(r.link, target = "_blank") { rel = "noopener noreferrer"; +r.label(locale) }
             if (r.spoiler) strong { +" · Spoiler" }
-            if (r.text.length <= 640) p { +r.text } else {
-                p { +r.text.take(640) }
-                details { summary { +(if (es) "Seguir leyendo" else "Read more") }; p { +r.text.drop(640) } }
-            }
+            expandableText(r.text, 640, Tx(locale))
         }
     }
     if (!showAll && shown.size > DEFAULT_REVIEW_PAGE_LIMIT) {

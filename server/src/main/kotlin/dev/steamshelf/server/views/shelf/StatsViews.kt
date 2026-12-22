@@ -26,6 +26,8 @@ import kotlinx.html.section
 import kotlinx.html.span
 import kotlinx.html.strong
 import kotlinx.html.ul
+import java.time.YearMonth
+import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -72,7 +74,7 @@ fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Acti
                             attributes["style"] = "display:flex;flex-direction:column;gap:6px"
                             div("s-row") {
                                 attributes["style"] = "justify-content:space-between"
-                                a(href = ShelfParams.url(ShelfView(ShelfFilter(kinds = setOf(k.kind))))) { strong { +t.kinds(k.kind) } }
+                                a(href = ShelfParams.visitUrl(ShelfView(ShelfFilter(kinds = setOf(k.kind))))) { strong { +t.kinds(k.kind) } }
                                 span("s-sub") { +t.number(k.total) }
                             }
                             div("s-bar") {
@@ -94,20 +96,19 @@ fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Acti
                         p("s-sub") { +t("Valora títulos para ver la evolución.", "Rate titles to see how it changes.") }
                     } else {
                         val best = summary.monthly.maxBy { it.average }
-                        p("s-sub") { +t("La más alta: ${best.month} · ${fmt(best.average)}", "Highest: ${best.month} · ${fmt(best.average)}") }
-                        div("s-cols") {
-                            attributes["role"] = "img"
-                            attributes["aria-label"] = summary.monthly.joinToString("; ") { "${it.month}: ${fmt(it.average)}" }
+                        p("s-sub") { +t("La más alta: ${t.month(best.month)} · ${fmt(best.average)}", "Highest: ${t.month(best.month)} · ${fmt(best.average)}") }
+                        // Value, bar and month share a column, so a label can't drift away from its bar.
+                        ol("s-cols") {
                             summary.monthly.forEach { m ->
-                                span {
-                                    attributes["style"] = "height:${(m.average * 10).roundToInt().coerceIn(2, 100)}%"
-                                    attributes["title"] = "${m.month} · ${fmt(m.average)} · ${m.count}"
+                                li {
+                                    attributes["title"] = "${t.month(m.month)} · ${fmt(m.average)} · ${m.count}"
+                                    span("s-col-value") { +fmt(m.average) }
+                                    span("s-col-track") {
+                                        span { attributes["style"] = "height:${(m.average * 10).roundToInt().coerceIn(2, 100)}%" }
+                                    }
+                                    span("s-col-label") { +t.month(m.month, year = false) }
                                 }
                             }
-                        }
-                        div("s-row") {
-                            attributes["style"] = "gap:8px;justify-content:space-between"
-                            summary.monthly.forEach { span("s-sub") { +it.month.takeLast(2) } }
                         }
                     }
                 }
@@ -152,6 +153,13 @@ fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Acti
             }
         }
     }
+}
+
+/** "2026-08" as "Aug 2026", or "Aug" without the [year]. */
+private fun Tx.month(key: String, year: Boolean = true): String {
+    val month = runCatching { YearMonth.parse(key) }.getOrNull() ?: return key
+    val name = month.month.getDisplayName(TextStyle.SHORT_STANDALONE, if (es) Locale.forLanguageTag("es") else Locale.ENGLISH)
+    return if (year) "$name ${month.year}" else name
 }
 
 private fun FlowContent.kpi(label: String, value: String, note: String) {

@@ -18,11 +18,14 @@ import kotlinx.html.ButtonType
 import kotlinx.html.FlowContent
 import kotlinx.html.a
 import kotlinx.html.button
+import kotlinx.html.details
 import kotlinx.html.div
 import kotlinx.html.img
 import kotlinx.html.li
+import kotlinx.html.p
 import kotlinx.html.progress
 import kotlinx.html.span
+import kotlinx.html.summary
 import kotlinx.html.UL
 import java.text.NumberFormat
 import java.util.Locale
@@ -136,7 +139,8 @@ fun Tx.progressLine(item: ShelfItem): String {
             val played = if (!game.game.playtimeKnown) this("Tiempo de juego desconocido", "Playtime unknown")
             else if (game.game.playtimeForever == 0) this("Sin jugar", "Never played")
             else duration(game.game.playtimeForever)
-            val unplayed = game.game.playtimeKnown && game.game.playtimeForever == 0
+            // "3 h of ~12 h" needs a known playtime; otherwise the length stands on its own.
+            val unplayed = !game.game.playtimeKnown || game.game.playtimeForever == 0
             listOfNotNull(
                 played + (game.beatHours?.let {
                     if (unplayed) " · ~" + duration((it * 60).roundToInt()) else this(" de ~", " of ~") + duration((it * 60).roundToInt())
@@ -162,6 +166,18 @@ fun Tx.progressLine(item: ShelfItem): String {
 
 // ---- Covers and cards ----
 
+/** The first of [urls] that loads; app.js tries the rest in order and hides the image when none does. */
+fun FlowContent.artwork(urls: List<String>, lazy: Boolean = true, fetchPriority: String? = null, classes: String? = null) {
+    val first = urls.firstOrNull() ?: return
+    img(src = artworkUrl(first), alt = "", classes = classes) {
+        if (lazy && fetchPriority != "high") attributes["loading"] = "lazy"
+        if (fetchPriority != null) attributes["fetchpriority"] = fetchPriority
+        attributes["decoding"] = "async"
+        attributes["referrerpolicy"] = "no-referrer"
+        if (urls.size > 1) attributes["data-fallback"] = urls.drop(1).joinToString(" ", transform = ::artworkUrl)
+    }
+}
+
 /** A typeset cover in the category colour, with the stored artwork on top when there is one. */
 fun FlowContent.cover(
     item: ShelfItem,
@@ -174,19 +190,48 @@ fun FlowContent.cover(
     div(if (wide) "s-cover wide" else "s-cover") {
         attributes["data-kind"] = item.kind.name
         span("s-cover-title") { +item.title }
-        val urls = if (wide) item.game?.headerUrls ?: item.images else item.images
-        urls.firstOrNull()?.let { first ->
-            img(src = artworkUrl(first), alt = "") {
-                if (lazy && fetchPriority != "high") attributes["loading"] = "lazy"
-                if (fetchPriority != null) attributes["fetchpriority"] = fetchPriority
-                attributes["decoding"] = "async"
-                attributes["referrerpolicy"] = "no-referrer"
-                if (urls.size > 1) attributes["data-fallback"] = urls.drop(1).joinToString(" ", transform = ::artworkUrl)
-            }
+        val header = item.game?.headerUrls
+        if (wide && header == null) {
+            // Only games have landscape art. A poster keeps its shape, over a blurred copy that fills the sides.
+            artwork(item.images, lazy, classes = "s-cover-blur")
+            artwork(item.images, lazy, fetchPriority, "s-cover-poster")
+        } else {
+            artwork(if (wide) header.orEmpty() else item.images, lazy, fetchPriority)
         }
         if (badge != null) span("s-badge") { +badge }
         if (progress) item.progress?.takeIf { it > 0f && item.stage != Stage.DONE }?.let { progressBar(it) }
     }
+}
+
+/** A plain label: it says something about a title or a list but does nothing, so it doesn't look like a chip. */
+fun FlowContent.note(text: String, tag: String? = null) {
+    span("s-note") {
+        if (tag != null) span("s-tag") { +tag }
+        +text
+    }
+}
+
+/** [text], or its beginning up to a whole word with the rest one tap away. */
+fun FlowContent.expandableText(text: String, limit: Int, t: Tx) {
+    if (text.length <= limit) {
+        p { +text }
+        return
+    }
+    p("s-excerpt") { +excerpt(text, limit) }
+    details("s-full") {
+        summary {
+            span("s-when-closed") { +t("Leer más", "Read more") }
+            span("s-when-open") { +t("Leer menos", "Read less") }
+        }
+        p { +text }
+    }
+}
+
+/** At most [limit] characters of [text], ending on a whole word. */
+internal fun excerpt(text: String, limit: Int): String {
+    if (text.length <= limit) return text
+    val cut = text.take(limit + 1).indexOfLast { it.isWhitespace() }.takeIf { it > limit / 2 } ?: limit
+    return text.take(cut).trimEnd { !it.isLetterOrDigit() } + "…"
 }
 
 /** A native progress bar in the category colour (Modern Web Guidance: style <progress>, don't rebuild it). */

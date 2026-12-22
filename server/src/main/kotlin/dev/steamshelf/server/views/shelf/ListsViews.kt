@@ -74,11 +74,15 @@ fun HTML.listsPage(
                         if (list.id == selected.id) attributes["aria-current"] = "page"
                         div("s-piles") {
                             attributes["aria-hidden"] = "true"
-                            val firsts = list.keys.mapNotNull { index[it] }.take(3)
-                            (0 until 3).forEach { i ->
+                            // The first title sits in front; an empty list keeps one blank cover.
+                            val firsts = list.keys.asSequence().mapNotNull { index[it] }.take(3).toList()
+                            for (i in (firsts.size - 1).coerceAtLeast(0) downTo 0) {
                                 span {
-                                    firsts.getOrNull(i)?.let { attributes["data-kind"] = it.kind.name }
-                                    attributes["style"] = "left:${i * 40}px;top:${(2 - i) * 3}px"
+                                    attributes["style"] = "left:${i * 40}px;top:${i * 3}px"
+                                    firsts.getOrNull(i)?.let {
+                                        attributes["data-kind"] = it.kind.name
+                                        artwork(it.images)
+                                    }
                                 }
                             }
                         }
@@ -99,10 +103,10 @@ private fun FlowContent.selectedList(list: ShelfList, collection: Boolean, index
     section("s-section") {
         div("s-section-head") {
             h2 { +list.name }
-            if (!collection) span("s-chip pack") { span("s-tag") { +t("Juegos", "Games") }; +t("Lista de juegos", "Game list") }
+            if (!collection) note(t("Lista de juegos", "Game list"))
             div("s-row") {
                 attributes["style"] = "margin-left:auto"
-                a(href = ShelfParams.url(ShelfView(ShelfFilter(listId = list.id))), classes = "s-btn") { +t("Abrir en la Biblioteca", "Open in Library") }
+                a(href = ShelfParams.visitUrl(ShelfView(ShelfFilter(listId = list.id))), classes = "s-btn") { +t("Abrir en la Biblioteca", "Open in Library") }
                 a(href = "/library/random?list=${list.id.encodeURLParameter()}", classes = "s-btn") { icon("dice"); +t("Al azar", "Random pick") }
                 details {
                     summary("s-btn") { icon("edit"); +t("Renombrar", "Rename") }

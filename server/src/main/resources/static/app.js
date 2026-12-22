@@ -48,9 +48,7 @@
   }
 
   // Steam artwork: try the next candidate URL when an image is missing (newer games use hashed paths).
-  document.addEventListener('error', (event) => {
-    const img = event.target;
-    if (!(img instanceof HTMLImageElement)) return;
+  function imageFailed(img) {
     const fallbacks = (img.dataset.fallback || '').split(' ').filter(Boolean);
     if (fallbacks.length > 0) {
       const [next, ...rest] = fallbacks;
@@ -62,7 +60,18 @@
       delete img.dataset.fallback;
       img.classList.add('missing');
     }
+  }
+  document.addEventListener('error', (event) => {
+    if (event.target instanceof HTMLImageElement) imageFailed(event.target);
   }, true);
+  // This script is deferred, so images at the top of the page can fail before anyone is listening.
+  // decode() rejects for those; one that is still loading, or waiting to scroll into view, isn't complete yet.
+  document.querySelectorAll('img[src]').forEach((img) => {
+    if (img.complete && img.naturalWidth === 0) {
+      const { src } = img;
+      img.decode().catch(() => { if (img.src === src && !img.classList.contains('missing')) imageFailed(img); });
+    }
+  });
 
   function focusMain() {
     const main = $('#main');

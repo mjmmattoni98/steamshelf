@@ -313,18 +313,17 @@ class Sources(
     } catch (e: CancellationException) {
         throw e
     } catch (e: IncompleteAnswer) {
-        val reason = if (e.truncated) "ha agotado el límite de tokens de la respuesta" else "ha devuelto una respuesta vacía"
-        Results(warnings = listOf("$name $reason. Vuelve a intentarlo más tarde."))
+        Results(warnings = listOf((if (e.truncated) ProviderWarning.TRUNCATED else ProviderWarning.EMPTY).text(name)))
     } catch (e: ProviderFailure) {
-        val message = when (e.code) {
-            401, 403 -> "$name ha rechazado el acceso. Revisa la clave y los permisos en Ajustes."
-            402 -> "$name no tiene cuota disponible para esta consulta."
-            429 -> "Se ha alcanzado el límite de $name. Prueba de nuevo más tarde."
-            else -> "$name no está disponible en este momento."
+        val warning = when (e.code) {
+            401, 403 -> ProviderWarning.DENIED
+            402 -> ProviderWarning.NO_QUOTA
+            429 -> ProviderWarning.RATE_LIMITED
+            else -> ProviderWarning.UNAVAILABLE
         }
-        Results(warnings = listOf(message))
+        Results(warnings = listOf(warning.text(name)))
     } catch (_: Exception) {
-        Results(warnings = listOf("$name no ha respondido correctamente."))
+        Results(warnings = listOf(ProviderWarning.BAD_ANSWER.text(name)))
     }
 
     private suspend fun search(input: Lookup) = coroutineScope {

@@ -736,7 +736,7 @@ class ServerTest {
         val imported = container.repository.items.first().single { it.source == LibrarySource.PLAYSTATION }
         val path = "/games/${imported.appId}"
         val page = client.get(path).bodyAsText()
-        assertTrue(page.contains("Unavailable"))
+        assertTrue(page.contains("""Played</span><span class="s-big">Unknown<"""))
         assertTrue(page.contains("""value="playing""""))
         assertTrue(page.contains("Save playtime"))
         assertFalse(client.get("/games/367520").bodyAsText().contains("Save playtime"))
@@ -749,7 +749,7 @@ class ServerTest {
             },
         )
         assertEquals(HttpStatusCode.OK, saved.status)
-        assertTrue(saved.bodyAsText().contains("7.5 h"))
+        assertTrue(saved.bodyAsText().contains("7 h 30 min"))
         assertEquals(450, container.repository.items.first().single { it.appId == imported.appId }.game.playtimeForever)
 
         assertEquals(HttpStatusCode.OK, client.submitForm("$path/status", parameters { append("status", "playing") }).status)
@@ -1003,7 +1003,7 @@ class ServerTest {
         assertTrue(listsHtml.contains("""name="op" value="UP""""))
         assertTrue(listsHtml.contains("""name="op" value="UNLINK""""))
         assertTrue(container.repository.shelf.value.lists.single().keys.containsAll(listOf("owned-367520", "owned-620")))
-        assertTrue(listsHtml.contains("""href="/library?list=$listId""""))
+        assertTrue(listsHtml.contains("""href="/library?list=$listId&amp;visit=1""""))
         assertTrue(listsHtml.contains("""<a href="/lists" aria-current="page">"""))
 
         // Game-list form posts go back to the Lists page (htmx ones too), behind the CSRF guard.

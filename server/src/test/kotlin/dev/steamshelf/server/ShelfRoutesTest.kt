@@ -248,4 +248,63 @@ class ShelfRoutesTest {
         val asked = web.get("/?ask=dune").bodyAsText()
         assertTrue(asked.contains("Your matches") || asked.contains("Tus coincidencias"))
     }
+
+    @Test
+    fun `tonight's library link holds every suggestion and doesn't replace the saved view`() = app {
+        val web = browser()
+        web.setUpOwner()
+        web.get("/library?category=book&view=list")
+        val home = web.get("/").bodyAsText()
+        val link = Regex("""href="(/library\?[^"]*)" class="s-more">(?:See all|Verlos)""").find(home)!!.groupValues[1].replace("&amp;", "&")
+        val suggested = Regex("""href="([^"]*)" class="s-plan"""").findAll(home).map { it.groupValues[1] }.toList()
+        assertTrue(suggested.isNotEmpty())
+        val opened = web.get(link).bodyAsText()
+        suggested.forEach { assertTrue("$it is missing from $link", opened.contains("href=\"$it\"")) }
+
+        val saved = web.get("/library").bodyAsText()
+        assertTrue(saved.contains("value=\"book\" checked"))
+        assertTrue(saved.contains("class=\"s-rows\""))
+    }
+
+    @Test
+    fun `each active filter has one chip and the badge counts them`() = app {
+        val web = browser()
+        web.setUpOwner()
+        val html = web.get("/library?status=pending&status=active&time=under_2h&rating=unrated").bodyAsText()
+        fun chips(flip: String) = Regex("value=\"flip:$flip\"").findAll(html).count()
+        listOf("status=pending", "status=active", "time=under_2h", "rating=unrated").forEach { assertEquals(it, 1, chips(it)) }
+        assertTrue(html.contains("""id="shelf-filter-count">4<"""))
+        // Games filters while games are out of scope say so, on the same single chip.
+        val paused = web.get("/library?category=book&deck=verified").bodyAsText()
+        assertEquals(1, Regex("value=\"flip:deck=verified\"").findAll(paused).count())
+        assertTrue(paused.contains("class=\"s-chip paused\""))
+    }
+
+    @Test
+    fun `title pages put progress and actions before the description`() = app {
+        val web = browser()
+        web.setUpOwner()
+        val words = (1..120).joinToString(" ") { "word$it" }
+        val book = Work("ol-OL1W", Kind.BOOK, "Long blurb", 2000, description = words, total = 300, image = "https://covers.openlibrary.org/b/id/1-L.jpg")
+        val shelf = container.repository.shelf.value
+        container.repository.changeShelf(Change(Operation.SAVE, book.key, Entry(book, Stage.ACTIVE, progress = 30), revision = shelf.revision))
+        val page = web.get("/titles/ol-OL1W").bodyAsText()
+        assertTrue(page.indexOf("s-facts") in 0 until page.indexOf("s-actions"))
+        assertTrue(page.indexOf("s-actions") < page.indexOf("s-excerpt"))
+        // The beginning ends on a whole word, and opening it shows the whole text.
+        val beginning = Regex("""<p class="s-excerpt">([^<]*)…</p>""").find(page)!!.groupValues[1]
+        assertTrue(words.startsWith("$beginning "))
+        assertTrue(page.contains("<p>$words</p>"))
+
+        // The same book on Home: artwork on its Tonight card, and its name under the wide cover.
+        val home = web.get("/").bodyAsText()
+        assertTrue(Regex("""class="s-plan" data-kind="BOOK"><span class="s-plan-art"><img""").containsMatchIn(home))
+        assertTrue(home.contains("""<span class="s-name">Long blurb</span>"""))
+        assertEquals(1, Regex("<h1").findAll(home).count())
+
+        val game = web.get("/games/620").bodyAsText()
+        assertTrue(game.indexOf("id=\"game-summary\"") < game.indexOf("id=\"game\""))
+        assertEquals(1, Regex("""name="status" value="playing"|value="playing"""").findAll(game).count())
+        assertTrue(game.contains("hx-select-oob=\"#title-cover,#title-head,#game-summary\""))
+    }
 }

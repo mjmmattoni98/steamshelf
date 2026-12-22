@@ -13,7 +13,6 @@ import dev.steamshelf.model.ProtonInfo
 import dev.steamshelf.model.ProtonTier
 import dev.steamshelf.model.StoreInfo
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,11 +75,19 @@ class TonightPlannerTest {
 
     @Test
     fun `answers translate to an ordinary library filter`() {
-        val filter = TonightPlanner.filterFor(TonightTime.TWO_HOURS, TonightWhat.PLAY, TonightWhere.LINUX)
+        val filter = TonightPlanner.filterFor(TonightWhat.PLAY, TonightWhere.LINUX)
         assertEquals(setOf(Kind.GAME), filter.kinds)
-        assertEquals(setOf(TimeBucket.UNDER_2H), filter.time)
         assertTrue(filter.games.proton.isNotEmpty())
-        assertFalse(TonightPlanner.filterFor(TonightTime.EVENING, TonightWhat.ANYTHING, TonightWhere.ANYWHERE).time.isNotEmpty())
+    }
+
+    @Test
+    fun `the library filter holds every title that was suggested`() {
+        val index = ShelfIndex(listOf(movie, series, book, shortGame, longGameNow, longGameIdle))
+        for (time in TonightTime.entries) for (what in TonightWhat.entries) for (where in TonightWhere.entries) {
+            val filter = TonightPlanner.filterFor(what, where)
+            val plans = TonightPlanner.plan(index, time, what, where, now)
+            assertTrue("$time $what $where", plans.all { filter.matches(it.item) })
+        }
     }
 
     @Test

@@ -2,6 +2,7 @@ package dev.steamshelf.server.views.shelf
 
 import dev.steamshelf.media.Entry
 import dev.steamshelf.media.Filters
+import dev.steamshelf.media.Kind
 import dev.steamshelf.media.Operation
 import dev.steamshelf.media.Stage
 import dev.steamshelf.media.View
@@ -28,6 +29,7 @@ import kotlinx.html.div
 import kotlinx.html.h1
 import kotlinx.html.h2
 import kotlinx.html.h3
+import kotlinx.html.id
 import kotlinx.html.input
 import kotlinx.html.li
 import kotlinx.html.p
@@ -58,67 +60,57 @@ fun HTML.shelfTitlePage(
                 span { +formError }
             }
         }
-        section("s-hero") {
-            attributes["data-kind"] = work.kind.name
-            div("s-hero-inner") {
-                cover(item, lazy = false, fetchPriority = "high")
-                div("s-hero-text") {
-                    if (current != null) a(href = ShelfPaths.LIBRARY, classes = "s-sub") { +("← " + t("Biblioteca", "Library")) }
-                    else a(href = ShelfPaths.EXPLORE, classes = "s-sub") { +("← " + t("Explorar", "Explore")) }
-                    p("s-label") { +work.subtitle(chrome.locale) }
-                    h1 { +work.title }
-                    if (pick.reason.isNotBlank()) p("s-sub") { +"${pick.fit}% · ${pick.reason}" }
-                    if (work.genres.isNotEmpty()) div("s-row") { work.genres.take(6).forEach { span("s-chip") { +it } } }
-                    if (work.description.isNotBlank()) {
-                        p { +work.description.take(390) }
-                        if (work.description.length > 390) details {
-                            summary { +t("Leer más", "Read more") }
-                            p { +work.description.drop(390) }
-                        }
+        hero(
+            work.kind, item, t,
+            back = if (current != null) ShelfPaths.LIBRARY to t("Biblioteca", "Library") else ShelfPaths.EXPLORE to t("Explorar", "Explore"),
+            label = work.subtitle(chrome.locale), title = work.title,
+        ) {
+            facts(item, current, v, t, chrome)
+            item.progress?.takeIf { it > 0f && item.stage == Stage.ACTIVE }?.let { progressBar(it, t("Parte ya hecha", "Share already done")) }
+            div("s-row s-actions") {
+                if (current?.canAdvance == true) mediaAction(v, Operation.SAVE, work.key) {
+                    input(InputType.hidden, name = "advance") { value = "1" }
+                    input(InputType.hidden, name = "return") { value = "title" }
+                    button(type = ButtonType.submit, classes = "s-btn primary") {
+                        icon("check")
+                        +t("Visto el episodio ${current.progress + 1}", "Watched episode ${current.progress + 1}")
                     }
-                    facts(item, current, v, t, chrome)
-                    item.progress?.takeIf { it > 0f && item.stage == Stage.ACTIVE }?.let { progressBar(it) }
-                    div("s-row") {
-                        if (current?.canAdvance == true) mediaAction(v, Operation.SAVE, work.key) {
-                            input(InputType.hidden, name = "advance") { value = "1" }
-                            input(InputType.hidden, name = "return") { value = "title" }
-                            button(type = ButtonType.submit, classes = "s-btn primary") {
-                                icon("check")
-                                +t("Visto el episodio ${current.progress + 1}", "Watched episode ${current.progress + 1}")
-                            }
-                        }
-                        details("om-expandable") {
-                            if (draft != null || formError != null) open = true
-                            summary(if (current?.canAdvance == true) "s-btn" else "s-btn primary") {
-                                icon(if (current != null) "edit" else "plus")
-                                +(if (current != null) t("Mi seguimiento", "My tracking") else t("Guardar en la biblioteca", "Save to library"))
-                            }
-                            div("om-flyout") { mediaTrackingForm(v, work, current, chrome.locale, draft) }
-                        }
-                        if (current != null && v.shelf.lists.isNotEmpty()) details("om-expandable") {
-                            summary("s-btn") { icon("bookmark"); +t("Listas", "Lists") }
-                            div("om-flyout") {
-                                h3 { +t("Mis listas", "My lists") }
-                                v.shelf.lists.forEach { list ->
-                                    val member = work.key in list.keys
-                                    mediaAction(v, if (member) Operation.UNLINK else Operation.ADD, work.key, list.id) {
-                                        input(InputType.hidden, name = "return") { value = "title" }
-                                        button(type = ButtonType.submit, classes = "s-btn") {
-                                            icon(if (member) "check" else "plus")
-                                            +((if (member) t("Quitar de ", "Remove from ") else t("Añadir a ", "Add to ")) + list.name)
-                                        }
-                                    }
+                }
+                details("om-expandable") {
+                    if (draft != null || formError != null) open = true
+                    summary(if (current?.canAdvance == true) "s-btn" else "s-btn primary") {
+                        icon(if (current != null) "edit" else "plus")
+                        +(if (current != null) t("Mi seguimiento", "My tracking") else t("Guardar en la biblioteca", "Save to library"))
+                    }
+                    div("om-flyout") { mediaTrackingForm(v, work, current, chrome.locale, draft) }
+                }
+                if (current != null && v.shelf.lists.isNotEmpty()) details("om-expandable") {
+                    summary("s-btn") { icon("bookmark"); +t("Listas", "Lists") }
+                    div("om-flyout") {
+                        h3 { +t("Mis listas", "My lists") }
+                        v.shelf.lists.forEach { list ->
+                            val member = work.key in list.keys
+                            mediaAction(v, if (member) Operation.UNLINK else Operation.ADD, work.key, list.id) {
+                                input(InputType.hidden, name = "return") { value = "title" }
+                                button(type = ButtonType.submit, classes = "s-btn") {
+                                    icon(if (member) "check" else "plus")
+                                    +((if (member) t("Quitar de ", "Remove from ") else t("Añadir a ", "Add to ")) + list.name)
                                 }
-                                a(ShelfPaths.LISTS, classes = "s-btn") { +t("Gestionar listas", "Manage lists") }
                             }
                         }
-                        work.links().forEach { (name, url) ->
-                            a(url, target = "_blank", classes = "s-btn") {
-                                rel = "noopener noreferrer"
-                                +name
-                                icon("external")
-                            }
-                        }
+                        a(ShelfPaths.LISTS, classes = "s-btn") { +t("Gestionar listas", "Manage lists") }
+                    }
+                }
+            }
+            if (pick.reason.isNotBlank()) p("s-sub") { +"${pick.fit}% · ${pick.reason}" }
+            if (work.genres.isNotEmpty()) div("s-row") { work.genres.take(6).forEach { note(it) } }
+            if (work.description.isNotBlank()) expandableText(work.description, 390, t)
+            div("s-row") {
+                work.links().forEach { (name, url) ->
+                    a(url, target = "_blank", classes = "s-btn") {
+                        rel = "noopener noreferrer"
+                        +name
+                        icon("external")
                     }
                 }
             }
@@ -138,6 +130,40 @@ fun HTML.shelfTitlePage(
     }
 }
 
+/**
+ * The header every title shares, games included: cover, way back and name, then [body]. The body starts with where
+ * you are and what you can do about it; the description comes after.
+ */
+internal fun FlowContent.hero(
+    kind: Kind,
+    item: ShelfItem,
+    t: Tx,
+    back: Pair<String, String>,
+    label: String,
+    title: String,
+    body: FlowContent.() -> Unit,
+) {
+    section("s-hero") {
+        attributes["data-kind"] = kind.name
+        div("s-hero-inner") {
+            div("s-hero-cover") {
+                id = "title-cover"
+                cover(item, lazy = false, fetchPriority = "high")
+            }
+            div("s-hero-head") {
+                id = "title-head"
+                a(href = back.first, classes = "s-sub") {
+                    attributes["data-back"] = ""
+                    +"← ${back.second}"
+                }
+                p("s-label") { +label }
+                h1 { +title }
+            }
+            div("s-hero-body") { body() }
+        }
+    }
+}
+
 private fun FlowContent.facts(item: ShelfItem, current: Entry?, v: View, t: Tx, chrome: PageChrome) {
     div("s-facts") {
         if (current != null) fact(t("Progreso", "Progress"), t.progressLine(item))
@@ -149,7 +175,7 @@ private fun FlowContent.facts(item: ShelfItem, current: Entry?, v: View, t: Tx, 
     }
 }
 
-private fun FlowContent.fact(label: String, value: String) {
+internal fun FlowContent.fact(label: String, value: String) {
     div {
         span("s-label") { +label }
         span("s-big") { +value }

@@ -89,7 +89,7 @@ class TonightViewModel(
         savedState[KEY_WHERE] = tonight.where.name
     }
 
-    fun libraryFilter() = _tonight.value.let { TonightPlanner.filterFor(it.time, it.what, it.where) }
+    fun libraryFilter() = _tonight.value.let { TonightPlanner.filterFor(it.what, it.where) }
 
     companion object {
         private const val KEY_TIME = "tonight_time"
