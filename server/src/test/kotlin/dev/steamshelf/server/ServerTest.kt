@@ -1550,6 +1550,15 @@ class ServerTest {
         }
         assertEquals(HttpStatusCode.NotModified, notModified.status)
 
+        // A sync that finds nothing new moves only the time, which is sent along.
+        container.settings.setLastLibrarySync(1_234_567_890_123L)
+        val synced = api.get("/api/v1/library") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(HttpHeaders.IfNoneMatch, etag!!)
+        }
+        assertEquals(HttpStatusCode.NotModified, synced.status)
+        assertEquals("1234567890123", synced.headers["X-OmniShelf-Last-Sync"])
+
         // After an edit, ETag changes and 200 OK is returned.
         assertEquals(
             HttpStatusCode.OK,

@@ -211,6 +211,7 @@ data class Activity(val title: String, val kind: Kind, val summary: String, val 
 enum class Operation { SAVE, REMOVE, CREATE, RENAME, DELETE, ADD, UNLINK, UP, DOWN }
 
 const val MEDIA_DELTA_HEADER = "X-OmniShelf-Media-Delta"
+const val LAST_SYNC_HEADER = "X-OmniShelf-Last-Sync"
 
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable

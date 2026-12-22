@@ -83,6 +83,7 @@ class AppContainer(context: Context) {
         scope = appScope,
         launcher = WorkManagerSyncLauncher(context.applicationContext),
         serverApi = serverApi,
+        installId = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString(),
     )
     val media = MediaHub(
         repository,

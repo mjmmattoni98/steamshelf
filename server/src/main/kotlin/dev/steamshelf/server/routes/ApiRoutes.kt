@@ -112,13 +112,13 @@ fun Route.apiRoutes(container: ServerContainer) {
         }
 
         get("/library") {
-            val etag = repository.libraryEtag()
-            call.response.header("ETag", etag)
-            if (call.request.headers["If-None-Match"] == etag) {
+            val library = repository.versionedSnapshot() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable)
+            call.response.header("ETag", library.etag)
+            call.response.header(LAST_SYNC_HEADER, library.snapshot.lastLibrarySync.toString())
+            if (call.request.headers["If-None-Match"] == library.etag) {
                 return@get call.respond(HttpStatusCode.NotModified)
             }
-            val snapshot = repository.snapshot() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable)
-            call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+            call.respondJson(json, LibrarySnapshot.serializer(), library.snapshot)
         }
 
         put("/games/{appId}/status") {

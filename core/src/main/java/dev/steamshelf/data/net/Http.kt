@@ -1,5 +1,6 @@
 package dev.steamshelf.data.net
 
+import dev.steamshelf.media.LAST_SYNC_HEADER
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -18,6 +19,7 @@ data class HttpResult(
     val body: String,
     val etag: String? = null,
     val mediaDelta: Boolean = false,
+    val lastSync: Long? = null,
 ) {
     val isSuccessful: Boolean get() = code in 200..299
 }
@@ -53,7 +55,10 @@ suspend fun OkHttpClient.fetch(request: Request, maxBytes: Long = DEFAULT_MAX_HT
             }
             val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
             val text = source.readString(charset)
-            HttpResult(res.code, text, res.header("ETag"), res.header("X-OmniShelf-Media-Delta") == "1")
+            HttpResult(
+                res.code, text, res.header("ETag"), res.header("X-OmniShelf-Media-Delta") == "1",
+                res.header(LAST_SYNC_HEADER)?.toLongOrNull()?.takeIf { it > 0 },
+            )
         }
     }
 }

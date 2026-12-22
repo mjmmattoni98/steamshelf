@@ -127,6 +127,8 @@ class LibraryRepository(
     private val storeCountry: () -> String = { Locale.getDefault().country.takeIf { it.length == 2 } ?: "US" },
     private val serverApi: ServerApi? = null,
     private val artwork: ArtworkStore? = null,
+    /** Changes with every app update, which may read more of the server's library than the version before did. */
+    private val installId: String = "",
 ) {
     private val _shelf = MutableStateFlow(Shelf())
     val shelf: StateFlow<Shelf> = _shelf.asStateFlow()
@@ -146,16 +148,76 @@ class LibraryRepository(
             throw IllegalStateException("$file failed to load and was quarantined; refusing to overwrite until restored or cleared.")
         }
     }
-    private val instanceEpoch = UUID.randomUUID().toString().take(8)
-    private val libraryRevision = AtomicLong(0L)
     private val loadGeneration = AtomicLong(0L)
     private val inFlightDetails = ConcurrentHashMap<Int, Deferred<Unit>>()
-    @Volatile private var lastLibraryEtag: String? = null
-    @Volatile private var lastShelfRefresh: Long = 0L
 
-    private fun bumpRevision() {
-        libraryRevision.incrementAndGet()
+    /** The library as the API serves it. Flow values are immutable, so comparing references tells whether it changed. */
+    private class LibraryContent(
+        val games: List<OwnedGame>,
+        val store: Map<Int, StoreInfo>,
+        val proton: Map<Int, ProtonInfo>,
+        val hltb: Map<Int, HltbInfo>,
+        val statuses: Map<Int, PlayStatus>,
+        val tagNames: Map<Int, String>,
+        val lists: List<GameList>,
+        val customTitles: Map<Int, String>,
+        val ratings: Map<Int, Double>,
+        val shelf: Shelf,
+    ) {
+        fun isSameAs(other: LibraryContent): Boolean = games === other.games && store === other.store &&
+            proton === other.proton && hltb === other.hltb && statuses === other.statuses &&
+            tagNames === other.tagNames && lists === other.lists && customTitles === other.customTitles &&
+            ratings === other.ratings && shelf === other.shelf
     }
+
+    private fun libraryContent() = LibraryContent(
+        games.value, store.value, proton.value, hltbTimes.value, statuses.value,
+        _tagNames.value, _lists.value, customTitles.value, ratings.value, _shelf.value,
+    )
+
+    private class ServedEtag(
+        val content: LibraryContent, val account: RemoteAccount, val imported: List<OwnedGame>, val etag: String,
+    )
+    @Volatile private var servedEtag: ServedEtag? = null
+
+    /** The connected server's version of the library, and what this device held right after applying it. */
+    private class PulledLibrary(val url: String, val etag: String, val content: LibraryContent)
+    @Volatile private var pulled: PulledLibrary? = null
+
+    /** What [PULLED_FILE] holds. Only touched under [persistLock]. */
+    private var savedPull: SavedPull? = null
+
+    /** False when a cache file was unreadable or came from its backup, so the files may not match [PULLED_FILE]. */
+    @Volatile private var loadedIntact = true
+
+    private fun rememberPull(connection: ServerConnection, etag: String?) {
+        pulled = if (etag.isNullOrBlank()) null else PulledLibrary(connection.url, etag, libraryContent())
+    }
+
+    /** Null once anything here changed after the pull: the server's version no longer describes this copy. */
+    private fun currentPull(): PulledLibrary? = pulled?.takeIf { it.content.isSameAs(libraryContent()) }
+
+    private fun pulledEtag(connection: ServerConnection): String? =
+        currentPull()?.takeIf { it.url == connection.url }?.etag
+
+    private suspend fun dropSavedPull() {
+        if (savedPull == null) return
+        cache.remove(PULLED_FILE)
+        savedPull = null
+    }
+
+    /** Picks up where the last run left off, so opening the app doesn't download an unchanged library again. */
+    private suspend fun restorePull(connection: ServerConnection?) = persistLock.withLock {
+        if (connection == null) return@withLock
+        val saved = cache.readResult(PULLED_FILE, SavedPull.serializer(), quarantine = false)
+        if (saved !is CacheReadResult.Ok) return@withLock
+        savedPull = saved.value
+        if (loadedIntact && !saved.recoveredFromBackup && saved.value.url == connection.url && saved.value.install == installId) {
+            rememberPull(connection, saved.value.etag)
+        }
+    }
+
+    @Volatile private var lastShelfRefresh: Long = 0L
 
     // All media writes share the sync lock with incoming snapshots and sign-out.
     private suspend fun storeShelf(value: Shelf) {
@@ -165,6 +227,7 @@ class LibraryRepository(
         }
         withContext(NonCancellable) {
             try {
+                persistLock.withLock { dropSavedPull() }
                 cache.write(MEDIA_FILE, Shelf.serializer(), value)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -174,7 +237,6 @@ class LibraryRepository(
             _shelf.value = value
             // A paired phone shows the server's lists (an older server keeps them outside the shelf).
             if (settings.serverConnection.first() == null) _lists.value = UnifiedLists.project(value)
-            bumpRevision()
             artwork?.pin(value)
         }
     }
@@ -458,9 +520,10 @@ class LibraryRepository(
             val gen = loadGeneration.get()
             loadFromDisk(gen)
             if (loadGeneration.get() == gen) {
-                liveServerConnection.value = settings.serverConnection.first()
+                val connection = settings.serverConnection.first()
+                liveServerConnection.value = connection
                 persisted.forEach { it.markWritten() }
-                bumpRevision()
+                restorePull(connection)
             }
             _loaded.value = true
         }
@@ -481,16 +544,6 @@ class LibraryRepository(
 
     suspend fun awaitLoaded() {
         _loaded.first { it }
-    }
-
-    /** Computes a lightweight strong ETag for the current library snapshot so clients can avoid full re-downloads. */
-    suspend fun libraryEtag(): String {
-        awaitLoaded()
-        val imported = settings.importedGames.first()
-        val lastSync = settings.syncPrefs.first().lastLibrarySync
-        val ids = persisted.fold(17L) { acc, p -> acc * 31L + System.identityHashCode(p.flow.value) }
-        val impHash = imported.hashCode()
-        return "\"lib-$instanceEpoch-${libraryRevision.get()}-${shelf.value.revision}-$lastSync-$impHash-${java.lang.Long.toHexString(ids)}\""
     }
 
     /** Waits up to [timeoutMs] for [phase] (or the current sync's Steam owned-games fetch phase) to finish. */
@@ -700,7 +753,6 @@ class LibraryRepository(
             val fresh = steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames)
             withFamily(fresh, familyGames.value).also { merged ->
                 games.value = merged
-                bumpRevision()
                 // Persist the owned-games cache before recording lastLibrarySync so a power loss
                 // can't leave a positive sync timestamp with an empty library on restart.
                 flush()
@@ -722,7 +774,6 @@ class LibraryRepository(
             attempt { steam.getTagNames(language) }?.let {
                 _tagNames.value = it
                 tagLanguage.value = language
-                bumpRevision()
             }
         }
         syncStore(owned, imported, refreshBefore, language)?.let(problems::add)
@@ -742,19 +793,20 @@ class LibraryRepository(
             val triggerAt = if (force) {
                 val now = clock()
                 api.triggerSync(server, force = true, wait = true)
-                lastLibraryEtag = null
                 now
             } else {
                 null
             }
             remoteSyncLock.withLock {
                 val current = settings.serverConnection.first() ?: return@withLock
-                val fetch = api.getLibraryConditional(current, ifNoneMatch = if (force) null else lastLibraryEtag)
+                val fetch = api.getLibraryConditional(current, ifNoneMatch = if (force) null else pulledEtag(current))
                 if (fetch.snapshot != null) {
                     val fresh = triggerAt == null || fetch.snapshot.lastLibrarySync >= triggerAt
                     applyRemoteSnapshot(fetch.snapshot, updateProfile = true, markPulled = fresh)
-                    lastLibraryEtag = fetch.etag
+                    rememberPull(current, fetch.etag)
                 } else {
+                    // Same library, but the server may have checked Steam again since.
+                    fetch.lastLibrarySync?.let { settings.setLastLibrarySync(it) }
                     lastRemotePull = clock()
                 }
             }
@@ -770,25 +822,42 @@ class LibraryRepository(
     }
 
     /** Complete server-side library snapshot served to connected mobile clients. */
-    suspend fun snapshot(): LibrarySnapshot? {
+    suspend fun snapshot(): LibrarySnapshot? = versionedSnapshot(withEtag = false)?.snapshot
+
+    /**
+     * The snapshot with an ETag made from its content alone, so it stays the same across restarts and syncs that
+     * find nothing new. [LibrarySnapshot.lastLibrarySync] isn't part of it. Hashed again only after a change.
+     */
+    suspend fun versionedSnapshot(): VersionedSnapshot? = versionedSnapshot(withEtag = true)
+
+    private suspend fun versionedSnapshot(withEtag: Boolean): VersionedSnapshot? {
         awaitLoaded()
-        val account = settings.account.first() ?: return null
+        val account = settings.account.first()
+            ?.let { RemoteAccount(it.steamId, it.personaName, it.avatarUrl, it.profileUrl) } ?: return null
         val imported = settings.importedGames.first()
         val lastSync = settings.syncPrefs.first().lastLibrarySync
-        return LibrarySnapshot(
-            account = RemoteAccount(account.steamId, account.personaName, account.avatarUrl, account.profileUrl),
-            games = games.value + imported,
-            store = store.value.values.toList(),
-            proton = proton.value.values.toList(),
-            hltb = hltbTimes.value.values.toList(),
-            statuses = statuses.value,
-            tagNames = _tagNames.value,
-            lists = _lists.value,
-            customTitles = customTitles.value,
-            ratings = ratings.value,
+        val content = libraryContent()
+        val snapshot = LibrarySnapshot(
+            account = account,
+            games = content.games + imported,
+            store = content.store.values.toList(),
+            proton = content.proton.values.toList(),
+            hltb = content.hltb.values.toList(),
+            statuses = content.statuses,
+            tagNames = content.tagNames,
+            lists = content.lists,
+            customTitles = content.customTitles,
+            ratings = content.ratings,
             lastLibrarySync = lastSync,
-            shelf = shelf.value,
+            shelf = content.shelf,
         )
+        if (!withEtag) return VersionedSnapshot(snapshot, etag = "")
+        val known = servedEtag?.takeIf {
+            it.content.isSameAs(content) && it.account == account && it.imported == imported
+        }
+        val etag = known?.etag ?: withContext(Dispatchers.Default) { snapshot.contentEtag() }
+            .also { servedEtag = ServedEtag(content, account, imported, it) }
+        return VersionedSnapshot(snapshot, etag)
     }
 
     /**
@@ -819,7 +888,6 @@ class LibraryRepository(
                     )
                 },
             )
-            bumpRevision()
         }
         val steamIds = ownedGames.mapTo(HashSet()) { it.appId }
         val importedByKey = settings.importedGames.first().associateBy {
@@ -1043,6 +1111,8 @@ class LibraryRepository(
             if (localAccount != null && localAccount.steamId != initial.account.steamId) {
                 throw ServerApiException(ServerApiException.Reason.ACCOUNT_MISMATCH)
             }
+            // Known only when the server's copy is used as it came; merging changes it.
+            var etag: String? = null
             val shouldMerge = existingServer == null && localAccount != null
             val snapshot = if (shouldMerge) {
                 val overrides = exportUserOverrides()
@@ -1053,20 +1123,20 @@ class LibraryRepository(
                     overrides.manualHltb.isNotEmpty() || overrides.imported.isNotEmpty() ||
                     overrides.importedGames.isNotEmpty() || overrides.lists.isNotEmpty()
                 ) {
-                    lastLibraryEtag = null
                     api.mergeOverrides(connection, overrides)
                 } else {
-                    lastLibraryEtag = initialFetch.etag
+                    etag = initialFetch.etag
                     initial
                 }
             } else {
-                lastLibraryEtag = initialFetch.etag
+                etag = initialFetch.etag
                 initial
             }
 
             settings.saveServerConnection(connection, snapshot.account, snapshot.lastLibrarySync)
             liveServerConnection.value = connection
             applyRemoteSnapshot(snapshot, updateProfile = false)
+            rememberPull(connection, etag)
         }
         flush()
     }
@@ -1078,14 +1148,13 @@ class LibraryRepository(
         val api = requireNotNull(serverApi)
         val triggerAt = clock()
         api.triggerSync(server, force, wait = true)
-        lastLibraryEtag = null
         remoteSyncLock.withLock {
             val current = settings.serverConnection.first() ?: return@withLock
             val fetch = api.getLibraryConditional(current, ifNoneMatch = null)
             fetch.snapshot?.let { snap ->
                 val fresh = !force || snap.lastLibrarySync >= triggerAt
                 applyRemoteSnapshot(snap, updateProfile = true, markPulled = fresh)
-                lastLibraryEtag = fetch.etag
+                rememberPull(current, fetch.etag)
             }
         }
         flush()
@@ -1118,7 +1187,7 @@ class LibraryRepository(
                     settings.clearServerConnection()
                     liveServerConnection.value = null
                     lastRemotePull = 0L
-                    lastLibraryEtag = null
+                    pulled = null
                     lastShelfRefresh = 0L
                     games.update { list -> list.filter { it.source.isSteam } }
                     synchronized(enrichmentLock) {
@@ -1179,7 +1248,6 @@ class LibraryRepository(
                     }
                     val fromServer = _lists.value.map { list -> list.copy(appIds = list.appIds.mapNotNull(::localId).distinct()) }
                     storeShelf(before.withLists(UnifiedLists.adoptServerLists(remapped, fromServer), (remapped.map { it.id } + fromServer.map { it.id })))
-                    bumpRevision()
                 }
             }
             flush()
@@ -1214,7 +1282,6 @@ class LibraryRepository(
         }.toMap()
         listLock.withLock { _lists.value = snapshot.lists }
         _tagNames.value = snapshot.tagNames
-        bumpRevision()
         if (updateProfile) settings.updateRemoteProfile(snapshot.account, snapshot.lastLibrarySync)
         if (markPulled) lastRemotePull = clock()
     }
@@ -1316,7 +1383,6 @@ class LibraryRepository(
                         if (cur === currentHltb && canUpdateHltb(cur, info)) current + (appId to info) else current
                     }
                 }
-                bumpRevision()
             }
             return@coroutineScope
         }
@@ -1410,13 +1476,11 @@ class LibraryRepository(
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.PICK, match))
                 if (updated != null) {
                     hltbTimes.update { it + (appId to updated) }
-                    bumpRevision()
                 }
                 return
             }
             requireWritable(HLTB_FILE)
             hltbTimes.update { it + (appId to match.toInfo(appId, clock(), similarity = 1.0, manual = true)) }
-            bumpRevision()
         }
     }
 
@@ -1428,13 +1492,11 @@ class LibraryRepository(
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.NONE))
                 if (updated != null) {
                     hltbTimes.update { it + (appId to updated) }
-                    bumpRevision()
                 }
                 return
             }
             requireWritable(HLTB_FILE)
             hltbTimes.update { it + (appId to HltbInfo(appId = appId, fetchedAt = clock(), manual = true)) }
-            bumpRevision()
         }
     }
 
@@ -1447,7 +1509,6 @@ class LibraryRepository(
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.CONFIRM))
                 if (updated != null) {
                     hltbTimes.update { it + (appId to updated) }
-                    bumpRevision()
                 }
                 return
             }
@@ -1456,7 +1517,6 @@ class LibraryRepository(
                 val info = current[appId]?.takeIf { it.found } ?: return@update current
                 current + (appId to info.copy(manual = true))
             }
-            bumpRevision()
         }
     }
 
@@ -1469,7 +1529,6 @@ class LibraryRepository(
                 val updated = requireNotNull(serverApi).updateHltb(server, appId, HltbUpdate(HltbAction.AUTO))
                 if (updated != null) {
                     hltbTimes.update { it + (appId to updated) }
-                    bumpRevision()
                 }
                 return
             }
@@ -1477,7 +1536,6 @@ class LibraryRepository(
         val game = findGame(appId) ?: return
         val info = lookupHltb(game)
         hltbTimes.update { it + (appId to info) }
-        bumpRevision()
     }
 
     /** Searches the Steam store for matching games, falling back to English when a localized search finds nothing. */
@@ -1690,7 +1748,6 @@ class LibraryRepository(
                 requireWritable(STATUS_FILE)
             }
             statuses.update { if (status == null) it - appId else it + (appId to status) }
-            bumpRevision()
         }
     }
 
@@ -1716,7 +1773,6 @@ class LibraryRepository(
             } else {
                 settings.updateImportedPlaytime(appId, validated)
             }
-            bumpRevision()
         }
     }
 
@@ -1732,7 +1788,6 @@ class LibraryRepository(
                 requireWritable(RATINGS_FILE)
             }
             ratings.update { if (validated == null) it - appId else it + (appId to validated) }
-            bumpRevision()
         }
     }
 
@@ -1948,7 +2003,6 @@ class LibraryRepository(
             proton.value = emptyMap()
         }
         hltbTimes.update { current -> current.filterValues { it.manual } }
-        bumpRevision()
         sync()
     }
 
@@ -1962,7 +2016,7 @@ class LibraryRepository(
             listLock.withLock {
                 liveServerConnection.value = null
                 lastRemotePull = 0L
-                lastLibraryEtag = null
+                pulled = null
                 lastShelfRefresh = 0L
                 persistLock.withLock {
                     games.value = emptyList()
@@ -1981,10 +2035,10 @@ class LibraryRepository(
                     synchronized(itemsCacheLock) { itemsCache = ItemsSnapshot.EMPTY }
                     corruptUserFiles.clear()
                     _persistenceWarning.value = null
+                    savedPull = null
                     // Marking the empty state as written keeps the periodic writer from recreating the files.
                     persisted.forEach { it.markWritten() }
                     _shelf.value = Shelf()
-                    bumpRevision()
                     catalog.clear()
                     artwork?.clear()
                     cache.clear()
@@ -2002,17 +2056,36 @@ class LibraryRepository(
         // Before the cache is loaded the flows are still empty, and writing them would wipe the files.
         if (!_loaded.value) return
         persistLock.withLock {
+            if (pulled == null) dropSavedPull()
             var writeError: String? = null
             targets.forEach { p ->
                 if (p.name in corruptUserFiles) return@forEach
-                val err = p.writeIfChanged(cache)
+                // The saved version promises that the files hold that exact library, so it goes before they change.
+                val err = p.writeIfChanged(cache, beforeWrite = ::dropSavedPull)
                 if (err != null) writeError = err
             }
+            if (writeError == null && corruptUserFiles.isEmpty()) savePull()
             if (writeError != null) {
                 _persistenceWarning.value = writeError
             } else if (corruptUserFiles.isEmpty() && _persistenceWarning.value?.startsWith("Failed to save ") == true) {
                 _persistenceWarning.value = null
             }
+        }
+    }
+
+    /** Remembers the pulled version across restarts, once every file holds what was pulled. */
+    private suspend fun savePull() {
+        val current = currentPull() ?: return
+        val value = SavedPull(current.url, current.etag, installId)
+        if (value == savedPull || !persisted.all { it.isWritten }) return
+        dropSavedPull()
+        try {
+            cache.write(PULLED_FILE, SavedPull.serializer(), value)
+            savedPull = value
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Only costs a full download the next time the app starts.
         }
     }
 
@@ -2665,6 +2738,7 @@ class LibraryRepository(
 
         fun <T> unwrap(pair: Pair<String, CacheReadResult<T>>): T? {
             val (name, result) = pair
+            if (result is CacheReadResult.Corrupt || (result is CacheReadResult.Ok && result.recoveredFromBackup)) loadedIntact = false
             return when (result) {
                 is CacheReadResult.Ok -> {
                     if (result.recoveredFromBackup && name in USER_DATA_FILES && corruptUserFiles.isEmpty()) {
@@ -2768,14 +2842,17 @@ class LibraryRepository(
         // Flow values are immutable, so identity tells whether anything changed since the last write.
         private var written: Any? = null
 
+        val isWritten: Boolean get() = flow.value === written
+
         fun markWritten() {
             written = flow.value
         }
 
-        suspend fun writeIfChanged(cache: CacheStore): String? {
+        suspend fun writeIfChanged(cache: CacheStore, beforeWrite: suspend () -> Unit): String? {
             val value = flow.value
             if (value === written) return null
             return try {
+                beforeWrite()
                 cache.write(name, serializer, transform(value))
                 written = value
                 null
@@ -2842,6 +2919,7 @@ class LibraryRepository(
         private const val TAG_LANGUAGE_FILE = "tags-language.json"
         private const val FAMILY_FILE = "family.json"
         private const val MEDIA_FILE = "media.json"
+        private const val PULLED_FILE = "server-library.json"
         private val USER_DATA_FILES = setOf(MEDIA_FILE, STATUS_FILE, TITLES_FILE, RATINGS_FILE, LISTS_FILE, HLTB_FILE, STORE_FILE)
         private val ENRICHMENT_FILES = setOf(STORE_FILE, PROTON_FILE, HLTB_FILE)
 

@@ -183,6 +183,8 @@ data class UserOverridesImport(
 data class LibraryFetch(
     val snapshot: LibrarySnapshot?,
     val etag: String?,
+    /** When the server last read the library from Steam; also sent when the library itself hasn't changed. */
+    val lastLibrarySync: Long? = null,
 )
 
 object ServerUrl {
@@ -303,8 +305,8 @@ class ServerApi(
             .callTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
             .build()
         val result = client.fetch(builder.get().build())
-        if (result.code == 304) return LibraryFetch(snapshot = null, etag = result.etag ?: ifNoneMatch)
-        return LibraryFetch(decode(result, LibrarySnapshot.serializer()), result.etag)
+        if (result.code == 304) return LibraryFetch(snapshot = null, etag = result.etag ?: ifNoneMatch, lastLibrarySync = result.lastSync)
+        return LibraryFetch(decode(result, LibrarySnapshot.serializer()), result.etag, result.lastSync)
     }
 
     suspend fun setPlayStatus(connection: ServerConnection, appId: Int, status: PlayStatus?) {

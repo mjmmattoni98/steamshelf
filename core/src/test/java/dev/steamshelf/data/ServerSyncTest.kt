@@ -793,7 +793,102 @@ class ServerSyncTest {
         assertEquals(serverShelf, afterFull)
     }
 
-    private fun TestScope.newRepository(): LibraryRepository = LibraryRepository(
+    /** A server that answers 304 to its current version, and counts the full downloads. */
+    private inner class VersionedServer(var library: LibrarySnapshot) : Dispatcher() {
+        var version = "\"v1\""
+        var lastSync = library.lastLibrarySync
+        var downloads = 0
+        var unchanged = 0
+
+        override fun dispatch(request: RecordedRequest): MockResponse = when {
+            request.method == "PUT" -> MockResponse(code = 204)
+            request.target != "/api/v1/library" -> MockResponse(code = 404)
+            request.headers["If-None-Match"] == version -> {
+                unchanged++
+                MockResponse.Builder().code(304).addHeader("ETag", version)
+                    .addHeader("X-OmniShelf-Last-Sync", lastSync.toString()).build()
+            }
+            else -> {
+                downloads++
+                MockResponse.Builder().code(200).addHeader("ETag", version)
+                    .body(testJson.encodeToString(LibrarySnapshot.serializer(), library)).build()
+            }
+        }
+    }
+
+    private val versionedLibrary = LibrarySnapshot(
+        account = RemoteAccount("76561198000000001"),
+        games = listOf(OwnedGame(10, "Hollow Knight"), OwnedGame(20, "Celeste")),
+        store = listOf(StoreInfo(appId = 10, fetchedAt = 1)),
+        statuses = mapOf(10 to PlayStatus.PLAYING),
+        lastLibrarySync = 1_000,
+        shelf = Shelf(),
+    )
+
+    @Test
+    fun `reopening the app downloads the library again only when it changed`() = runTest {
+        val backend = VersionedServer(versionedLibrary).also { server.dispatcher = it }
+        newRepository().connectToServer(server.url("").toString(), "token")
+        assertEquals(1, backend.downloads)
+
+        // Same library, though the server has checked Steam since: only the time moves.
+        backend.lastSync = 9_000
+        val reopened = newRepository()
+        reopened.runSync(force = false)
+        assertEquals(1, backend.downloads)
+        assertEquals(1, backend.unchanged)
+        assertEquals(9_000L, settings.syncPrefs.first().lastLibrarySync)
+        assertEquals(PlayStatus.PLAYING, reopened.item(10)?.status)
+
+        backend.version = "\"v2\""
+        backend.library = versionedLibrary.copy(statuses = mapOf(10 to PlayStatus.FINISHED))
+        reopened.runSync(force = false)
+        assertEquals(2, backend.downloads)
+        assertEquals(PlayStatus.FINISHED, reopened.item(10)?.status)
+
+        val again = newRepository()
+        again.runSync(force = false)
+        assertEquals(2, backend.downloads)
+        assertEquals(PlayStatus.FINISHED, again.item(10)?.status)
+    }
+
+    @Test
+    fun `an edit made here is replaced when the server goes back to the version downloaded before it`() = runTest {
+        val backend = VersionedServer(versionedLibrary).also { server.dispatcher = it }
+        val repo = newRepository()
+        repo.connectToServer(server.url("").toString(), "token")
+
+        // Changed here, then undone on the web: the server is at the first version again, this phone isn't.
+        repo.setPlayStatus(10, PlayStatus.DROPPED)
+        repo.flush()
+        assertFalse(cacheDir.resolve("server-library.json").exists())
+        val reopened = newRepository()
+        reopened.runSync(force = false)
+        assertEquals(2, backend.downloads)
+        assertEquals(PlayStatus.PLAYING, reopened.item(10)?.status)
+    }
+
+    @Test
+    fun `the saved version isn't trusted after an app update, a damaged file or a disconnect`() = runTest {
+        val backend = VersionedServer(versionedLibrary).also { server.dispatcher = it }
+        newRepository().connectToServer(server.url("").toString(), "token")
+        val saved = cacheDir.resolve("server-library.json")
+        assertTrue(saved.exists())
+
+        newRepository(installId = "updated").runSync(force = false)
+        assertEquals(2, backend.downloads)
+
+        cacheDir.resolve("store.json").writeText("{broken")
+        val recovered = newRepository(installId = "updated")
+        recovered.runSync(force = false)
+        assertEquals(3, backend.downloads)
+        assertNotNull(recovered.item(10)?.store)
+
+        recovered.disconnectFromServer()
+        assertFalse(saved.exists())
+    }
+
+    private fun TestScope.newRepository(installId: String = ""): LibraryRepository = LibraryRepository(
         steam = SteamApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
         protonDb = ProtonDbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
         hltb = HltbApi(http, testJson, baseUrl = server.url("/").toString().trimEnd('/')),
@@ -806,5 +901,6 @@ class ServerSyncTest {
             override fun stop() {}
         },
         serverApi = ServerApi(http, testJson),
+        installId = installId,
     )
 }
