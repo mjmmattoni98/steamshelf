@@ -15,16 +15,22 @@ OUT=server/src/main/resources/META-INF/native-image/dev.steamshelf/steamshelf-se
 GRAAL_IMAGE=ghcr.io/graalvm/native-image-community:25
 JDK_IMAGE=eclipse-temurin:17-jdk-noble
 GRADLE_HOME_VOLUME=steamshelf-gradle-home
-PORT=18080
+PORT=${STEAMSHELF_METADATA_PORT:-18080}  # override when 18080 is taken
 AGENT_CONTAINER=steamshelf-metadata-agent
 
 work=$(mktemp -d)
 cleanup() {
     docker rm -f "$AGENT_CONTAINER" >/dev/null 2>&1 || true
+    # The Gradle containers run as root and write into the checkout's build folders: hand them back.
+    docker run --rm -v "$REPO":/src alpine chown -R "$(id -u):$(id -g)" /src >/dev/null 2>&1 || true
     docker run --rm -v "$work":/work alpine rm -rf /work/graal /work/agent /work/dev-data >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap cleanup EXIT
+
+if curl -s -o /dev/null "http://127.0.0.1:$PORT/" 2>/dev/null; then
+    echo "Port $PORT is already in use; set STEAMSHELF_METADATA_PORT to a free port." >&2; exit 1
+fi
 
 echo "==> Copying GraalVM's JDK out of $GRAAL_IMAGE"
 docker run --rm -v "$work":/work --entrypoint sh "$GRAAL_IMAGE" -c 'cp -a "$JAVA_HOME" /work/graal'
@@ -89,26 +95,28 @@ echo "==> Driving the dev server"
 get "$base/login"
 get "$base/manifest.webmanifest"
 get "$base/favicon.ico"
-for asset in app.css app.js htmx.min.js tmdb.svg icon.svg icon-192.png icon-512.png; do get "$base/static/$asset"; done
+for asset in $(cd "$REPO/server/src/main/resources/static" && find . -type f ! -name "*.txt" | sed "s|^\./||"); do get "$base/static/$asset"; done
 get -L "$base/dev/sign-in"
 post "$base/setup" --data-urlencode api_key=0123456789ABCDEF0123456789ABCDEF -d language=english -d country=US
 post "$base/sync"
 curl -sS -m 5 -b "$jar" "$base/events" >/dev/null || true
 sleep 10
-for page in / "/library/items?sort=name" "/library/items?status=never&protondb=platinum&sort=playtime" \
-    /random /settings /lists /recommendations /media "/media?tab=SEARCH" "/media?tab=STATS"; do
+for page in / "/?t=hour&what=play&where=steam_deck" /library "/library?category=game&status=never&protondb=platinum&sort=playtime" \
+    "/library/more?offset=24" "/library?view=list&category=book" /library/random /random /explore /stats /settings /lists \
+    /recommendations; do
     get "$base$page"
 done
-app_id=$(curl -fsS -b "$jar" "$base/" | grep -oE '/games/[0-9]+' | head -1 | cut -d/ -f3 || true)
+app_id=$(curl -fsS -b "$jar" "$base/library?category=game" | grep -oE '/games/[0-9]+' | head -1 | cut -d/ -f3 || true)
+title_key=$(curl -fsS -b "$jar" "$base/library" | grep -oE '/titles/[^"?]+' | head -1 | cut -d/ -f3 || true)
+[ -n "$title_key" ] && get "$base/titles/$title_key"
 if [ -n "$app_id" ]; then
     get "$base/games/$app_id"
-    post "$base/library/games/$app_id/status" -d status=playing
+    post "$base/games/$app_id/status" -d status=playing
 fi
 token=$(curl -fsS -b "$jar" -c "$jar" -X POST "$base/settings/api-token" \
     | grep -oE 'id="api-token-value"[^>]*><code>[^<]+' | sed 's/.*<code>//' || true)
 if [ -n "$token" ]; then
     get -H "Authorization: Bearer $token" "$base/api/v1/library"
-    get -H "Authorization: Bearer $token" "$base/api/v1/lists"
     get -H "Authorization: Bearer $token" "$base/api/v1/media"
 fi
 
@@ -151,6 +159,14 @@ for path in pathlib.Path(sys.argv[1]).glob("*.json"):
                 data[key] = [e for e in value if keep(e)]
     elif isinstance(data, list):
         data = [e for e in data if keep(e)]
+    # Serve every static file, not only those the run happened to fetch (fonts load from CSS, in browsers only).
+    if isinstance(data, dict) and isinstance(data.get("resources"), list):
+        res = [e for e in data["resources"] if not str(e.get("glob", "")).startswith("static/")]
+        # The native library jansi loads depends on the CPU: keep it for both the Pi (arm64) and x86_64 builds.
+        res = [e for e in res if "/jansi/internal/native/" not in str(e.get("glob", ""))]
+        data["resources"] = res + [{"glob": "static/**"},
+                                   {"glob": "org/fusesource/jansi/internal/native/Linux/arm64/libjansi.so"},
+                                   {"glob": "org/fusesource/jansi/internal/native/Linux/x86_64/libjansi.so"}]
     path.write_text(json.dumps(data, indent=2) + "\n")
 EOF
 echo "==> Done: $(command ls "$OUT" | tr '\n' ' ')"

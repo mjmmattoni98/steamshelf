@@ -15,14 +15,6 @@
       ]
     },
     {
-      "type": "androidx.datastore.core.DataStoreImpl$data$1$5",
-      "fields": [
-        {
-          "name": "label"
-        }
-      ]
-    },
-    {
       "type": "androidx.datastore.core.DataStoreImpl$data$1$invokeSuspend$$inlined$map$1$1",
       "fields": [
         {
@@ -31,7 +23,7 @@
       ]
     },
     {
-      "type": "androidx.datastore.core.DataStoreImpl$decrementCollector$1",
+      "type": "androidx.datastore.core.DataStoreImpl$handleUpdate$1",
       "fields": [
         {
           "name": "label"
@@ -39,7 +31,79 @@
       ]
     },
     {
-      "type": "androidx.datastore.core.DataStoreImpl$incrementCollector$2$1",
+      "type": "androidx.datastore.core.DataStoreImpl$handleUpdate$2",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.DataStoreImpl$handleUpdate$2$1$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.DataStoreImpl$readDataOrHandleCorruption$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.DataStoreImpl$transformAndWrite$2",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.DataStoreImpl$transformAndWrite$2$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.DataStoreImpl$updateData$2",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.DataStoreImpl$updateData$2$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.DataStoreImpl$writeActor$3",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.SimpleActor$offer$2",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "androidx.datastore.core.SingleProcessCoordinator$lock$1",
       "fields": [
         {
           "name": "label"
@@ -64,9 +128,6 @@
           "name": "value_"
         }
       ]
-    },
-    {
-      "type": "androidx.datastore.preferences.core.Preferences$Pair[]"
     },
     {
       "type": "androidx.datastore.preferences.protobuf.ExtensionRegistry"
@@ -289,6 +350,14 @@
       ]
     },
     {
+      "type": "dev.steamshelf.data.LibraryRepository$4",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
       "type": "dev.steamshelf.data.LibraryRepository$5",
       "fields": [
         {
@@ -306,6 +375,14 @@
     },
     {
       "type": "dev.steamshelf.data.LibraryRepository$7",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "dev.steamshelf.data.LibraryRepository$HltbSearchCache$search$1",
       "fields": [
         {
           "name": "label"
@@ -427,6 +504,22 @@
       ]
     },
     {
+      "type": "dev.steamshelf.data.LibraryRepository$loadFromDisk$2",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "dev.steamshelf.data.LibraryRepository$loadFromDisk$2$readAsync$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
       "type": "dev.steamshelf.data.LibraryRepository$lookupHltb$1",
       "fields": [
         {
@@ -435,15 +528,7 @@
       ]
     },
     {
-      "type": "dev.steamshelf.data.LibraryRepository$lookupImportedStore$1",
-      "fields": [
-        {
-          "name": "label"
-        }
-      ]
-    },
-    {
-      "type": "dev.steamshelf.data.LibraryRepository$lookupImportedStoreForSync$1",
+      "type": "dev.steamshelf.data.LibraryRepository$lookupHltb$search$1",
       "fields": [
         {
           "name": "label"
@@ -476,14 +561,6 @@
     },
     {
       "type": "dev.steamshelf.data.LibraryRepository$runPass$1",
-      "fields": [
-        {
-          "name": "label"
-        }
-      ]
-    },
-    {
-      "type": "dev.steamshelf.data.LibraryRepository$runPass$2",
       "fields": [
         {
           "name": "label"
@@ -547,6 +624,14 @@
       ]
     },
     {
+      "type": "dev.steamshelf.data.LibraryRepository$syncProton$3$flusher$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
       "type": "dev.steamshelf.data.LibraryRepository$syncStore$1",
       "fields": [
         {
@@ -555,7 +640,23 @@
       ]
     },
     {
-      "type": "dev.steamshelf.data.LibraryRepository$syncStore$8",
+      "type": "dev.steamshelf.data.LibraryRepository$syncStore$4",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "dev.steamshelf.data.LibraryRepository$syncStore$4$1$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "dev.steamshelf.data.LibraryRepository$syncStore$4$1$1$infos$1",
       "fields": [
         {
           "name": "label"
@@ -667,7 +768,7 @@
       ]
     },
     {
-      "type": "dev.steamshelf.data.steam.SteamApi$getTagNames$1",
+      "type": "dev.steamshelf.data.steam.SteamApi$getStoreItems$1",
       "fields": [
         {
           "name": "label"
@@ -675,7 +776,31 @@
       ]
     },
     {
-      "type": "dev.steamshelf.data.steam.SteamApi$searchStore$1",
+      "type": "dev.steamshelf.media.ArtworkStore$downloadToTemp$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "dev.steamshelf.media.ArtworkStore$fetchAndStore$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "dev.steamshelf.media.ArtworkStore$get$2",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "type": "dev.steamshelf.media.ArtworkStore$load$1",
       "fields": [
         {
           "name": "label"
@@ -736,13 +861,7 @@
       ]
     },
     {
-      "type": "dev.steamshelf.media.Section",
-      "methods": [
-        {
-          "name": "values",
-          "parameterTypes": []
-        }
-      ]
+      "type": "dev.steamshelf.media.ProviderFailure"
     },
     {
       "type": "dev.steamshelf.media.Sources$attempt$1",
@@ -906,6 +1025,14 @@
       ]
     },
     {
+      "type": "dev.steamshelf.server.ServerContainer$rememberLibraryPrefs$1$1",
+      "fields": [
+        {
+          "name": "label"
+        }
+      ]
+    },
+    {
       "type": "dev.steamshelf.server.ServerSettings$Companion$open$$inlined$map$1$1",
       "fields": [
         {
@@ -925,7 +1052,7 @@
       ]
     },
     {
-      "type": "dev.steamshelf.server.routes.MediaRoutesKt$mediaRoutes$3",
+      "type": "dev.steamshelf.server.routes.SettingsRoutesKt$settingsRoutes$5$2",
       "fields": [
         {
           "name": "label"
@@ -933,7 +1060,7 @@
       ]
     },
     {
-      "type": "dev.steamshelf.server.routes.SettingsRoutesKt$settingsRoutes$5$2",
+      "type": "dev.steamshelf.server.routes.ShelfRoutesKt$shelfRoutes$6",
       "fields": [
         {
           "name": "label"
@@ -1370,6 +1497,9 @@
       "type": "java.lang.Iterable"
     },
     {
+      "type": "java.lang.Long"
+    },
+    {
       "type": "java.lang.Module",
       "methods": [
         {
@@ -1459,7 +1589,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x0000000801210000",
+      "type": "java.lang.String$$StringConcat/0x0000000011124000",
       "methods": [
         {
           "name": "<init>",
@@ -1477,7 +1607,81 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000080122c000",
+      "type": "java.lang.String$$StringConcat/0x00000000111bc000",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "long",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x00000000113d0000",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "java.lang.Object",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x00000000113dc800",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x0000000011414000",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "long"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x0000000011440c00",
       "methods": [
         {
           "name": "<init>",
@@ -1495,7 +1699,29 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x0000000801238800",
+      "type": "java.lang.String$$StringConcat/0x0000000011441400",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "long",
+            "long",
+            "long",
+            "int",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000001145a800",
       "methods": [
         {
           "name": "<init>",
@@ -1514,27 +1740,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x0000000801254000",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "int",
-            "int",
-            "java.lang.Object",
-            "int"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x000000080125c000",
+      "type": "java.lang.String$$StringConcat/0x0000000011480000",
       "methods": [
         {
           "name": "<init>",
@@ -1546,50 +1752,14 @@
           "name": "concat",
           "parameterTypes": [
             "java.lang.Object",
-            "int"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x000000080125c800",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
             "int",
-            "java.lang.Object",
             "java.lang.Object"
           ]
         }
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x0000000801282000",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "java.lang.Object",
-            "long"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x00000008012b0400",
+      "type": "java.lang.String$$StringConcat/0x000000001148c000",
       "methods": [
         {
           "name": "<init>",
@@ -1612,45 +1782,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000008012bc000",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "java.lang.Object",
-            "java.lang.Object",
-            "java.lang.Object"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x00000008012bc800",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "java.lang.Object",
-            "java.lang.Object",
-            "int"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x00000008012c4000",
+      "type": "java.lang.String$$StringConcat/0x00000000114b0000",
       "methods": [
         {
           "name": "<init>",
@@ -1662,31 +1794,13 @@
           "name": "concat",
           "parameterTypes": [
             "long",
-            "java.lang.Object"
+            "long"
           ]
         }
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000008012c6000",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "int",
-            "int"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x00000008012c6800",
+      "type": "java.lang.String$$StringConcat/0x00000000114c0800",
       "methods": [
         {
           "name": "<init>",
@@ -1698,14 +1812,15 @@
           "name": "concat",
           "parameterTypes": [
             "java.lang.Object",
-            "int",
+            "boolean",
+            "java.lang.Object",
             "java.lang.Object"
           ]
         }
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000008012c7400",
+      "type": "java.lang.String$$StringConcat/0x00000000114e8400",
       "methods": [
         {
           "name": "<init>",
@@ -1724,7 +1839,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe01128000",
+      "type": "java.lang.String$$StringConcat/0x00000000114f5000",
       "methods": [
         {
           "name": "<init>",
@@ -1735,14 +1850,14 @@
         {
           "name": "concat",
           "parameterTypes": [
-            "java.lang.Object",
-            "java.lang.Object"
+            "int",
+            "int"
           ]
         }
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe011bc000",
+      "type": "java.lang.String$$StringConcat/0x0000000011504800",
       "methods": [
         {
           "name": "<init>",
@@ -1753,7 +1868,6 @@
         {
           "name": "concat",
           "parameterTypes": [
-            "java.lang.Object",
             "long",
             "java.lang.Object"
           ]
@@ -1761,7 +1875,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe01408000",
+      "type": "java.lang.String$$StringConcat/0x0000000011509400",
       "methods": [
         {
           "name": "<init>",
@@ -1773,24 +1887,6 @@
           "name": "concat",
           "parameterTypes": [
             "java.lang.Object",
-            "java.lang.Object",
-            "java.lang.Object"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x000000fe01414800",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
             "java.lang.Object",
             "int"
           ]
@@ -1798,7 +1894,26 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe0142c000",
+      "type": "java.lang.String$$StringConcat/0x0000000011510c00",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "int",
+            "java.lang.Object",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b214000",
       "methods": [
         {
           "name": "<init>",
@@ -1810,13 +1925,13 @@
           "name": "concat",
           "parameterTypes": [
             "java.lang.Object",
-            "long"
+            "java.lang.Object"
           ]
         }
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe01460000",
+      "type": "java.lang.String$$StringConcat/0x000000004b234000",
       "methods": [
         {
           "name": "<init>",
@@ -1834,29 +1949,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe01460800",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "java.lang.Object",
-            "long",
-            "long",
-            "long",
-            "int",
-            "java.lang.Object"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x000000fe0147c800",
+      "type": "java.lang.String$$StringConcat/0x000000004b240400",
       "methods": [
         {
           "name": "<init>",
@@ -1875,7 +1968,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe01498c00",
+      "type": "java.lang.String$$StringConcat/0x000000004b260000",
       "methods": [
         {
           "name": "<init>",
@@ -1886,15 +1979,71 @@
         {
           "name": "concat",
           "parameterTypes": [
-            "java.lang.Object",
             "int",
+            "int",
+            "java.lang.Object",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b261800",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b262400",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "int",
+            "java.lang.Object",
             "java.lang.Object"
           ]
         }
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe014a5000",
+      "type": "java.lang.String$$StringConcat/0x000000004b28a400",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "long"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b2c4000",
       "methods": [
         {
           "name": "<init>",
@@ -1917,7 +2066,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe014d8000",
+      "type": "java.lang.String$$StringConcat/0x000000004b2c8000",
       "methods": [
         {
           "name": "<init>",
@@ -1929,6 +2078,61 @@
           "name": "concat",
           "parameterTypes": [
             "java.lang.Object",
+            "java.lang.Object",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b2c8800",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "java.lang.Object",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b2ca400",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "long",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b2d1400",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
             "int",
             "int"
           ]
@@ -1936,7 +2140,26 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe014f4400",
+      "type": "java.lang.String$$StringConcat/0x000000004b2d1c00",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "int",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x000000004b2d2800",
       "methods": [
         {
           "name": "<init>",
@@ -1955,7 +2178,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x000000fe01500000",
+      "type": "java.lang.String$$StringConcat/0x000000004b304000",
       "methods": [
         {
           "name": "<init>",
@@ -1966,43 +2189,17 @@
         {
           "name": "concat",
           "parameterTypes": [
+            "java.lang.Object",
+            "java.lang.Object",
+            "java.lang.Object",
+            "java.lang.Object",
+            "java.lang.Object",
             "int",
-            "int"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x000000fe01508000",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "long",
-            "java.lang.Object"
-          ]
-        }
-      ]
-    },
-    {
-      "type": "java.lang.String$$StringConcat/0x000000fe01509000",
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.lang.String[]"
-          ]
-        },
-        {
-          "name": "concat",
-          "parameterTypes": [
-            "int",
+            "java.lang.Object",
+            "boolean",
+            "boolean",
+            "boolean",
+            "java.lang.Object",
             "java.lang.Object",
             "java.lang.Object"
           ]
@@ -2010,7 +2207,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc01070000",
+      "type": "java.lang.String$$StringConcat/0x00000000a1070000",
       "methods": [
         {
           "name": "<init>",
@@ -2028,7 +2225,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc01110000",
+      "type": "java.lang.String$$StringConcat/0x00000000a1110000",
       "methods": [
         {
           "name": "<init>",
@@ -2047,7 +2244,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc011e0000",
+      "type": "java.lang.String$$StringConcat/0x00000000a11e8000",
       "methods": [
         {
           "name": "<init>",
@@ -2065,7 +2262,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc01350400",
+      "type": "java.lang.String$$StringConcat/0x00000000a13a0400",
       "methods": [
         {
           "name": "<init>",
@@ -2084,7 +2281,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc01350c00",
+      "type": "java.lang.String$$StringConcat/0x00000000a13a0c00",
       "methods": [
         {
           "name": "<init>",
@@ -2102,7 +2299,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc0136c000",
+      "type": "java.lang.String$$StringConcat/0x00000000a13b8000",
       "methods": [
         {
           "name": "<init>",
@@ -2120,7 +2317,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc01394000",
+      "type": "java.lang.String$$StringConcat/0x00000000a13e0000",
       "methods": [
         {
           "name": "<init>",
@@ -2139,7 +2336,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc013a0400",
+      "type": "java.lang.String$$StringConcat/0x00000000a13ec400",
       "methods": [
         {
           "name": "<init>",
@@ -2158,7 +2355,45 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc013dc000",
+      "type": "java.lang.String$$StringConcat/0x00000000a1418400",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "long",
+            "long"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x00000000a1424000",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "boolean",
+            "java.lang.Object",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x00000000a1431000",
       "methods": [
         {
           "name": "<init>",
@@ -2176,7 +2411,26 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc013e2c00",
+      "type": "java.lang.String$$StringConcat/0x00000000a1431800",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        },
+        {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.Object",
+            "java.lang.Object",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String$$StringConcat/0x00000000a1440800",
       "methods": [
         {
           "name": "<init>",
@@ -2195,7 +2449,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc013ec000",
+      "type": "java.lang.String$$StringConcat/0x00000000a1441400",
       "methods": [
         {
           "name": "<init>",
@@ -2217,7 +2471,7 @@
       ]
     },
     {
-      "type": "java.lang.String$$StringConcat/0x00000ffc013ed800",
+      "type": "java.lang.String$$StringConcat/0x00000000a144c000",
       "methods": [
         {
           "name": "<init>",
@@ -2769,13 +3023,16 @@
       "type": "java.security.KeyStoreSpi"
     },
     {
+      "type": "java.security.MessageDigest"
+    },
+    {
       "type": "java.security.Provider[]"
     },
     {
       "type": "java.security.cert.X509Certificate[]"
     },
     {
-      "type": "java.text.DecimalFormat$$TypeSwitch/0x000000fe010d53f8",
+      "type": "java.text.DecimalFormat$$TypeSwitch/0x00000000110d53f8",
       "methods": [
         {
           "name": "typeSwitch",
@@ -2787,7 +3044,7 @@
       ]
     },
     {
-      "type": "java.text.DecimalFormat$$TypeSwitch/0x00000ffc01179a60",
+      "type": "java.text.DecimalFormat$$TypeSwitch/0x00000000a1349488",
       "methods": [
         {
           "name": "typeSwitch",
@@ -2797,6 +3054,9 @@
           ]
         }
       ]
+    },
+    {
+      "type": "java.text.NumberFormat"
     },
     {
       "type": "java.time.format.DateTimeFormatterBuilder$DateTimePrinterParser[]"
@@ -2858,6 +3118,9 @@
       "type": "java.util.Deque"
     },
     {
+      "type": "java.util.HashMap"
+    },
+    {
       "type": "java.util.HashSet",
       "serializable": true,
       "fields": [
@@ -2888,9 +3151,6 @@
     },
     {
       "type": "java.util.List"
-    },
-    {
-      "type": "java.util.List[]"
     },
     {
       "type": "java.util.Map"
@@ -3544,14 +3804,6 @@
       ]
     },
     {
-      "type": "kotlinx.coroutines.flow.FlowKt__EmittersKt$invokeSafely$1",
-      "fields": [
-        {
-          "name": "label"
-        }
-      ]
-    },
-    {
       "type": "kotlinx.coroutines.flow.FlowKt__EmittersKt$onCompletion$$inlined$unsafeFlow$1$1",
       "fields": [
         {
@@ -3682,9 +3934,6 @@
     },
     {
       "type": "kotlinx.io.Source"
-    },
-    {
-      "type": "kotlinx.serialization.descriptors.SerialDescriptor[]"
     },
     {
       "type": "libcore.io.Memory"
@@ -3861,7 +4110,7 @@
       ]
     },
     {
-      "type": "sun.security.ec.ECKeyFactory$$TypeSwitch/0x00000008010ea120",
+      "type": "sun.security.ec.ECKeyFactory$$TypeSwitch/0x00000000111e0d50",
       "methods": [
         {
           "name": "typeSwitch",
@@ -3873,7 +4122,7 @@
       ]
     },
     {
-      "type": "sun.security.ec.ECKeyFactory$$TypeSwitch/0x000000fe011e13a8",
+      "type": "sun.security.ec.ECKeyFactory$$TypeSwitch/0x000000004b0ea120",
       "methods": [
         {
           "name": "typeSwitch",
@@ -3885,7 +4134,7 @@
       ]
     },
     {
-      "type": "sun.security.ec.ECKeyFactory$$TypeSwitch/0x00000ffc010b0f78",
+      "type": "sun.security.ec.ECKeyFactory$$TypeSwitch/0x00000000a10b0f78",
       "methods": [
         {
           "name": "typeSwitch",
@@ -3983,7 +4232,7 @@
       ]
     },
     {
-      "type": "sun.security.rsa.RSAKeyFactory$$TypeSwitch/0x00000008010e3c78",
+      "type": "sun.security.rsa.RSAKeyFactory$$TypeSwitch/0x000000001117a680",
       "methods": [
         {
           "name": "typeSwitch",
@@ -3995,7 +4244,7 @@
       ]
     },
     {
-      "type": "sun.security.rsa.RSAKeyFactory$$TypeSwitch/0x000000fe0117ad10",
+      "type": "sun.security.rsa.RSAKeyFactory$$TypeSwitch/0x000000004b0e3c78",
       "methods": [
         {
           "name": "typeSwitch",
@@ -4007,7 +4256,7 @@
       ]
     },
     {
-      "type": "sun.security.rsa.RSAKeyFactory$$TypeSwitch/0x00000ffc010a9680",
+      "type": "sun.security.rsa.RSAKeyFactory$$TypeSwitch/0x00000000a10a9680",
       "methods": [
         {
           "name": "typeSwitch",
@@ -4223,6 +4472,15 @@
       "type": "sun.text.resources.cldr.FormatData_en_US"
     },
     {
+      "type": "sun.text.resources.cldr.ext.FormatData_es",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "sun.util.cldr.CLDRLocaleProviderAdapter",
       "methods": [
         {
@@ -4269,6 +4527,15 @@
     },
     {
       "type": "sun.util.resources.cldr.provider.CLDRLocaleDataMetaInfo",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.util.resources.provider.LocaleDataProvider",
       "methods": [
         {
           "name": "<init>",
@@ -5013,6 +5280,14 @@
         {
           "name": "<init>",
           "parameterTypes": [
+            "int",
+            "int",
+            "java.util.Set"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
             "dev.steamshelf.data.LibraryRepository",
             "int",
             "kotlinx.coroutines.Deferred"
@@ -5028,9 +5303,21 @@
         {
           "name": "<init>",
           "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
             "java.util.HashSet",
             "dev.steamshelf.data.server.UserOverridesImport",
             "java.util.Map"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.util.List"
           ]
         }
       ]
@@ -5067,14 +5354,6 @@
         {
           "name": "<init>",
           "parameterTypes": [
-            "java.util.Map",
-            "dev.steamshelf.data.LibraryRepository",
-            "java.util.Map"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
             "java.util.concurrent.ConcurrentHashMap",
             "dev.steamshelf.data.LibraryRepository",
             "java.util.Map"
@@ -5095,6 +5374,42 @@
         {
           "name": "<init>",
           "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.data.UnifiedLists",
+          "interfaces": [
+            "java.util.function.Consumer"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.data.UnifiedLists",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.util.ArrayList"
+          ]
         }
       ]
     },
@@ -5533,6 +5848,22 @@
     {
       "type": {
         "lambda": {
+          "declaringClass": "dev.steamshelf.media.Artwork",
+          "interfaces": [
+            "java.util.function.Supplier"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
           "declaringClass": "dev.steamshelf.media.Browse",
           "interfaces": [
             "kotlin.jvm.functions.Function0"
@@ -5651,10 +5982,11 @@
           "name": "<init>",
           "parameterTypes": [
             "dev.steamshelf.media.Discovery",
-            "java.util.Set",
             "java.lang.Integer",
             "java.util.Set",
-            "java.lang.String"
+            "java.util.Set",
+            "boolean",
+            "boolean"
           ]
         },
         {
@@ -5942,19 +6274,6 @@
         {
           "name": "<init>",
           "parameterTypes": []
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.util.Map"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.util.Map",
-            "java.util.Map"
-          ]
         }
       ]
     },
@@ -6428,6 +6747,22 @@
     {
       "type": {
         "lambda": {
+          "declaringClass": "dev.steamshelf.server.Format",
+          "interfaces": [
+            "java.util.function.Supplier"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
           "declaringClass": "dev.steamshelf.server.GameDetails",
           "interfaces": [
             "java.util.function.BiFunction"
@@ -6686,28 +7021,6 @@
     {
       "type": {
         "lambda": {
-          "declaringClass": "dev.steamshelf.server.routes.LibraryRoutesKt$libraryRoutes$1",
-          "interfaces": [
-            "kotlin.jvm.functions.Function1"
-          ]
-        }
-      },
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.library.LibraryPage",
-            "dev.steamshelf.server.views.PageChrome",
-            "dev.steamshelf.data.LibraryRepository",
-            "dev.steamshelf.server.views.LibrarySwap",
-            "dev.steamshelf.server.ServerContainer"
-          ]
-        }
-      ]
-    },
-    {
-      "type": {
-        "lambda": {
           "declaringClass": "dev.steamshelf.server.routes.ListRoutesKt",
           "interfaces": [
             "kotlin.jvm.functions.Function1"
@@ -6725,9 +7038,39 @@
         {
           "name": "<init>",
           "parameterTypes": [
-            "java.util.List",
             "dev.steamshelf.server.views.PageChrome",
+            "boolean",
             "java.lang.String"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "kotlin.jvm.functions.Function2",
+            "dev.steamshelf.data.LibraryRepository",
+            "dev.steamshelf.server.ServerContainer"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.routes.ListRoutesKt$listRoutes$1$1",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.util.List",
+            "dev.steamshelf.media.Shelf",
+            "io.ktor.server.routing.RoutingContext",
+            "dev.steamshelf.shelf.ShelfIndex",
+            "dev.steamshelf.server.views.PageChrome"
           ]
         }
       ]
@@ -6751,14 +7094,6 @@
             "java.lang.String",
             "boolean"
           ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.views.PageChrome",
-            "boolean",
-            "java.lang.String"
-          ]
         }
       ]
     },
@@ -6772,22 +7107,6 @@
         }
       },
       "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.views.PageChrome",
-            "kotlin.jvm.internal.Ref$ObjectRef",
-            "dev.steamshelf.media.Filters",
-            "boolean"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.views.PageChrome",
-            "boolean"
-          ]
-        },
         {
           "name": "<init>",
           "parameterTypes": [
@@ -6812,8 +7131,9 @@
         {
           "name": "<init>",
           "parameterTypes": [
-            "dev.steamshelf.server.views.PageChrome",
             "dev.steamshelf.media.View",
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.ServerContainer",
             "dev.steamshelf.server.views.TrackingDraft",
             "java.lang.IllegalArgumentException"
           ]
@@ -7011,6 +7331,117 @@
     {
       "type": {
         "lambda": {
+          "declaringClass": "dev.steamshelf.server.routes.ShelfRoutesKt$shelfRoutes$1",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.shelf.HomeModel",
+            "dev.steamshelf.server.views.PageChrome"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.routes.ShelfRoutesKt$shelfRoutes$3",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.library.ShelfPage",
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.model.SyncStatus",
+            "dev.steamshelf.server.views.shelf.ShelfSwap",
+            "java.util.Map"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.routes.ShelfRoutesKt$shelfRoutes$6",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.media.View",
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.ServerContainer",
+            "dev.steamshelf.media.Filters",
+            "boolean"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.views.shelf.Tx"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.routes.ShelfRoutesKt$shelfRoutes$7",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.media.View",
+            "dev.steamshelf.shelf.ShelfIndex",
+            "dev.steamshelf.server.views.PageChrome"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.routes.ShelfRoutesKt$shelfRoutes$8",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.media.View",
+            "dev.steamshelf.shelf.ShelfStats",
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.ServerContainer"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
           "declaringClass": "dev.steamshelf.server.views.AccountViewsKt",
           "interfaces": [
             "kotlin.jvm.functions.Function1"
@@ -7102,6 +7533,7 @@
           "parameterTypes": [
             "dev.steamshelf.model.OwnedGame",
             "dev.steamshelf.model.GameItem",
+            "boolean",
             "long"
           ]
         },
@@ -7120,8 +7552,7 @@
           "parameterTypes": [
             "dev.steamshelf.model.StoreInfo",
             "dev.steamshelf.model.GameItem",
-            "java.util.Map",
-            "dev.steamshelf.model.LibraryPrefs"
+            "java.util.Map"
           ]
         },
         {
@@ -7130,20 +7561,6 @@
             "dev.steamshelf.model.StoreInfo",
             "boolean",
             "dev.steamshelf.model.GameItem"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.views.PageChrome",
-            "dev.steamshelf.model.GameItem",
-            "java.util.Map",
-            "java.util.List",
-            "java.util.Set",
-            "boolean",
-            "long",
-            "boolean",
-            "dev.steamshelf.model.LibraryPrefs"
           ]
         },
         {
@@ -7162,6 +7579,31 @@
             "dev.steamshelf.model.GameItem",
             "java.util.Set",
             "boolean"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.GameViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function2"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.model.GameItem",
+            "java.util.Map",
+            "java.util.List",
+            "java.util.Set",
+            "boolean",
+            "long",
+            "boolean",
+            "dev.steamshelf.model.LibraryPrefs"
           ]
         }
       ]
@@ -7211,71 +7653,6 @@
     {
       "type": {
         "lambda": {
-          "declaringClass": "dev.steamshelf.server.views.LibraryViewsKt",
-          "interfaces": [
-            "kotlin.jvm.functions.Function1"
-          ]
-        }
-      },
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.library.LibraryPage",
-            "dev.steamshelf.model.SyncStatus",
-            "long",
-            "dev.steamshelf.server.views.LibrarySwap"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.library.LibraryPage",
-            "dev.steamshelf.server.views.LibrarySwap",
-            "dev.steamshelf.model.SyncStatus",
-            "long"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.library.LibraryPage",
-            "java.util.Set"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.server.library.LibraryView",
-            "java.util.List",
-            "int",
-            "long"
-          ]
-        }
-      ]
-    },
-    {
-      "type": {
-        "lambda": {
-          "declaringClass": "dev.steamshelf.server.views.ListViewsKt",
-          "interfaces": [
-            "kotlin.jvm.functions.Function1"
-          ]
-        }
-      },
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "java.util.List",
-            "java.lang.String"
-          ]
-        }
-      ]
-    },
-    {
-      "type": {
-        "lambda": {
           "declaringClass": "dev.steamshelf.server.views.MediaViewsKt",
           "interfaces": [
             "kotlin.jvm.functions.Function1"
@@ -7283,24 +7660,6 @@
         }
       },
       "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "dev.steamshelf.media.View",
-            "dev.steamshelf.media.Filters",
-            "dev.steamshelf.media.MediaLocale",
-            "dev.steamshelf.server.views.TrackingDraft",
-            "java.lang.String",
-            "boolean",
-            "boolean"
-          ]
-        },
-        {
-          "name": "<init>",
-          "parameterTypes": [
-            "boolean"
-          ]
-        },
         {
           "name": "<init>",
           "parameterTypes": [
@@ -7328,6 +7687,432 @@
           "parameterTypes": [
             "dev.steamshelf.server.views.RecommendationPageModel"
           ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.ExploreViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function2"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.media.View",
+            "dev.steamshelf.shelf.ShelfIndex",
+            "dev.steamshelf.server.views.PageChrome"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.HomeViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.views.shelf.HomeModel"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.HomeViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function2"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.shelf.HomeModel"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.LibraryViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.library.ShelfView",
+            "dev.steamshelf.server.views.shelf.Tx",
+            "dev.steamshelf.server.library.ShelfPage",
+            "dev.steamshelf.server.views.shelf.ShelfSwap"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.library.ShelfPage",
+            "dev.steamshelf.model.SyncStatus",
+            "java.util.Map",
+            "dev.steamshelf.server.views.shelf.ShelfSwap"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.library.ShelfView",
+            "java.util.List",
+            "int"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.PageChrome",
+            "java.lang.String",
+            "dev.steamshelf.shelf.ShelfItem",
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.views.shelf.Tx"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.LibraryViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function2"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.server.library.ShelfPage",
+            "dev.steamshelf.server.views.shelf.ShelfSwap",
+            "java.util.Map",
+            "dev.steamshelf.model.SyncStatus"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.ListsViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function2"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.util.List",
+            "java.util.Set",
+            "dev.steamshelf.shelf.ShelfIndex",
+            "long",
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.StatsViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function2"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.media.StatsSummary",
+            "dev.steamshelf.shelf.ShelfStats",
+            "dev.steamshelf.server.views.PageChrome",
+            "java.util.List",
+            "long"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.server.views.shelf.TitleViewsKt",
+          "interfaces": [
+            "kotlin.jvm.functions.Function2"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String",
+            "dev.steamshelf.media.Work",
+            "dev.steamshelf.shelf.ShelfItem",
+            "dev.steamshelf.media.Entry",
+            "dev.steamshelf.media.Pick",
+            "dev.steamshelf.media.View",
+            "dev.steamshelf.server.views.PageChrome",
+            "dev.steamshelf.server.views.TrackingDraft",
+            "long",
+            "dev.steamshelf.media.Filters",
+            "boolean"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.GamePack",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.shelf.GamePack"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.ShelfFilter",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.ShelfList",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.shelf.ShelfList"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.ShelfQuery",
+          "interfaces": [
+            "java.util.Comparator"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "kotlin.jvm.functions.Function1",
+            "boolean"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.ShelfQuery",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.ShelfSort",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.ShelfSortField",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.TimeBucket",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.TonightPlanner",
+          "interfaces": [
+            "kotlin.jvm.functions.Function1"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "long",
+            "int"
+          ]
+        },
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "dev.steamshelf.shelf.ShelfFilter"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.TonightTime",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.TonightWhat",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.shelf.TonightWhere",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
         }
       ]
     },
@@ -10838,6 +11623,24 @@
     {
       "type": {
         "lambda": {
+          "declaringClass": "okio.internal.ResourceFileSystem",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "okio.internal.ResourceFileSystem"
+          ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
           "declaringClass": "org.fusesource.jansi.Ansi",
           "interfaces": [
             "java.util.concurrent.Callable"
@@ -11219,31 +12022,10 @@
       "glob": "manifest.webmanifest"
     },
     {
-      "glob": "org/fusesource/jansi/internal/native/Linux/arm64/libjansi.so"
+      "glob": "org/fusesource/jansi/internal/native/Linux/x86_64/libjansi.so"
     },
     {
       "glob": "org/fusesource/jansi/jansi.properties"
-    },
-    {
-      "glob": "static/app.css"
-    },
-    {
-      "glob": "static/app.js"
-    },
-    {
-      "glob": "static/htmx.min.js"
-    },
-    {
-      "glob": "static/icon-192.png"
-    },
-    {
-      "glob": "static/icon-512.png"
-    },
-    {
-      "glob": "static/icon.svg"
-    },
-    {
-      "glob": "static/tmdb.svg"
     },
     {
       "glob": "steamshelf-build.properties"
@@ -11255,6 +12037,12 @@
     {
       "module": "java.base",
       "glob": "jdk/internal/icu/impl/data/icudt76b/nfkc.nrm"
+    },
+    {
+      "glob": "static/**"
+    },
+    {
+      "glob": "org/fusesource/jansi/internal/native/Linux/arm64/libjansi.so"
     }
   ]
 }

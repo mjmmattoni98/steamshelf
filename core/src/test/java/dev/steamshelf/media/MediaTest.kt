@@ -470,7 +470,12 @@ class MediaTest {
             "Historia" to "history|historical|historico", "Crimen" to "crime|crimen|noir",
             "Supervivencia" to "survival|supervivencia", "Estrategia" to "strategy|estrategia",
             "Espacio" to "space|espacio|interstellar", "Música" to "music|musica",
-        ).mapValues { Regex("\\b(${it.value})") }
+        ).mapValues { Regex(it.value) }
+        // A term starts a word when the code point before it is not a letter, digit or '_'. Spelled out instead of
+        // \b, whose meaning differs between JDK 17, JDK 19+ (ASCII-only, so GraalVM 25) and Android.
+        fun startsWord(text: String, at: Int) =
+            at == 0 || text.codePointBefore(at).let { it != '_'.code && !Character.isLetterOrDigit(it) }
+        fun Regex.matchesWordIn(text: String) = (0 until text.length).any { startsWord(text, it) && matchesAt(text, it) }
 
         val samples = listOf(
             "",
@@ -488,7 +493,7 @@ class MediaTest {
             "plain ordinary everyday words without matching terms",
         )
         for (sample in samples) {
-            val expected = refThemes.filterValues { it.containsMatchIn(sample) }.keys
+            val expected = refThemes.filterValues { it.matchesWordIn(sample) }.keys
             assertEquals("topics mismatch for '$sample'", expected, topics(sample))
         }
 
