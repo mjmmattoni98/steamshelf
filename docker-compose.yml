@@ -1,12 +1,12 @@
 # SteamShelf web app. On the Raspberry Pi, from a clone of this repository:
 #
-#   docker compose up -d --build        # build and start (a few minutes the first time)
-#   ./deploy/tailscale-serve.sh         # once: publish it on your tailnet with HTTPS
+#   docker compose pull && docker compose up -d   # download the image CI built and start it
+#   ./deploy/tailscale-serve.sh                   # once: publish it on your tailnet with HTTPS
 #
-# Updates: git pull && docker compose up -d --build
+# Updates: git pull && docker compose pull && docker compose up -d
 #
-# The image is a GraalVM native executable (the first build takes 10-20 minutes on a Pi 5). Put
-# STEAMSHELF_BUILD_TARGET=jvm in a .env file to build the JVM image instead.
+# To run local changes, build here instead: docker compose up -d --build. The image is a GraalVM native
+# executable, so that takes 10-20 minutes on a Pi 5; STEAMSHELF_BUILD_TARGET=jvm in a .env file builds the JVM one.
 services:
   steamshelf:
     build:
@@ -14,7 +14,8 @@ services:
       target: ${STEAMSHELF_BUILD_TARGET:-native}
       args:
         VERSION: ${STEAMSHELF_VERSION:-dev}
-    image: steamshelf-server
+    # Each commit on main is also tagged with its full hash: set STEAMSHELF_IMAGE_TAG in .env to go back to one.
+    image: ghcr.io/mjmmattoni98/steamshelf-server:${STEAMSHELF_IMAGE_TAG:-latest}
     container_name: steamshelf
     restart: unless-stopped
     ports:

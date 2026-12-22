@@ -22,7 +22,7 @@ if ! command -v tailscale >/dev/null; then
   exit 1
 fi
 if ! curl -fsS "${target}/health" >/dev/null 2>&1; then
-  echo "SteamShelf isn't answering on ${target}. Start it first: docker compose up -d --build" >&2
+  echo "SteamShelf isn't answering on ${target}. Start it first: docker compose up -d" >&2
   exit 1
 fi
 

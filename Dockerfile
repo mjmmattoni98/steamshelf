@@ -4,7 +4,8 @@
 #
 # The default image is a GraalVM native executable: it starts instantly and needs a fraction of the JVM's
 # memory. `docker build --target jvm .` builds the plain JVM image instead, e.g. to rule out a native-image
-# problem. The reflection and resource metadata native-image needs lives in
+# problem. CI builds and publishes this image for every commit on main (see .github/workflows/ci.yml), so the Pi
+# only has to pull it. The reflection and resource metadata native-image needs lives in
 # server/src/main/resources/META-INF/native-image; regenerate it with tools/native-image-metadata.sh after
 # changing what the server serializes or loads by name.
 
@@ -55,7 +56,8 @@ ENV STEAMSHELF_DATA_DIR=/data \
     STEAMSHELF_PORT=8080
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=1m --timeout=5s --start-period=30s CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+# Starting a process in the container costs far more than the check itself, so it runs rarely once the server is up.
+HEALTHCHECK --interval=5m --timeout=5s --start-period=30s --start-interval=5s CMD curl -fsS http://127.0.0.1:8080/health || exit 1
 
 FROM eclipse-temurin:21-jre-noble AS jvm
 RUN groupadd --system --gid 10001 steamshelf \
@@ -69,7 +71,7 @@ ENV STEAMSHELF_DATA_DIR=/data \
 USER steamshelf
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=1m --timeout=5s --start-period=30s CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+HEALTHCHECK --interval=5m --timeout=5s --start-period=30s --start-interval=5s CMD curl -fsS http://127.0.0.1:8080/health || exit 1
 ENTRYPOINT ["/opt/steamshelf/bin/steamshelf-server"]
 
 FROM base AS native

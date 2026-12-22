@@ -160,15 +160,16 @@ share media progress, ratings, lists, imported platforms, game statuses and HowL
 
 When connecting an existing Android setup for the same Steam account, local game statuses and manual
 HowLongToBeat matches are merged into the server without overwriting changes already saved on the server.
-While offline, the Android app shows the last downloaded library; editing requires a connection to the server.
+The app downloads the full library only when something in it changed since the last time.
+While offline, it shows the last downloaded library; editing requires a connection to the server.
 Revoking the token or signing out on the server immediately invalidates mobile access.
 
 **On the Raspberry Pi** (any 64-bit Raspberry Pi OS, or any Linux machine with Docker and Tailscale):
 
 ```sh
 git clone <this repository> steamshelf && cd steamshelf
-docker compose up -d --build     # builds the server image on the Pi (a few minutes the first time)
-./deploy/tailscale-serve.sh      # once: publishes it on your tailnet with HTTPS
+docker compose pull && docker compose up -d   # downloads the server image and starts it
+./deploy/tailscale-serve.sh                   # once: publishes it on your tailnet with HTTPS
 ```
 
 The script prints the address, e.g. `https://raspberrypi.your-tailnet.ts.net`. It uses port 443 when
@@ -178,11 +179,14 @@ otherwise. Open it on any device in your tailnet, **Sign in through Steam**, the
 HTTPS through `tailscale serve` needs **MagicDNS** and **HTTPS certificates** turned on in the Tailscale
 admin console (DNS page); `tailscale serve` prints a link to do that if they're off.
 
-- **Updating:** `git pull && docker compose up -d --build`. Your data is in the `steamshelf-data` volume and
-  survives rebuilds (`docker compose down -v` deletes it).
+- **Updating:** `git pull && docker compose pull && docker compose up -d`. CI publishes the image a few minutes
+  after each commit on `main`. Your data is in the `steamshelf-data` volume and survives updates
+  (`docker compose down -v` deletes it). To go back to an earlier commit, put its full hash in `.env` as
+  `STEAMSHELF_IMAGE_TAG=<hash>` and run the last two commands again.
 - **Logs:** `docker compose logs -f`.
 - **Native image:** the server runs as a GraalVM native executable, which starts instantly and uses a fraction
-  of the JVM's memory. Building it takes 10-20 minutes and about 3 GB of memory on a Raspberry Pi 5. If
+  of the JVM's memory. To run your own changes, build it with `docker compose up -d --build`; that takes 10-20
+  minutes and about 3 GB of memory on a Raspberry Pi 5. If
   something works in `./gradlew :server:runDev` but fails in the container, put `STEAMSHELF_BUILD_TARGET=jvm`
   in `.env` and run `docker compose up -d --build` to switch to the JVM image, then run
   `./tools/native-image-metadata.sh`, which regenerates the reflection metadata the native image needs
@@ -251,7 +255,8 @@ or set `STEAMSHELF_KEYSTORE`, `STEAMSHELF_KEYSTORE_PASSWORD`, `STEAMSHELF_KEY_AL
 `ORG_GRADLE_PROJECT_versionName` in CI).
 
 **CI.** `.github/workflows/ci.yml` runs the unit tests and lint, builds the debug APK, and builds and
-smoke-tests the web server's Docker image on every push and pull request. That includes opening the signed-in
+smoke-tests the web server's Docker image for x86-64 and 64-bit ARM on every push and pull request. On `main`, the
+tested images are published to `ghcr.io/mjmmattoni98/steamshelf-server`. That includes opening the signed-in
 pages in Spanish and English on sample data; run it yourself with `./tools/smoke-test-image.sh` after
 `docker build -t steamshelf-server .`. `.github/workflows/live-api.yml` runs the live API tests every Monday (and on demand from the
 Actions tab), as an early warning when HowLongToBeat, ProtonDB or Steam change something.

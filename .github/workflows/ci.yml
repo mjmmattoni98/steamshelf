@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  IMAGE: ghcr.io/mjmmattoni98/steamshelf-server
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -51,14 +54,23 @@ jobs:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
-  # The web server's image, built the way the Raspberry Pi builds it (without the Android SDK).
+  # The web server's image, for the Raspberry Pi (arm64) and other Linux machines (amd64), each built natively.
   docker:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
 
-      # Only for the last step's sample data; the image builds with its own JDK.
+      # Only for the smoke test's sample data; the image builds with its own JDK.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -79,3 +91,26 @@ jobs:
       # even though the same code passes its tests on the JVM.
       - name: Signed-in pages in Spanish and English
         run: ./tools/smoke-test-image.sh steamshelf-server
+
+      # Pushes the image that was just tested. Nobody gets it until the publish job points "latest" at it.
+      - name: Upload the tested image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag steamshelf-server "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
+          docker push "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
+
+  # Once every test has passed, on both architectures: what `docker compose pull` downloads.
+  publish:
+    needs: [build, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - name: Publish the server image
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" \
+            "$IMAGE:${{ github.sha }}-amd64" "$IMAGE:${{ github.sha }}-arm64"
