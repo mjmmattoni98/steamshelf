@@ -307,4 +307,18 @@ class ShelfRoutesTest {
         assertEquals(1, Regex("""name="status" value="playing"|value="playing"""").findAll(game).count())
         assertTrue(game.contains("hx-select-oob=\"#title-cover,#title-head,#game-summary\""))
     }
+
+    @Test
+    fun `stats name the months in the reader's language`() = app {
+        val web = browser()
+        web.setUpOwner()
+        val shelf = container.repository.shelf.value
+        val dune = shelf.entries.getValue("ol-OL893414W")
+        container.repository.changeShelf(Change(Operation.SAVE, dune.work.key, dune.copy(rating = 9.0), revision = shelf.revision))
+        val es = web.get("/stats") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
+        val en = web.get("/stats") { header(HttpHeaders.AcceptLanguage, "en") }.bodyAsText()
+        fun label(html: String) = Regex("""class="s-col-label">([^<]+)<""").find(html)!!.groupValues[1]
+        assertTrue(label(es) in setOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"))
+        assertTrue(label(en) in setOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"))
+    }
 }
