@@ -251,7 +251,9 @@ or set `STEAMSHELF_KEYSTORE`, `STEAMSHELF_KEYSTORE_PASSWORD`, `STEAMSHELF_KEY_AL
 `ORG_GRADLE_PROJECT_versionName` in CI).
 
 **CI.** `.github/workflows/ci.yml` runs the unit tests and lint, builds the debug APK, and builds and
-smoke-tests the web server's Docker image on every push and pull request. `.github/workflows/live-api.yml` runs the live API tests every Monday (and on demand from the
+smoke-tests the web server's Docker image on every push and pull request. That includes opening the signed-in
+pages in Spanish and English on sample data; run it yourself with `./tools/smoke-test-image.sh` after
+`docker build -t steamshelf-server .`. `.github/workflows/live-api.yml` runs the live API tests every Monday (and on demand from the
 Actions tab), as an early warning when HowLongToBeat, ProtonDB or Steam change something.
 
 ## How it works

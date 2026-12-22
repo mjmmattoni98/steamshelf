@@ -58,6 +58,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Only for the last step's sample data; the image builds with its own JDK.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
       - name: Build the server image
         run: docker build --build-arg VERSION=${{ github.sha }} -t steamshelf-server .
 
@@ -67,3 +74,8 @@ jobs:
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health && break; sleep 1; done
           curl -fsS http://127.0.0.1:8080/login | grep -q "Sign in through Steam"
           docker logs steamshelf
+
+      # The login page has no numbers or dates. These pages do, and the native image can lack what they need
+      # even though the same code passes its tests on the JVM.
+      - name: Signed-in pages in Spanish and English
+        run: ./tools/smoke-test-image.sh steamshelf-server

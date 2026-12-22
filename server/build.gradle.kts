@@ -87,3 +87,11 @@ tasks.register<JavaExec>("runDev") {
     mainClass = "dev.steamshelf.server.DevServerKt"
     args(layout.buildDirectory.dir("dev-data").get().asFile.absolutePath)
 }
+
+// A signed-in data folder and its session cookie, for tools/smoke-test-image.sh (see SmokeFixture.kt).
+tasks.register<JavaExec>("smokeFixture") {
+    group = "verification"
+    description = "Writes sample data and a session cookie to the empty folder given with --args."
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "dev.steamshelf.server.SmokeFixtureKt"
+}
