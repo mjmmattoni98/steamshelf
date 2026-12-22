@@ -98,7 +98,13 @@ jobs:
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker tag steamshelf-server "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
-          docker push "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
+          # GitHub's registry now and then answers "unknown blob". Trying again sends only what's missing.
+          for attempt in 1 2 3 4 5; do
+            docker push "$IMAGE:${{ github.sha }}-${{ matrix.arch }}" && exit 0
+            echo "Upload failed (attempt $attempt)"
+            sleep $((attempt * 10))
+          done
+          exit 1
 
   # Once every test has passed, on both architectures: what `docker compose pull` downloads.
   publish:
