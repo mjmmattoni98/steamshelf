@@ -1736,6 +1736,17 @@ class ServerTest {
         assertTrue(bookB.key in fullShelf.entries && bookC.key in fullShelf.entries)
     }
 
+    /** DataStore refuses a file another store still holds, and lets go of it only once its last coroutine has ended. */
+    @Test
+    fun `a closed ServerContainer has let go of its files`() {
+        val dir = tmp.newFolder("reopen")
+        repeat(200) { round ->
+            ServerContainer(ServerConfig(dataDir = dir, allowHttp = true)).use { c ->
+                runBlocking { c.serverSettings.saveShelfView("round=$round") }
+            }
+        }
+    }
+
     @Test
     fun `closing ServerContainer flushes pending debounced library prefs to disk`() {
         val dir = tmp.newFolder("prefs-flush")

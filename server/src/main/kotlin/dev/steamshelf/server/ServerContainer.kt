@@ -13,6 +13,7 @@ import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.LibraryPrefs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,10 +22,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
 import okhttp3.Dispatcher
@@ -165,21 +168,41 @@ class ServerContainer(
         }
     }
 
-    /** Writes pending cache changes and stops background work. */
+    /** Writes pending cache changes, stops background work and lets go of the files, so they can be opened again. */
     override fun close() {
         pendingPrefsJob?.cancel()
         runBlocking {
             flushLibraryPrefs()
             repository.flush()
+            // The stores go last: until then, work that is still stopping may use them.
+            val stopped = withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
+                scope.cancelAndAwait()
+                ioScope.cancelAndAwait()
+            }
+            if (stopped == null) log.warn("Background work was still running {} ms after closing", CLOSE_TIMEOUT_MS)
         }
-        scope.cancel()
+        // Does nothing unless the wait above ran out of time.
         ioScope.cancel()
+    }
+
+    /**
+     * Like cancelling and joining the scope's job, but also waits for its completion handlers, which is where DataStore
+     * lets go of its file. They run in the order they were added, so this one, added now, comes after DataStore's.
+     */
+    private suspend fun CoroutineScope.cancelAndAwait() {
+        val done = CompletableDeferred<Unit>()
+        coroutineContext.job.invokeOnCompletion { done.complete(Unit) }
+        cancel()
+        done.await()
     }
 
     companion object {
         private val log = LoggerFactory.getLogger(ServerContainer::class.java)
         const val AUTO_SYNC_CHECK_MS = 10 * 60 * 1000L
         private const val PREFS_SAVE_DEBOUNCE_MS = 1_000L
+
+        /** Short enough that `docker stop`, which kills the server after 10 seconds, never has to. */
+        private const val CLOSE_TIMEOUT_MS = 2_000L
     }
 }
 
