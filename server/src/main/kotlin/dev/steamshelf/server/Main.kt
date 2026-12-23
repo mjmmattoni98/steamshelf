@@ -24,6 +24,7 @@ fun main() {
         },
     )
     container.startAutoSync()
+    container.startCatalogUpdates()
     log.info("OmniShelf {} listening on {}:{}, data in {}", BuildInfo.version, config.host, config.port, config.dataDir.absolutePath)
     server.start(wait = true)
 }

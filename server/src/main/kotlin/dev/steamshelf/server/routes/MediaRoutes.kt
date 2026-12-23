@@ -1,5 +1,6 @@
 package dev.steamshelf.server.routes
 
+import dev.steamshelf.server.views.shelf.postedDate
 import dev.steamshelf.server.views.shelf.ShelfPaths
 import dev.steamshelf.server.views.shelf.Tx
 import dev.steamshelf.server.views.shelf.lateDescription
@@ -203,8 +204,17 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                 } else requireNotNull(c.media.resolve(rawKey)) { "Search result expired. Search for the title again." }
                 tracking(work, p.choice<Stage>("stage") ?: Stage.PENDING, p["progress"].orEmpty(),
                     p["season"].orEmpty(), p["rating"].orEmpty(), p["notes"].orEmpty(), p["percent"] == "1")
-                    // The form has no hidden field: keep whatever the library says.
-                    .let { saved -> c.repository.shelf.value.entries[saved.work.key]?.let { saved.copy(hidden = it.hidden) } ?: saved }
+                    .let { saved ->
+                        val before = c.repository.shelf.value.entries[saved.work.key]
+                        // A page opened before there were dates doesn't send them.
+                        val dated = if (p["finished"] == null) saved.copy(started = before?.started, finished = before?.finished) else saved.copy(
+                            // The film form has no start.
+                            started = if (p["started"] == null) before?.started else postedDate(p["started"], before?.started),
+                            finished = postedDate(p["finished"], before?.finished))
+                        // The form has no hidden field, earlier times or length: keep whatever the library says.
+                        if (before == null) dated else dated.copy(hidden = before.hidden, runs = before.runs,
+                            work = if (before.work.ownLength) dated.work.withLengthOf(before.work) else dated.work)
+                    }
             } else null
             val change = Change(op, entry?.work?.key ?: rawKey, entry, p["list"].orEmpty(),
                 p["name"].orEmpty(), requireNotNull(p["revision"]?.toLongOrNull()) { "Missing shelf revision." })
@@ -237,6 +247,8 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                         rating = p["rating"].orEmpty(),
                         notes = p["notes"].orEmpty(),
                         percent = p["percent"] == "1",
+                        started = p["started"].orEmpty(),
+                        finished = p["finished"].orEmpty(),
                     )
                     return@post call.respondHtmlPage(HttpStatusCode.UnprocessableEntity) {
                         shelfTitlePage(view, layout, c.clock(), draft = draft, formError = e.message ?: "Check your input and try again.")

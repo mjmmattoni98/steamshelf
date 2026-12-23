@@ -64,6 +64,22 @@ recommendations and local models. Existing installs keep the Android package and
 - Everything is cached on the device; ratings and times refresh in the background. Steam store text and
   tag names follow the device language (English where Steam has no translation).
 
+## Your history
+
+- **One-tap logging**: Home's cards log the next episodes, the pages read or a finished title, with Undo.
+- **Diary** (in Stats): what you finished and when, with rewatches, rereads and replays, and a review of each year.
+  Dates are filled in when a status changes and can be corrected on each title's page. Titles finished before this
+  existed get their date from the activity history when it has one.
+- **Episodes**: the server looks up season lengths and air dates of the series and anime you save. Home shows what is
+  coming up, and a show still on air stays in progress when you catch up with it.
+- **Sagas**: after you finish a volume, Home suggests the next one.
+- **Notes and dates for games**, and Library search also finds text in your notes.
+- **Saved views**: keep any combination of Library filters under a name, on the web and Android.
+- **Import** Goodreads (`.csv`), Letterboxd (`.zip`) and MyAnimeList (`.xml` or `.xml.gz`) exports from **Settings →
+  Backup and import**. Titles are looked up first, and nothing is saved until you check the result.
+- **Backup**: download or restore everything you have made, without keys or tokens, or export it as a spreadsheet.
+  Signing out deletes the library, so download a backup first.
+
 ## Setup
 
 1. Install the APK (see below) and open the app.
@@ -161,7 +177,9 @@ share media progress, ratings, lists, imported platforms, game statuses and HowL
 When connecting an existing Android setup for the same Steam account, local game statuses and manual
 HowLongToBeat matches are merged into the server without overwriting changes already saved on the server.
 The app downloads the full library only when something in it changed since the last time.
-While offline, it shows the last downloaded library; editing requires a connection to the server.
+While offline, it shows the last downloaded library and keeps your edits to titles, lists, game statuses and
+ratings, which it sends when the server is back. If a title changed on both sides, Home asks which version to keep.
+Changing a HowLongToBeat or Steam match still needs the server.
 Revoking the token or signing out on the server immediately invalidates mobile access.
 
 **On the Raspberry Pi** (any 64-bit Raspberry Pi OS, or any Linux machine with Docker and Tailscale):

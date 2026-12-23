@@ -75,7 +75,7 @@ import dev.steamshelf.ui.common.openUrl
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrations: () -> Unit) {
+fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrations: () -> Unit, data: @Composable () -> Unit = {}) {
     val account by viewModel.account.collectAsStateWithLifecycle()
     val serverConnection by viewModel.serverConnection.collectAsStateWithLifecycle()
     val serverBusy by viewModel.serverBusy.collectAsStateWithLifecycle()
@@ -332,6 +332,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrati
                     )
                 }
             }
+
+            data()
 
             SectionCard(stringResource(R.string.settings_appearance)) {
                 Text(

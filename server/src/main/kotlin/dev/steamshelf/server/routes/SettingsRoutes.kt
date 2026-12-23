@@ -120,6 +120,8 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
             newApiToken = newApiToken,
             familyCount = repository.familyGameCount.first(),
             familyError = familyError,
+            pagesPerHour = repository.shelf.value.pagesPerHour,
+            importing = container.importer.job.value?.phase?.let { it != dev.steamshelf.media.ImportPhase.DONE } == true,
         )
         val chromeValue = call.chrome()
         val failed = keyError != null || familyError != null
@@ -258,6 +260,7 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     }
 
     post("/settings/sign-out") {
+        container.importer.discard()
         repository.clearAll()
         settings.clearAccount()
         container.integrations.clear()

@@ -1,5 +1,16 @@
 package dev.steamshelf.ui
 
+import dev.steamshelf.ui.settings.HistoryImportViewModel
+import dev.steamshelf.ui.settings.HistoryImportScreen
+import dev.steamshelf.ui.settings.DataViewModel
+import dev.steamshelf.ui.settings.DataSections
+import dev.steamshelf.ui.shelf.pendingSection
+import dev.steamshelf.ui.shelf.homeSections
+import dev.steamshelf.ui.shelf.HomeViewModel
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -88,6 +99,7 @@ import kotlin.reflect.KClass
 @Serializable object StatsRoute
 @Serializable object SettingsRoute
 @Serializable object IntegrationRoute
+@Serializable object ImportRoute
 
 private enum class Tab(val route: Any, val routeClass: KClass<*>, val icon: ImageVector, @param:StringRes val label: Int) {
     HOME(HomeRoute, HomeRoute::class, Icons.Default.Home, R.string.nav_home),
@@ -194,6 +206,24 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                 val tonightVm = viewModel { TonightViewModel(container.shelfSource, createSavedStateHandle()) }
                 val tonight by tonightVm.tonight.collectAsStateWithLifecycle()
                 val tonightState by tonightVm.state.collectAsStateWithLifecycle()
+                val homeVm = viewModel { HomeViewModel(container) }
+                val home by homeVm.state.collectAsStateWithLifecycle()
+                val pending by homeVm.pending.collectAsStateWithLifecycle()
+                val message by homeVm.message.collectAsStateWithLifecycle()
+                val snackbar = remember { SnackbarHostState() }
+                val res = LocalResources.current
+                LaunchedEffect(message?.id) {
+                    val shown = message ?: return@LaunchedEffect
+                    snackbar.currentSnackbarData?.dismiss()
+                    val result = snackbar.showSnackbar(
+                        shown.text.resolve(res),
+                        actionLabel = if (shown.undo != null) res.getString(R.string.undo) else null,
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) homeVm.undo(shown)
+                    homeVm.messageShown(shown.id)
+                }
                 MediaScreen(
                     vm = vm,
                     onBack = {},
@@ -211,13 +241,26 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                             Icon(Icons.Default.BarChart, contentDescription = stringResource(R.string.nav_stats))
                         }
                     },
+                    snackbar = snackbar,
+                    lanes = {
+                        homeSections(
+                            home,
+                            onOpenTitle = nav::openTitle,
+                            onFind = { vm.show(Browse(Section.SEARCH, it.work.title, it.work.kind)) },
+                            onSaveNext = homeVm::saveNext,
+                            onDismissNext = homeVm::dismissNext,
+                            onMoreGames = { nav.navigate(RecommendationsRoute) },
+                        )
+                    },
                     header = {
+                        pendingSection(pending, homeVm::sendPending, homeVm::resolve)
                         tonightSection(
                             tonight = tonight,
                             state = tonightState,
                             onChange = tonightVm::set,
                             onOpenTitle = nav::openTitle,
                             onOpenInLibrary = { openLibrary { show(tonightVm.libraryFilter()) } },
+                            onLog = homeVm::log,
                         )
                     },
                 )
@@ -273,6 +316,7 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                             index = index,
                             locale = deviceMediaLocale(),
                             onOpenTitle = { nav.openTitle(view.openKey(it)) },
+                            onOpenKey = nav::openTitle,
                             onOpenKind = { kind -> openLibrary { show(ShelfFilter(kinds = setOf(kind))) } },
                             onOpenTheme = { vm.show(Browse(Section.SEARCH, it, topic = true)) },
                         )
@@ -326,8 +370,16 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     },
                 )
             }
+            composable<ImportRoute> {
+                HistoryImportScreen(
+                    vm = viewModel { HistoryImportViewModel(container) },
+                    onBack = { nav.popBackStack() },
+                    onLibrary = { openLibrary { show(ShelfFilter()) } },
+                )
+            }
             composable<SettingsRoute> {
                 SettingsScreen(
+                    data = { DataSections(viewModel { DataViewModel(container) }, onImport = { nav.navigate(ImportRoute) }) },
                     onIntegrations = { nav.navigate(IntegrationRoute) },
                     viewModel = viewModel { SettingsViewModel(container.settings, container.repository, container.steamApi) },
                     onBack = { nav.popBackStack() },

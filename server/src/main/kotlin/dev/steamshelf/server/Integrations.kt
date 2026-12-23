@@ -112,6 +112,9 @@ class Integrations(
 
     override suspend fun lookup(input: Lookup) = current.lookup(input)
     override fun needsFetch(work: Work) = current.needsFetch(work)
+    override suspend fun length(work: Work) = current.length(work)
+    override suspend fun saga(work: Work) = current.saga(work)
+    override suspend fun match(rows: List<HistoryRow>) = current.match(rows)
 
     private fun state() = IntegrationState(saved.revision, saved.keys.keys, environment, saved.summaries,
         base.aiUrl.isNotBlank() && base.aiModel.isNotBlank(), unreadable)

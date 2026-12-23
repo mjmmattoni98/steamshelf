@@ -1,5 +1,10 @@
 package dev.steamshelf.ui.shelf
 
+import kotlinx.coroutines.flow.map
+import dev.steamshelf.shelf.savedView
+import dev.steamshelf.shelf.open
+import dev.steamshelf.shelf.ViewState
+import dev.steamshelf.media.SavedView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.steamshelf.R
@@ -156,6 +161,26 @@ class ShelfViewModel(
                 }
             }
         }
+    }
+
+    // ---- Saved views ----
+
+    val views: StateFlow<List<SavedView>> = repository.shelf.map { it.views }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun openView(view: SavedView) {
+        val state = view.open() ?: return
+        _query.value = state.query
+        _prefs.update { it?.copy(filter = state.filter, sort = state.sort) }
+    }
+
+    fun saveView(name: String) = mutate {
+        val prefs = _prefs.value ?: return@mutate
+        repository.changeShelf(Change(Operation.VIEW, view = savedView(name, ViewState(prefs.filter, prefs.sort, _query.value.trim())),
+            revision = repository.shelf.value.revision))
+    }
+
+    fun deleteView(view: SavedView) = mutate {
+        repository.changeShelf(Change(Operation.VIEW_DELETE, list = view.id, revision = repository.shelf.value.revision))
     }
 
     // ---- Opening the Library from elsewhere ----

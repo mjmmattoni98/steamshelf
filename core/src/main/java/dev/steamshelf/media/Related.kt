@@ -101,6 +101,24 @@ internal suspend fun Sources.related(work: Work, preferred: String): Results {
     return Results(related = groups, warnings = found.warnings.distinct())
 }
 
+/** The first of [work]'s sagas its catalog can open, with the work itself among its titles. */
+internal suspend fun Sources.closestSaga(work: Work, language: String): Related? {
+    val saga = when {
+        work.kind == Kind.ANIME -> animeSaga(work)
+        work.kind == Kind.BOOK -> sagasOf(work).take(2).firstNotNullOfOrNull { bookSaga(it, emptyList(), language, work.key) }
+        work.kind == Kind.GAME -> sagasOf(work).take(2).firstNotNullOfOrNull { gameSaga(it, language) }
+        work.key.startsWith("tmdb") && config.tmdb.isBlank() -> null
+        work.key.startsWith("tmdbmovie-") -> tmdbGet("movie/${work.key.substringAfter('-')}").obj("belongs_to_collection").num("id")
+            ?.let { collection(it, language) }
+        work.kind == Kind.MOVIE -> filmPage(work).first?.let { id -> sagasOf(work, id).take(2).firstNotNullOfOrNull { filmSaga(it, language, tmdb = false) } }
+        else -> sagasOf(work).take(2).firstNotNullOfOrNull { showSaga(it, language, tmdb = work.key.startsWith("tmdbtv-")) }
+    } ?: return null
+    // The store's key for a game that is in the library under its own.
+    val own = "steam-${work.steamId}"
+    return saga.copy(works = saga.works.map { if (work.steamId != null && it.key == own) work else it },
+        positions = saga.positions.mapKeys { (key, _) -> if (key == own) work.key else key })
+}
+
 /** A game series and the franchise around it often share a name; readers see one saga. */
 private fun List<Related>.joinSameSagas(): List<Related> {
     val (sagas, others) = partition { it.relation == Relation.SAGA }
@@ -319,7 +337,7 @@ private suspend fun Sources.tmdbShows(ids: List<String>, language: String): List
  * Film articles as the search returns them: the Spanish page's key when there is one, so a title keeps its record
  * whatever the language. English pages supply the artwork, which Spanish Wikipedia seldom hosts.
  */
-private suspend fun Sources.filmWorks(films: List<Pages>, language: String): Map<String, Work> = coroutineScope {
+internal suspend fun Sources.filmWorks(films: List<Pages>, language: String): Map<String, Work> = coroutineScope {
     fun load(code: String, titles: List<String>) = titles.distinct().chunked(20).map { async { articlesNamed(code, it) } }
     val spanish = load("es", films.mapNotNull { it.spanish })
     val english = load("en", films.mapNotNull { it.english })
@@ -348,16 +366,21 @@ private suspend fun Sources.filmSaga(saga: Saga, language: String, tmdb: Boolean
     return saga(saga.name(language), members.mapNotNull { member -> works[member.entity]?.let { it to member.position } })
 }
 
-private suspend fun Sources.relatedFilms(work: Work, language: String): Results {
+/** The Wikidata entity and the English title of a film saved from Wikipedia. */
+private suspend fun Sources.filmPage(work: Work): Pair<String?, String?> {
     val wiki = if (work.key.startsWith("wikien-")) "en" else "es"
+    val data = request("https://$wiki.wikipedia.org/w/api.php", "action" to "query", "pageids" to work.key.substringAfter('-'),
+        "prop" to "pageprops|langlinks", "ppprop" to "wikibase_item", "lllang" to "en", "format" to "json", "formatversion" to 2)
+        .obj().obj("query").rows("pages").firstOrNull() ?: JsonObject(emptyMap())
+    return data.obj("pageprops").str("wikibase_item")?.takeIf { it.matches(Regex("Q[0-9]+")) } to
+        if (wiki == "en") data.str("title") else data.rows("langlinks").firstOrNull()?.str("title")
+}
+
+private suspend fun Sources.relatedFilms(work: Work, language: String): Results {
     var entity: String? = null
     var english: String? = null
     val page = attempt("Wikipedia") {
-        val data = request("https://$wiki.wikipedia.org/w/api.php", "action" to "query", "pageids" to work.key.substringAfter('-'),
-            "prop" to "pageprops|langlinks", "ppprop" to "wikibase_item", "lllang" to "en", "format" to "json", "formatversion" to 2)
-            .obj().obj("query").rows("pages").firstOrNull() ?: JsonObject(emptyMap())
-        entity = data.obj("pageprops").str("wikibase_item")?.takeIf { it.matches(Regex("Q[0-9]+")) }
-        english = if (wiki == "en") data.str("title") else data.rows("langlinks").firstOrNull()?.str("title")
+        filmPage(work).let { (id, title) -> entity = id; english = title }
         Results()
     }
     val id = entity ?: return page

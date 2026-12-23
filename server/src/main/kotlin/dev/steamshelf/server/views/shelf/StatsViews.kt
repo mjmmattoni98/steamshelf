@@ -26,6 +26,8 @@ import kotlinx.html.section
 import kotlinx.html.span
 import kotlinx.html.strong
 import kotlinx.html.ul
+import dev.steamshelf.shelf.Diary
+import java.time.Year
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
@@ -40,7 +42,8 @@ private fun stageClass(stage: Stage) = when (stage) {
     Stage.DROPPED -> "st-dropped"
 }
 
-fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Activity>, chrome: PageChrome, now: Long) {
+fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Activity>, chrome: PageChrome, now: Long,
+    diary: Diary, year: Year?, allDiary: Boolean, known: Set<String>) {
     shelfPage(Tx(chrome.locale)("Estadísticas", "Stats"), chrome, ShelfNav.STATS, "page-stats") { t ->
         div("s-wrap") {
             h1("s-display") {
@@ -113,6 +116,7 @@ fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Acti
                     }
                 }
             }
+            diarySection(diary, year, allDiary, t)
             div("s-columns") {
                 section("s-box") {
                     h2 { +t("Temas favoritos", "Favorite themes") }
@@ -144,8 +148,8 @@ fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Acti
                         attributes["style"] = "margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px"
                         history.take(12).forEach { event ->
                             li {
-                                strong { +event.title }
-                                span("s-sub") { +" · ${event.summary} · ${Format.relativeTime(event.date, now)}" }
+                                if (event.key in known) a(href = ShelfPaths.title(event.key)) { +event.title } else strong { +event.title }
+                                span("s-sub") { +" · ${event.describe(chrome.locale)} · ${Format.relativeTime(event.date, now)}" }
                             }
                         }
                     }

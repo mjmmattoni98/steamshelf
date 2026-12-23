@@ -1,5 +1,6 @@
 package dev.steamshelf.data.server
 
+import dev.steamshelf.data.Backup
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.net.fetch
@@ -219,6 +220,13 @@ class ServerApi(
         .followSslRedirects(false)
         .build()
 
+    /** For whole libraries going up or down. */
+    private val slow: OkHttpClient = http.newBuilder()
+        .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
     suspend fun integrations(connection: ServerConnection, edit: IntegrationEdit? = null): IntegrationState {
         val request = request(connection, "api/v1/integrations")
         if (edit != null) request.post(json.encodeToString(IntegrationEdit.serializer(), edit).toRequestBody(JSON_MEDIA_TYPE))
@@ -237,7 +245,7 @@ class ServerApi(
         local: Shelf,
         ownedGameKeys: Set<String>,
     ): Shelf {
-        val body = json.encodeToString(Change.serializer(), change).toRequestBody(JSON_MEDIA_TYPE)
+        val body = json.encodeToString(Change.serializer(), change.copy(schema = CHANGE_SCHEMA)).toRequestBody(JSON_MEDIA_TYPE)
         val req = request(connection, "api/v1/media/change")
             .header(MEDIA_DELTA_HEADER, "1")
             .post(body)
@@ -406,6 +414,36 @@ class ServerApi(
             .build()
         return executeJson(request, LibrarySnapshot.serializer(), client = client)
     }
+
+    suspend fun backup(connection: ServerConnection): Backup =
+        executeJson(request(connection, "api/v1/backup").build(), Backup.serializer(), client = slow)
+
+    suspend fun restore(connection: ServerConnection, backup: Backup, replace: Boolean): Boolean {
+        val url = endpoint(connection, "api/v1/backup").newBuilder().addQueryParameter("replace", replace.toString()).build()
+        val body = json.encodeToString(Backup.serializer(), backup).toRequestBody(JSON_MEDIA_TYPE)
+        val result = slow.fetch(authorizedRequest(connection, url).post(body).build())
+        // The server hasn't read the Steam library yet.
+        if (result.code == 503) return false
+        checkStatus(result.code, result.body)
+        return true
+    }
+
+    suspend fun historyImport(connection: ServerConnection): ImportSummary? =
+        executeJson(request(connection, "api/v1/import").build(), ImportStatus.serializer()).job
+
+    suspend fun startImport(connection: ServerConnection, file: ByteArray): ImportSummary? =
+        executeJson(request(connection, "api/v1/import").post(file.toRequestBody(null)).build(), ImportStatus.serializer(), client = slow).job
+
+    suspend fun resumeImport(connection: ServerConnection): ImportSummary? =
+        executeJson(request(connection, "api/v1/import/resume").post(EMPTY_BODY).build(), ImportStatus.serializer()).job
+
+    suspend fun applyImport(connection: ServerConnection, choice: ImportChoice): ImportSummary? {
+        val body = json.encodeToString(ImportChoice.serializer(), choice).toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(request(connection, "api/v1/import/apply").post(body).build(), ImportStatus.serializer(), client = slow).job
+    }
+
+    suspend fun discardImport(connection: ServerConnection): ImportSummary? =
+        executeJson(request(connection, "api/v1/import").delete().build(), ImportStatus.serializer()).job
 
     suspend fun importFamily(connection: ServerConnection, accessToken: String): LibrarySnapshot {
         val body = json.encodeToString(FamilyImportRequest.serializer(), FamilyImportRequest(accessToken))

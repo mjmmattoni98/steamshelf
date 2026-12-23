@@ -52,7 +52,7 @@ expect() {
 
 pages=(/ "/?t=hour&what=read" /library "/library?sort=name&view=list" "/library?category=game&deck=verified" /explore
     /lists /stats /recommendations /games/367520 /games/620 /titles/ol-OL893414W /titles/maze-44933 /settings
-    /settings/integrations)
+    /settings/integrations /settings/import /settings/backup /settings/library.csv "/stats?year=2026")
 fragments=("/?t=half_hour&what=watch" "/library?status=active" "/library/more?sort=name&offset=1" "/media?key=owned-620&opinions=1"
     /titles/ol-OL893414W/related /titles/owned-620/related "/explore/sagas?q=dune")
 
@@ -63,7 +63,7 @@ for language in es en; do
         status=$(request "$language" "$page")
         [ "$status" = 200 ] || { fail "$language $page answered $status"; continue; }
         # These two are only written in English so far.
-        case $page in /settings | /recommendations) continue ;; esac
+        case $page in /settings | /recommendations | /settings/backup | /settings/library.csv) continue ;; esac
         grep -q "<html lang=\"$language\"" "$work/body" || fail "$language $page isn't in that language"
     done
     for fragment in "${fragments[@]}"; do
@@ -75,6 +75,8 @@ done
 # The average rating is 8.5: a decimal comma means Spanish formatting is really there, not a fallback.
 expect es /stats '>8,5<'
 expect en /stats '>8.5<'
+expect es "/stats?year=2026" 'Marzo 2026'
+expect en "/stats?year=2026" 'March 2026'
 
 docker logs "$NAME" >"$work/server.log" 2>&1
 if grep -oE "(UnsupportedFeature|MissingReflectionRegistration|MissingResourceRegistration)Error.*|MissingResourceException.*" \

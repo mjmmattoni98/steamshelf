@@ -1,0 +1,141 @@
+package dev.steamshelf.ui.shelf
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.steamshelf.AppContainer
+import dev.steamshelf.R
+import dev.steamshelf.data.PendingEdit
+import dev.steamshelf.media.Browse
+import dev.steamshelf.media.Change
+import dev.steamshelf.media.Entry
+import dev.steamshelf.media.Operation
+import dev.steamshelf.media.Section
+import dev.steamshelf.media.Shelf
+import dev.steamshelf.media.Stage
+import dev.steamshelf.media.UpNext
+import dev.steamshelf.media.View
+import dev.steamshelf.model.GameRecommendation
+import dev.steamshelf.model.GameRecommender
+import dev.steamshelf.model.PlayStatus
+import dev.steamshelf.model.RecommendationOptions
+import dev.steamshelf.shelf.LogAction
+import dev.steamshelf.shelf.LogStep
+import dev.steamshelf.shelf.ShelfIndex
+import dev.steamshelf.shelf.ShelfItem
+import dev.steamshelf.shelf.Upcoming
+import dev.steamshelf.shelf.logged
+import dev.steamshelf.shelf.upcoming
+import dev.steamshelf.ui.common.UiText
+import dev.steamshelf.ui.media.deviceMediaLocale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** One pick for the owner, from either recommender. [reason] explains a saved title, [game] an owned game. */
+data class ForYou(val item: ShelfItem, val reason: String = "", val game: GameRecommendation? = null)
+
+data class HomeState(
+    val upcoming: List<Upcoming> = emptyList(),
+    val upNext: List<UpNext> = emptyList(),
+    val forYou: List<ForYou> = emptyList(),
+    val index: ShelfIndex = ShelfIndex.EMPTY,
+)
+
+/** Something for the snackbar; [undo] takes the last log back. */
+data class HomeMessage(val id: Long, val text: UiText, val undo: (suspend () -> Unit)? = null)
+
+/** The parts of Home the web has too, and one-tap logging for its cards. */
+class HomeViewModel(private val container: AppContainer) : ViewModel() {
+    private val repository = container.repository
+    private val lock = Mutex()
+    private var nextId = 0L
+
+    private val _message = MutableStateFlow<HomeMessage?>(null)
+    val message: StateFlow<HomeMessage?> = _message.asStateFlow()
+    val pending: StateFlow<List<PendingEdit>> = repository.pendingEdits
+
+    val state: StateFlow<HomeState> = combine(container.shelfSource.index.filterNotNull(), repository.shelf) { index, shelf ->
+        build(index, shelf)
+    }.conflate().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
+
+    private suspend fun build(index: ShelfIndex, shelf: Shelf): HomeState {
+        val view: View = container.media.page(Browse(Section.HOME), cachedOnly = true, locale = deviceMediaLocale())
+        val media = view.groups.lastOrNull()?.picks.orEmpty()
+            .mapNotNull { pick -> index[pick.work.key]?.takeIf { !it.isGame }?.let { ForYou(it, pick.reason) } }.take(8)
+        val games = GameRecommender.recommend(repository.currentItems(), repository.tagNames.value, repository.lists.value, RecommendationOptions(limit = 8))
+            .recommendations.mapNotNull { rec -> index[ShelfItem.ownedKey(rec.item.appId)]?.let { ForYou(it, game = rec) } }
+        val mixed = (0 until maxOf(media.size, games.size)).flatMap { listOfNotNull(media.getOrNull(it), games.getOrNull(it)) }
+        return HomeState(index.upcoming(System.currentTimeMillis()), shelf.upNext, mixed.distinctBy { it.item.key }, index)
+    }
+
+    fun log(item: ShelfItem, step: LogStep) = mutate {
+        val shelf = repository.shelf.value
+        val game = item.game
+        val undo: suspend () -> Unit
+        if (game != null) {
+            val before = game.status
+            when (step.action) {
+                LogAction.FINISH -> repository.setPlayStatus(game.appId, PlayStatus.FINISHED)
+                LogAction.AGAIN -> repository.replayGame(game.appId)
+                else -> return@mutate
+            }
+            undo = { repository.setPlayStatus(game.appId, before) }
+        } else {
+            val before = shelf.entries[item.key] ?: return@mutate
+            save(before.logged(step, System.currentTimeMillis()))
+            undo = { save(before) }
+        }
+        val finished = container.repository.shelf.value.entries[item.key]?.stage == Stage.DONE || game != null
+        show(UiText.Res(if (finished) R.string.log_saved_finished else R.string.log_saved, item.title), undo)
+    }
+
+    private suspend fun save(entry: Entry) =
+        repository.changeShelf(Change(Operation.SAVE, entry.work.key, entry, revision = repository.shelf.value.revision))
+
+    fun undo(message: HomeMessage) = mutate { message.undo?.invoke() }
+
+    fun saveNext(next: UpNext) = mutate {
+        save(Entry(next.work))
+        show(UiText.Res(R.string.log_saved, next.work.title))
+    }
+
+    fun dismissNext(next: UpNext) = mutate {
+        repository.changeShelf(Change(Operation.DISMISS, next.work.key, revision = repository.shelf.value.revision))
+    }
+
+    fun sendPending() = mutate { if (!repository.sendPendingEdits()) show(UiText.Res(R.string.error_network)) }
+
+    fun resolve(edit: PendingEdit, mine: Boolean) = mutate { repository.resolveConflict(edit.id, mine) }
+
+    fun messageShown(id: Long) = _message.update { if (it?.id == id) null else it }
+
+    private fun show(text: UiText, undo: (suspend () -> Unit)? = null) {
+        _message.value = HomeMessage(++nextId, text, undo)
+    }
+
+    private fun mutate(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            lock.withLock {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    show(UiText.Error(e))
+                }
+            }
+        }
+    }
+}

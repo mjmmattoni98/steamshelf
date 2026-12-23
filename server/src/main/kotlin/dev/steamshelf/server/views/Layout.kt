@@ -61,7 +61,7 @@ fun HTML.page(
     activeNav: NavSection = NavSection.OTHER,
     content: MAIN.() -> Unit,
 ) {
-    val localizedPage = bodyClass.contains("page-media") || bodyClass.contains("page-integrations") || bodyClass.contains("page-auth")
+    val localizedPage = bodyClass.contains("page-media") || bodyClass.contains("page-integrations") || bodyClass.contains("page-import") || bodyClass.contains("page-auth")
     val es = localizedPage && chrome.locale == MediaLocale.ES
     lang = if (es) "es" else "en"
     head {

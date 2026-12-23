@@ -215,7 +215,7 @@ object ShelfQuery {
         val list = filter.listId?.let { id -> lists.firstOrNull { it.id == id } }
         val needle = plainText(query)
         return index.items.filter { item ->
-            (needle.isEmpty() || item.searchKey.contains(needle)) && filter.matches(item, list)
+            (needle.isEmpty() || item.matches(needle)) && filter.matches(item, list)
         }
     }
 

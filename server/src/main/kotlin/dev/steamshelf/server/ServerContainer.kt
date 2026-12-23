@@ -105,6 +105,10 @@ class ServerContainer(
     /** The unified library (games and media together) for the direction C pages. */
     val shelf = dev.steamshelf.server.library.ShelfService(repository)
 
+    val undo = dev.steamshelf.server.routes.UndoLog(clock)
+    val importer = HistoryImporter(repository, integrations, CacheStore(libraryDir, json), scope)
+    private val catalogKeeper = CatalogKeeper(repository, integrations, clock)
+
     /** AI answers kept briefly for the page that shows them. */
     val aiResults = AiResults(clock)
 
@@ -168,6 +172,31 @@ class ServerContainer(
         }
     }
 
+    /**
+     * Keeps lengths, episodes and sagas of saved titles current: a moment after a title is saved, and then every so
+     * often. Goes on with an import a restart interrupted.
+     */
+    fun startCatalogUpdates(checkEveryMillis: Long = CATALOG_CHECK_MS): Job = scope.launch {
+        repository.awaitLoaded()
+        importer.restore()
+        while (isActive) {
+            val more = try {
+                catalogKeeper.refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("Catalog update failed", e)
+                false
+            }
+            // A new title, or progress on one, is worth a look at once.
+            val seen = repository.shelf.value
+            if (more) delay(CATALOG_PAUSE_MS)
+            else withTimeoutOrNull(checkEveryMillis) {
+                repository.shelf.first { it.entries.keys != seen.entries.keys || it.history.firstOrNull() != seen.history.firstOrNull() }
+            }
+        }
+    }
+
     /** Writes pending cache changes, stops background work and lets go of the files, so they can be opened again. */
     override fun close() {
         pendingPrefsJob?.cancel()
@@ -199,6 +228,8 @@ class ServerContainer(
     companion object {
         private val log = LoggerFactory.getLogger(ServerContainer::class.java)
         const val AUTO_SYNC_CHECK_MS = 10 * 60 * 1000L
+        const val CATALOG_CHECK_MS = 30 * 60 * 1000L
+        private const val CATALOG_PAUSE_MS = 5_000L
         private const val PREFS_SAVE_DEBOUNCE_MS = 1_000L
 
         /** Short enough that `docker stop`, which kills the server after 10 seconds, never has to. */

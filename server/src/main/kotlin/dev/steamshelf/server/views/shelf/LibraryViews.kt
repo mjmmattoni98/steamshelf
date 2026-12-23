@@ -20,6 +20,8 @@ import dev.steamshelf.server.views.icon
 import dev.steamshelf.server.views.noTextCorrection
 import dev.steamshelf.server.views.renderFragment
 import dev.steamshelf.server.views.searchLandmark
+import dev.steamshelf.media.SavedView
+import dev.steamshelf.shelf.ShelfIndex
 import dev.steamshelf.shelf.ShelfItem
 import dev.steamshelf.shelf.ShelfSortField
 import dev.steamshelf.shelf.TimeBucket
@@ -53,7 +55,7 @@ import kotlinx.html.ul
 /** How a Library request changes the page: a partial htmx swap, and whether the drawer must be redrawn. */
 data class ShelfSwap(val htmx: Boolean = false, val filtersChanged: Boolean = false)
 
-fun HTML.shelfLibraryPage(page: ShelfPage, chrome: PageChrome, sync: SyncStatus, swap: ShelfSwap, tagNames: Map<Int, String>) {
+fun HTML.shelfLibraryPage(page: ShelfPage, chrome: PageChrome, sync: SyncStatus, swap: ShelfSwap, tagNames: Map<Int, String>, views: List<SavedView> = emptyList(), index: ShelfIndex = ShelfIndex.EMPTY) {
     shelfPage(Tx(chrome.locale)("Biblioteca", "Library"), chrome, ShelfNav.LIBRARY, "page-shelf-library") { t ->
         div("s-wrap") {
             form(action = ShelfPaths.LIBRARY, method = FormMethod.get) {
@@ -63,16 +65,20 @@ fun HTML.shelfLibraryPage(page: ShelfPage, chrome: PageChrome, sync: SyncStatus,
                 attributes["hx-select"] = "#shelf-results"
                 attributes["hx-swap"] = "outerHTML"
                 attributes["hx-push-url"] = "true"
-                attributes["hx-trigger"] = "change[target.name && target.id !== 'shelf-q'], input changed delay:300ms from:#shelf-q, submit"
+                attributes["hx-trigger"] = "change[target.name && target.id !== 'shelf-q' && target.form && target.form.id === 'shelf'], input changed delay:300ms from:#shelf-q, submit"
                 attributes["hx-sync"] = "this:replace"
                 div("s-title") {
                     h1 { +t("Biblioteca", "Library") }
                     countLine(page, t, swap)
                 }
                 filterBar(page, t, swap)
+                savedViews(page, views, index, t)
                 drawer(page, t, swap, tagNames)
                 results(page, t, sync, tagNames)
             }
+            // The controls sit in the filter bar's form; these are what they submit.
+            form(action = "/views", method = FormMethod.post) { id = "save-view" }
+            form(action = "/views/delete", method = FormMethod.post) { id = "delete-view" }
         }
     }
 }
@@ -126,7 +132,7 @@ private fun FlowContent.filterBar(page: ShelfPage, t: Tx, swap: ShelfSwap) {
             input(type = InputType.search, name = ShelfParams.QUERY) {
                 id = "shelf-q"
                 value = view.query
-                placeholder = t("Buscar títulos, autores, estudios", "Search titles, authors, studios")
+                placeholder = t("Buscar títulos, autores, notas", "Search titles, authors, notes")
                 attributes["aria-label"] = t("Buscar en la biblioteca", "Search the library")
                 attributes["autocomplete"] = "off"
                 attributes["enterkeyhint"] = "search"
@@ -386,6 +392,11 @@ private fun FlowContent.results(page: ShelfPage, t: Tx, sync: SyncStatus, tagNam
     section {
         id = "shelf-results"
         attributes["aria-label"] = t("Resultados", "Results")
+        // Belongs to the "Save this view" form, and stays true as filters replace this part of the page.
+        input(type = InputType.hidden, name = "state") {
+            attributes["form"] = "save-view"
+            value = ShelfParams.encode(page.view)
+        }
         filterChips(page, t, tagNames)
         when {
             page.shownTotal == 0 && sync.running -> emptyState(
@@ -447,7 +458,8 @@ private fun FlowContent.section(page: ShelfPage, section: dev.steamshelf.server.
         val list = page.view.layout == ShelfLayout.LIST
         ul(if (list) "s-rows" else "s-grid") {
             section.items.forEachIndexed { i, item ->
-                if (list) rowItem(item, t, lazy = i >= 6) else cardItem(item, t, lazy = i >= 8, fetchPriority = if (i == 0 && section.stage == Stage.ACTIVE) "high" else null)
+                if (list) rowItem(item, t, lazy = i >= 6, query = page.view.query)
+                else cardItem(item, t, lazy = i >= 8, fetchPriority = if (i == 0 && section.stage == Stage.ACTIVE) "high" else null, query = page.view.query)
             }
         }
     }
@@ -459,7 +471,7 @@ private fun UL.items(view: ShelfView, items: List<ShelfItem>, offset: Int, t: Tx
     val list = view.layout == ShelfLayout.LIST
     for (i in start until end) {
         val lazy = offset > 0 || i >= 8
-        if (list) rowItem(items[i], t, lazy) else cardItem(items[i], t, lazy, if (i == 0 && offset == 0) "high" else null)
+        if (list) rowItem(items[i], t, lazy, query = view.query) else cardItem(items[i], t, lazy, if (i == 0 && offset == 0) "high" else null, query = view.query)
     }
     if (end < items.size) {
         li("s-more-row") {

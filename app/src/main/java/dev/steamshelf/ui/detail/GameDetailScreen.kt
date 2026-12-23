@@ -199,6 +199,8 @@ fun GameDetailScreen(
                 onClearPlaytime = viewModel::clearPlaytime,
             )
             RatingCard(game, onSetRating = viewModel::setRating)
+            val log by viewModel.log.collectAsStateWithLifecycle()
+            GameJournalCard(log, finished = game.beaten, onSave = viewModel::saveLog, onPlayAgain = viewModel::playAgain)
             ListsCard(
                 lists = lists,
                 onToggleList = viewModel::toggleList,

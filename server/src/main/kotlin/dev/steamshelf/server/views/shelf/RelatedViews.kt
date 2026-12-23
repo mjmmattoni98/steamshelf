@@ -3,6 +3,7 @@ package dev.steamshelf.server.views.shelf
 import dev.steamshelf.media.Browse
 import dev.steamshelf.media.Entry
 import dev.steamshelf.media.Group
+import dev.steamshelf.media.upNext
 import dev.steamshelf.media.Pick
 import dev.steamshelf.media.View
 import dev.steamshelf.media.Work
@@ -56,6 +57,13 @@ fun relatedFragment(view: View, index: ShelfIndex, t: Tx): String = renderFragme
 fun FlowContent.relatedLane(group: Group, v: View, index: ShelfIndex, t: Tx) {
     section("s-section") {
         div("s-section-head") { h2 { +group.title } }
+        // Only once the saga is under way: before that, the row itself says where to start.
+        group.upNext(java.time.Year.now().value) { index[it.key]?.stage }?.let { next ->
+            p("s-next") {
+                +t("Llevas ${next.done} de ${next.total}. Sigue con ", "You've finished ${next.done} of ${next.total}. Next: ")
+                a(href = ShelfPaths.title(v.openKey(next.work, group))) { +(next.position?.let { "$it. " }.orEmpty() + next.work.title) }
+            }
+        }
         ul("s-lane") {
             group.picks.forEach { pick ->
                 val open = pick.work.key == v.detail?.work?.key

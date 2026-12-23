@@ -4,6 +4,8 @@ import dev.steamshelf.media.*
 import dev.steamshelf.media.Section
 import dev.steamshelf.model.GameRating
 import dev.steamshelf.server.views.shelf.Tx
+import dev.steamshelf.server.views.shelf.dateFields
+import dev.steamshelf.server.views.shelf.postedDate
 import dev.steamshelf.server.views.shelf.expandableText
 import io.ktor.http.encodeURLParameter
 import kotlinx.html.*
@@ -19,6 +21,8 @@ data class TrackingDraft(
     val rating: String,
     val notes: String,
     val percent: Boolean,
+    val started: String = "",
+    val finished: String = "",
 )
 
 private fun FlowContent.hidden(key: String, data: Any) = input(InputType.hidden, name = key) { value = data.toString() }
@@ -215,6 +219,8 @@ private fun FlowContent.trackingForm(v: View, w: Work, current: Entry?, locale: 
             draft?.rating ?: current?.rating?.toString().orEmpty(),
             listOf("" to (if (es) "Sin nota" else "Unrated")) + GameRating.VALUES.map { it.toString() to GameRating.format(it) },
         )
+        fun draftDate(text: String?, saved: Long?) = if (draft == null) saved else runCatching { postedDate(text, saved) }.getOrNull()
+        dateFields(draftDate(draft?.started, current?.started), draftDate(draft?.finished, current?.finished), w.kind, Tx(locale))
         label("om-field om-expand") {
             span { +(if (es) "Notas privadas" else "Private notes") }
             textArea { name = "notes"; maxLength = "2000"; +(draft?.notes ?: current?.notes.orEmpty()) }

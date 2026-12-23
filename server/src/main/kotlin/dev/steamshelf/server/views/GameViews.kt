@@ -10,6 +10,8 @@ import dev.steamshelf.server.views.shelf.duration
 import dev.steamshelf.server.views.shelf.expandableText
 import dev.steamshelf.server.views.shelf.fact
 import dev.steamshelf.server.views.shelf.hero
+import dev.steamshelf.media.GameLog
+import dev.steamshelf.server.views.shelf.gameJournal
 import dev.steamshelf.server.views.shelf.relatedPlaceholder
 import dev.steamshelf.server.views.shelf.progressBar as shelfProgress
 import dev.steamshelf.server.views.shelf.shelfPage
@@ -83,17 +85,23 @@ fun HTML.gamePage(
     now: Long,
     preserveRating: Boolean = false,
     libraryPrefs: LibraryPrefs = LibraryPrefs(),
+    log: GameLog = GameLog.EMPTY,
+    /** Review filters or an AI summary to show, as a query string. */
+    reviewQuery: String = "",
 ) {
     shelfPage(item.name, chrome, ShelfNav.LIBRARY, "page-game") { t ->
         gameHero(item, tagNames, t)
         div("s-wrap") {
             gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs, embedded = true)
+            gameJournal(item.appId, item.name, log, item.beaten, t)
             if (item.steamAppId != null) relatedPlaceholder(ShelfItem.ownedKey(item.appId), item.asEntry(tagNames).work, t)
             section("s-section") {
                 attributes["aria-label"] = t("Opiniones", "Reviews")
                 div {
-                    attributes["hx-get"] = "/media?key=owned-${item.appId}&opinions=1"
-                    attributes["hx-trigger"] = "revealed"
+                    attributes["hx-get"] = "/media?key=owned-${item.appId}&opinions=1" + if (reviewQuery.isEmpty()) "" else "&$reviewQuery"
+                    // Coming back from a filter, the reviews are what the reader is waiting for.
+                    attributes["hx-trigger"] = if (reviewQuery.isEmpty()) "revealed" else "load"
+                    id = "opiniones"
                     attributes["hx-swap"] = "outerHTML"
                     attributes["aria-live"] = "polite"
                     p("s-sub") { +t("Cargando opiniones…", "Loading reviews…") }

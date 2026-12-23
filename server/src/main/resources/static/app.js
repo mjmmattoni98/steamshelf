@@ -139,7 +139,8 @@
     setTimeout(() => el.remove(), 180);
   }
 
-  function toast(message, kind = 'info') {
+  /** [action], if there is one, is a button next to Close: { label, run }. */
+  function toast(message, kind = 'info', action = null) {
     const box = $('#toasts');
     if (!box || !message) return;
     // Deduplicate identical active toasts (e.g. repeated transient network errors).
@@ -154,6 +155,14 @@
     el.append(text);
     const controls = document.createElement('span');
     controls.className = 'toast-actions';
+    if (action) {
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = 'toast-action';
+      actionBtn.textContent = action.label;
+      actionBtn.addEventListener('click', () => { actionBtn.disabled = true; action.run(() => removeToast(el)); });
+      controls.append(actionBtn);
+    }
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'toast-close';
@@ -186,8 +195,9 @@
 
     box.append(el);
     // Only the visible message is announced, never the button names.
-    announce(message);
-    schedule(kind === 'error' ? 8000 : 4500);
+    const es = document.documentElement.lang === 'es';
+    announce(action ? `${message}. ${es ? 'Se puede deshacer' : 'Actions available'}` : message);
+    schedule(kind === 'error' || action ? 8000 : 4500);
   }
 
   // ---- Top-layer dialog close animation (fallback for Firefox/Safari) ----
@@ -232,6 +242,22 @@
 
   // Server responses can ask for a toast or to close the dialog through the HX-Trigger header.
   document.body.addEventListener('toast', (e) => toast(e.detail.value));
+  // A one-tap log can be taken back while its toast is up.
+  document.body.addEventListener('undo-toast', (e) => {
+    const { message, id, label } = e.detail;
+    toast(message, 'info', {
+      label,
+      run: async (close) => {
+        const es = document.documentElement.lang === 'es';
+        try {
+          const response = await fetch('/log/undo', { method: 'POST', body: new URLSearchParams({ id }) });
+          if (response.ok) { location.reload(); return; }
+        } catch { /* Told below. */ }
+        close();
+        toast(es ? 'Ya no se puede deshacer.' : "That can't be undone any more.", 'error');
+      },
+    });
+  });
   document.body.addEventListener('dialog-close', () => document.querySelectorAll('dialog[open]').forEach((d) => closeDialog(d)));
   // Let inline form validation responses (422) swap into the page instead of showing a generic error toast.
   document.body.addEventListener('htmx:beforeSwap', (e) => {

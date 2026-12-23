@@ -2,6 +2,9 @@ package dev.steamshelf.server.views.shelf
 
 import dev.steamshelf.media.Results
 import dev.steamshelf.media.Stage
+import dev.steamshelf.media.UpNext
+import dev.steamshelf.shelf.Upcoming
+import dev.steamshelf.shelf.done
 import dev.steamshelf.model.GameRecommendation
 import dev.steamshelf.server.format
 import dev.steamshelf.server.library.ShelfParams
@@ -61,6 +64,10 @@ data class HomeModel(
     val ask: String,
     val matches: List<ForYou>,
     val results: Results,
+    val now: Long = 0,
+    val revision: Long = 0,
+    val upNext: List<UpNext> = emptyList(),
+    val upcoming: List<Upcoming> = emptyList(),
 )
 
 fun HTML.homePage(model: HomeModel, chrome: PageChrome) {
@@ -77,8 +84,9 @@ fun HTML.homePage(model: HomeModel, chrome: PageChrome) {
                 attributes["hx-sync"] = "this:replace"
                 sentence(model.tonight, t, oob = false)
                 pickers(model.tonight, t)
-                tonightResults(model, t)
             }
+            // Next to the form, not in it: each plan has a form of its own to log it.
+            tonightResults(model, t)
             askForm(model, t)
             model.results.analysis?.let { analysis ->
                 article("s-box") {
@@ -99,8 +107,10 @@ fun HTML.homePage(model: HomeModel, chrome: PageChrome) {
                     model.continuing.forEachIndexed { i, item -> continueCard(item, t, lazy = i >= 4) }
                 }
             }
+            upcomingLane(model.upcoming, t, model.now)
+            upNextLane(model.upNext, model.index, t, model.revision)
             if (model.forYou.isNotEmpty()) {
-                lane(t("Para ti", "For you"), null, t) {
+                lane(t("Para ti", "For you"), "/recommendations", t, t("Más juegos que te encajan", "More games that fit you")) {
                     model.forYou.forEach { forYouCard(it, t) }
                 }
             }
@@ -228,17 +238,22 @@ private fun FlowContent.tonightResults(model: HomeModel, t: Tx) {
 
 private fun FlowContent.planCard(plan: TonightPlan, budget: Int, t: Tx, lazy: Boolean) {
     val item = plan.item
-    a(href = ShelfPaths.title(item.key), classes = "s-plan") {
+    div("s-plan-card") {
         attributes["data-kind"] = item.kind.name
-        // The card already carries the title and the category colour, so without artwork it's all text.
-        if (item.images.isNotEmpty()) span("s-plan-art") { artwork(item.images, lazy) }
-        span("s-plan-text") {
-            span("s-label") { +"${t.kind(item.kind)} · ${t.duration(plan.minutes)}" }
-            strong { +item.title }
-            span { +t.planText(plan) }
-            progressBar((plan.minutes.toFloat() / budget).coerceIn(0.02f, 1f), t("Parte del tiempo que ocupa", "Share of the time it takes"))
-            span("s-sub") { +t.progressLine(item) }
+        attributes["data-log"] = ""
+        a(href = ShelfPaths.title(item.key), classes = "s-plan") {
+            attributes["data-kind"] = item.kind.name
+            // The card already carries the title and the category colour, so without artwork it's all text.
+            if (item.images.isNotEmpty()) span("s-plan-art") { artwork(item.images, lazy) }
+            span("s-plan-text") {
+                span("s-label") { +"${t.kind(item.kind)} · ${t.duration(plan.minutes)}" }
+                strong { +item.title }
+                span { +t.planText(plan) }
+                progressBar((plan.minutes.toFloat() / budget).coerceIn(0.02f, 1f), t("Parte del tiempo que ocupa", "Share of the time it takes"))
+                span("s-sub") { +t.progressLine(item) }
+            }
         }
+        plan.done?.let { logForm(item, it, t, "plan") }
     }
 }
 
@@ -278,24 +293,15 @@ private fun FlowContent.askForm(model: HomeModel, t: Tx) {
     }
 }
 
-private fun FlowContent.lane(title: String, more: String?, t: Tx, content: FlowContent.() -> Unit) {
+private fun FlowContent.lane(
+    title: String, more: String?, t: Tx, moreLabel: String = t("Ver como lista", "Open as list"), content: FlowContent.() -> Unit,
+) {
     section("s-section") {
         div("s-section-head") {
             h2 { +title }
-            if (more != null) a(href = more, classes = "s-more") { +t("Ver como lista", "Open as list") }
+            if (more != null) a(href = more, classes = "s-more") { +moreLabel }
         }
         div("s-lane") { content() }
-    }
-}
-
-private fun FlowContent.continueCard(item: ShelfItem, t: Tx, lazy: Boolean) {
-    div("s-card s-continue") {
-        attributes["data-kind"] = item.kind.name
-        a(href = ShelfPaths.title(item.key)) {
-            cover(item, lazy = lazy, wide = true, progress = true, badge = t.kind(item.kind))
-            span("s-name") { +item.title }
-            span("s-meta") { +t.progressLine(item) }
-        }
     }
 }
 

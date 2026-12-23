@@ -548,7 +548,6 @@
     <string name="media_critic_score">Crítica · %1$s · %2$s</string>
 
     <string name="media_manage_game">Gestionar juego</string>
-    <string name="media_watched_episode">Visto el episodio %1$d</string>
     <string name="media_edit_tracking">%1$s · Editar</string>
     <string name="media_save_to_library">Guardar en mi biblioteca</string>
     <string name="media_no_rating">Sin nota</string>
@@ -684,7 +683,7 @@
     </plurals>
 
     <!-- Direction C: Library -->
-    <string name="shelf_search_hint">Buscar títulos, autores, estudios</string>
+    <string name="shelf_search_hint">Buscar títulos, autores, notas</string>
     <string name="shelf_category_all">Todo</string>
     <plurals name="shelf_count">
         <item quantity="one">%1$s título</item>
@@ -833,4 +832,148 @@
     <string name="stats_history">Historial</string>
     <string name="stats_history_empty">Los cambios de progreso aparecerán aquí.</string>
     <string name="stats_history_more">Mostrar más</string>
+
+    <!-- Logging, dates, diary, saved views, backups and imported histories -->
+    <string name="log_watched_series">Visto T%1$d · E%2$d</string>
+    <string name="log_watched_ep">Visto el %1$d</string>
+    <string name="log_finished_movie">Vista</string>
+    <string name="log_finished_book">Leído</string>
+    <string name="log_finished">Terminado</string>
+    <string name="log_again_movie">Vista otra vez</string>
+    <string name="log_again_book">Volver a leer</string>
+    <string name="log_again_game">Volver a jugar</string>
+    <string name="log_again_watch">Volver a ver</string>
+    <string name="log_set_page">Voy por la página…</string>
+    <string name="log_page_title">¿Por dónde vas en %1$s?</string>
+    <string name="log_page_label">Página</string>
+    <string name="log_percent_label">Porcentaje leído</string>
+    <string name="log_saved">Guardado: %1$s</string>
+    <string name="log_saved_finished">%1$s terminado</string>
+    <string name="episode_next">Próximo: %1$s</string>
+    <string name="episode_up_to_date">Al día</string>
+    <string name="line_up_to_date">%1$s · al día</string>
+    <string name="home_coming_up">Próximos episodios</string>
+    <string name="home_new_episodes">Episodios nuevos</string>
+    <string name="home_today">Hoy</string>
+    <string name="home_tomorrow">Mañana</string>
+    <string name="home_sagas">Sigue tus sagas</string>
+    <string name="home_saga_progress">%1$d de %2$d</string>
+    <string name="home_saga_after">Después de %1$s</string>
+    <string name="home_saga_dismiss">No sugerir %1$s</string>
+    <string name="home_for_you">Para ti</string>
+    <string name="home_more_games">Más juegos que te encajan</string>
+    <string name="saga_next">Llevas %1$d de %2$d. Sigue con %3$s</string>
+    <string name="pending_conflict">«%1$s» también cambió en el servidor, así que tu cambio está en espera.</string>
+    <string name="pending_use_mine">Usar el mío</string>
+    <string name="pending_keep_server">Dejar el del servidor</string>
+    <string name="pending_send_now">Enviar ahora</string>
+    <string name="date_started">Empezado</string>
+    <string name="date_finished">Terminado</string>
+    <string name="date_watched">Vista el</string>
+    <string name="date_none">%1$s: sin fecha</string>
+    <string name="date_value">%1$s: %2$s</string>
+    <string name="date_clear">Quitar fecha</string>
+    <string name="times_since">desde el %1$s</string>
+    <string name="details_edit">Editar datos</string>
+    <string name="details_length">Corregir duración</string>
+    <string name="details_author">Autoría, dirección o estudio</string>
+    <string name="details_pages">Páginas</string>
+    <string name="details_minutes">Duración en minutos</string>
+    <string name="details_minutes_episode">Minutos por episodio</string>
+    <string name="details_episodes">Episodios</string>
+    <string name="details_episodes_seasons">Episodios de cada temporada, como 9, 10</string>
+    <string name="details_catalog">Usar los del catálogo</string>
+    <string name="game_journal">Notas y fechas</string>
+    <string name="game_journal_hint">Opciones de lanzamiento, mods, dónde lo dejaste… No se envían a ninguna IA.</string>
+    <string name="found_in_notes">En tus notas: %1$s</string>
+    <string name="views_save">Guardar esta vista</string>
+    <string name="views_name">Nombre</string>
+    <string name="views_hint">Guarda los filtros, la búsqueda y el orden de ahora. El mismo nombre la sustituye.</string>
+    <string name="views_delete">Eliminar la vista %1$s</string>
+    <string name="diary_title">Diario</string>
+    <string name="diary_all_years">Todos los años</string>
+    <string name="diary_empty">Cuando termines algo quedará aquí con su fecha.</string>
+    <string name="diary_again">%1$d.ª vez</string>
+    <string name="diary_year">Tu %1$d</string>
+    <string name="diary_finished">Terminados</string>
+    <string name="diary_time">Tiempo</string>
+    <string name="diary_pages">Páginas</string>
+    <string name="diary_average">Nota media</string>
+    <string name="diary_longest">Lo más largo: %1$s</string>
+    <string name="diary_by_month">Terminados por mes</string>
+    <string name="diary_show_all">Ver los %1$d</string>
+    <string name="settings_pace">Ritmo de lectura</string>
+    <string name="settings_pace_hint">Convierte las páginas en tiempo en Esta noche, los filtros de duración y Datos.</string>
+    <string name="settings_pace_label">Páginas por hora</string>
+    <string name="settings_backup">Copia de seguridad e importación</string>
+    <string name="settings_backup_hint">La copia incluye tus títulos, notas, listas, valoraciones, fechas y estados de juegos. No lleva claves ni tokens, pero sí tus notas privadas.</string>
+    <string name="settings_backup_save">Guardar copia</string>
+    <string name="settings_backup_saved">Copia guardada.</string>
+    <string name="settings_backup_restore">Restaurar</string>
+    <string name="settings_backup_restored">Copia restaurada.</string>
+    <string name="settings_backup_invalid">Ese archivo no es una copia de OmniShelf.</string>
+    <string name="settings_backup_wait">Espera a que termine la primera sincronización con Steam y vuelve a intentarlo.</string>
+    <string name="settings_backup_question">¿Qué hacemos con lo que hay ahora?</string>
+    <string name="settings_backup_merge">Conservarlo y añadir lo que falte</string>
+    <string name="settings_backup_replace">Sustituirlo</string>
+    <string name="settings_import_history">Importar Goodreads, Letterboxd o MyAnimeList</string>
+    <string name="import_title">Importar tu historial</string>
+    <string name="import_how">Exporta tus datos de Goodreads (.csv), Letterboxd (.zip) o MyAnimeList (.xml.gz) y elige el archivo. No se guarda nada hasta que lo confirmes.</string>
+    <string name="import_choose">Elegir archivo</string>
+    <string name="import_looking">Buscando tus títulos de %1$s</string>
+    <string name="import_count">%1$d de %2$d</string>
+    <string name="import_paused">El catálogo ha dejado de responder. Lo encontrado hasta ahora está guardado.</string>
+    <string name="import_continue">Continuar</string>
+    <string name="import_discard">Descartar</string>
+    <string name="import_result">%1$d encontrados · %2$d por comprobar · %3$d sin encontrar</string>
+    <string name="import_check">Marca los que sean correctos</string>
+    <string name="import_missing">Añadir también los no encontrados y los que no marque, sin portada ni opiniones</string>
+    <string name="import_keep">Lo que ya tienes en la biblioteca conserva tu nota, notas y progreso.</string>
+    <string name="import_save">Guardar en la biblioteca</string>
+    <string name="import_match">%1$s → %2$s</string>
+    <plurals name="log_watched_count">
+        <item quantity="one">Visto %1$d episodio</item>
+        <item quantity="many">Vistos %1$d episodios</item>
+        <item quantity="other">Vistos %1$d episodios</item>
+    </plurals>
+    <plurals name="log_read_pages">
+        <item quantity="one">Leída %1$d página</item>
+        <item quantity="many">Leídas %1$d páginas</item>
+        <item quantity="other">Leídas %1$d páginas</item>
+    </plurals>
+    <plurals name="home_in_days">
+        <item quantity="one">En %1$d día</item>
+        <item quantity="many">En %1$d días</item>
+        <item quantity="other">En %1$d días</item>
+    </plurals>
+    <plurals name="home_unseen">
+        <item quantity="one">%1$d sin ver</item>
+        <item quantity="many">%1$d sin ver</item>
+        <item quantity="other">%1$d sin ver</item>
+    </plurals>
+    <plurals name="pending_edits">
+        <item quantity="one">%1$d cambio pendiente de enviar al servidor</item>
+        <item quantity="many">%1$d cambios pendientes de enviar al servidor</item>
+        <item quantity="other">%1$d cambios pendientes de enviar al servidor</item>
+    </plurals>
+    <plurals name="times_before">
+        <item quantity="one">antes: %1$d vez</item>
+        <item quantity="many">antes: %1$d veces</item>
+        <item quantity="other">antes: %1$d veces</item>
+    </plurals>
+    <plurals name="diary_days">
+        <item quantity="one">%1$d día</item>
+        <item quantity="many">%1$d días</item>
+        <item quantity="other">%1$d días</item>
+    </plurals>
+    <plurals name="diary_undated">
+        <item quantity="one">%1$d título terminado no tiene fecha. Puedes ponerla en su ficha.</item>
+        <item quantity="many">%1$d títulos terminados no tienen fecha. Puedes ponerla en la ficha de cada uno.</item>
+        <item quantity="other">%1$d títulos terminados no tienen fecha. Puedes ponerla en la ficha de cada uno.</item>
+    </plurals>
+    <plurals name="import_done">
+        <item quantity="one">%1$d título está en tu biblioteca.</item>
+        <item quantity="many">%1$d títulos están en tu biblioteca.</item>
+        <item quantity="other">%1$d títulos están en tu biblioteca.</item>
+    </plurals>
 </resources>

@@ -8,7 +8,28 @@ OmniShelf es la evolución de SteamShelf. Los juegos que ya tienes aparecen en l
 2. En la web, **Inicio** (`/`) pregunta cuánto tiempo tienes esta noche y propone lo que cabe. **Biblioteca** (`/library`) reúne juegos, películas, series, anime y libros. En **Todos los filtros**, el bloque **Juegos** conserva los filtros de ProtonDB, Steam Deck, HowLongToBeat, jugadores, tienda y reseñas de Steam, y solo acota los juegos. Los enlaces antiguos a `/` y `/media` llevan a la página equivalente. En Android, OmniShelf abre directamente **Inicio** una vez configurada la cuenta.
 3. En **Explorar** busca, por ejemplo, *Dune* en todas las categorías. Abre el libro de Frank Herbert y la película de 2021 para comparar las opiniones. Guarda cada ficha por separado. Puedes añadir una obra manualmente si falta en el catálogo, aunque esa ficha carecerá del identificador necesario para importar reseñas.
 4. En **Biblioteca** filtra por categoría, título, autor y estado. Guarda una página o un porcentaje de lectura, temporada y episodio en una serie, o episodios vistos en un anime. Las notas personales admiten hasta 2.000 caracteres y la puntuación va de 1 a 10 en pasos de 0,5. Los juegos que ya tenías se editan desde **Gestionar juego**.
-5. Crea una lista en **Listas**, añade obras desde sus fichas y ordénalas por prioridad. Todas las listas admiten cualquier categoría: las antiguas listas de juegos se convierten en listas normales la primera vez que se abre la nueva versión, y se guarda una copia en `library-cache/lists-before-merge.json`. **Estadísticas** (en Android, **Datos**) reúne el recuento por categoría, las valoraciones y los cambios de seguimiento. El tiempo estimado suma minutos de juego, películas terminadas y episodios con duración conocida. En las series solo cuenta los episodios indicados de la temporada actual.
+5. Crea una lista en **Listas**, añade obras desde sus fichas y ordénalas por prioridad. Todas las listas admiten cualquier categoría: las antiguas listas de juegos se convierten en listas normales la primera vez que se abre la nueva versión, y se guarda una copia en `library-cache/lists-before-merge.json`. **Estadísticas** (en Android, **Datos**) reúne el recuento por categoría, las valoraciones y los cambios de seguimiento. El tiempo estimado suma minutos de juego, películas terminadas, páginas y episodios con duración conocida, también los de temporadas anteriores.
+
+### Registrar, diario y copias
+
+- **Un toque desde Inicio**. Las tarjetas de **Esta noche** y **Retoma lo que dejaste** apuntan los episodios vistos, las páginas leídas o que has terminado, y el aviso permite deshacerlo.
+- **Fechas y repeticiones**. Al empezar o terminar una obra se guarda la fecha. Puedes corregirla en su ficha. **Volver a leer**, **Volver a ver** y **Volver a jugar** conservan las veces anteriores. Las obras que ya tenías terminadas toman la fecha del historial, si consta.
+- **Diario**. En **Estadísticas** verás qué terminaste cada mes y un resumen de cada año.
+- **Episodios**. El servidor consulta cuántos episodios tiene cada temporada y cuándo se emite el siguiente. **Próximos episodios** muestra los de las tres semanas siguientes. Una serie en emisión sigue en curso aunque estés al día.
+- **Sagas**. Al terminar un volumen, **Sigue tus sagas** propone el siguiente. Puedes descartarlo.
+- **Duración**. En la ficha, **Corregir duración** cambia páginas, minutos o episodios, y ese dato ya no se sustituye. Las obras añadidas a mano se pueden editar enteras. En **Ajustes** puedes indicar tus páginas por hora.
+- **Notas**. Los juegos también tienen notas privadas y fechas. El buscador de la Biblioteca encuentra texto de tus notas.
+- **Vistas**. **Guardar esta vista** conserva los filtros, la búsqueda y el orden de la Biblioteca con un nombre.
+
+### Importar de Goodreads, Letterboxd y MyAnimeList
+
+En **Ajustes → Backup and import** (en Android, **Copia de seguridad e importación**) elige el archivo que descargas de cada servicio: el `.csv` de Goodreads, el `.zip` de Letterboxd o el `.xml.gz` de MyAnimeList. El archivo se lee en tu servidor y a los catálogos solo se les preguntan los títulos. Después ves cuántos se han encontrado, marcas los dudosos y confirmas. Hasta entonces no se guarda nada. Lo que ya tenías conserva tu nota, notas y progreso.
+
+Letterboxd solo da la fecha en que viste una película si la apuntaste en su diario, y Goodreads si rellenaste **Date Read**. Las demás aparecen como terminadas sin fecha. Las listas y estanterías propias no se importan.
+
+### Copia de seguridad
+
+**Download backup** guarda en un archivo tus obras, notas, listas, valoraciones, fechas, estados de juegos y vistas. No incluye la clave de Steam, tokens ni servicios conectados, pero sí tus notas privadas. Al restaurarla puedes añadir lo que falte o sustituir lo que haya. Si sustituyes, el estado anterior queda en `library-cache/before-restore.json`. La hoja de cálculo (CSV) sirve para consultar los datos y no se puede restaurar.
 
 ### Sagas y títulos relacionados
 
@@ -38,9 +59,9 @@ Abrir un resultado deja intacta tu biblioteca. Para actualizar una ficha guardad
 
 Se conserva la configuración inicial de [SteamShelf](README.md#setup). El servidor usa la cuenta de Steam de su propietario y su clave de la API de Steam. Android puede funcionar de forma autónoma con Steam o vincularse al servidor mediante el token de **Settings → Mobile app & API**. Para vincularlo, elige **OmniShelf server** en el acceso inicial o en los ajustes. Las búsquedas públicas no requieren vincular otras cuentas personales.
 
-Al pasar de modo autónomo al servidor de la misma cuenta se mezclan las listas por nombre y se conservan las entradas del servidor en caso de conflicto. Si tu servidor es antiguo y tienes obras en el móvil, la app bloquea la migración hasta que lo actualices. En modo vinculado, Android guarda una copia para leer sin conexión. Para escribir hace falta contactar con el servidor. Si otra pantalla ha guardado cambios, actualiza antes de volver a guardar.
+Al pasar de modo autónomo al servidor de la misma cuenta se mezclan las listas por nombre y se conservan las entradas del servidor en caso de conflicto. Si tu servidor es antiguo y tienes obras en el móvil, la app bloquea la migración hasta que lo actualices. En modo vinculado, Android guarda una copia para usarla sin conexión. Los cambios en obras, listas, estados y notas de juegos se quedan en el móvil y se envían cuando el servidor vuelve a responder. Si la misma obra cambió en los dos sitios, **Inicio** te pregunta qué versión conservar. Actualiza primero el servidor y después la app.
 
-Los datos multimedia residen en `library-cache/media.json` dentro del directorio de datos de cada instalación. El servidor usa `/data` en Docker. Las escrituras sustituyen el archivo de forma atómica. Se conservan hasta 5.000 fichas añadidas, 100 listas y los últimos 500 cambios de seguimiento. Quitar una obra la retira también de las listas y conserva su historial. **Cerrar la sesión borra los datos de esa instalación**. Desconectar un teléfono no borra el catálogo del servidor. Protege las copias del volumen porque también contienen claves y notas personales.
+Los datos multimedia residen en `library-cache/media.json` dentro del directorio de datos de cada instalación. El servidor usa `/data` en Docker. Las escrituras sustituyen el archivo de forma atómica. Se conservan hasta 5.000 fichas añadidas, 100 listas y los últimos 2.000 cambios de seguimiento. Quitar una obra la retira también de las listas y conserva su historial. **Cerrar la sesión borra los datos de esa instalación**: descarga antes una copia. Desconectar un teléfono no borra el catálogo del servidor. Protege las copias del volumen porque también contienen claves y notas personales.
 
 ## Qué se importa
 

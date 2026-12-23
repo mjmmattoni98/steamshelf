@@ -1,5 +1,13 @@
 package dev.steamshelf.ui.media
 
+import dev.steamshelf.ui.common.timesText
+import dev.steamshelf.ui.common.stepLabel
+import dev.steamshelf.ui.common.airsText
+import dev.steamshelf.ui.common.DateField
+import dev.steamshelf.shelf.logged
+import dev.steamshelf.shelf.ShelfItem
+import dev.steamshelf.shelf.LogStep
+import dev.steamshelf.shelf.LogAction
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -77,6 +85,9 @@ fun MediaScreen(
     extraActions: @Composable RowScope.() -> Unit = {},
     /** Rows shown above the base section's content (Home's Tonight picker). */
     header: LazyListScope.() -> Unit = {},
+    /** Replaces the base section's own groups while nothing is searched (Home's lanes). */
+    lanes: (LazyListScope.() -> Unit)? = null,
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
     /** The Stats section's content. */
     stats: @Composable (View) -> Unit = {},
 ) {
@@ -86,8 +97,6 @@ fun MediaScreen(
     val persistenceWarning by vm.persistenceWarning.collectAsStateWithLifecycle()
     val res = LocalResources.current
     val locale = deviceMediaLocale()
-    val snackbar = remember { SnackbarHostState() }
-
     val sectionListStates = remember { mutableStateMapOf<Section, LazyListState>() }
     val detailListState = remember(b.key) { LazyListState() }
     val listState = if (b.key.isNotEmpty()) detailListState else sectionListStates.getOrPut(b.section) { LazyListState() }
@@ -246,6 +255,10 @@ fun MediaScreen(
                     Section.HOME, Section.SEARCH, Section.SHELF -> {
                         item(key = "search-${b.section.name}") { Search(v, vm, locale, onOpen, onIntegrations) }
                         vm.related?.takeIf { it.browse == b }?.let { related(it, v.library.entries, locale, onOpen) }
+                        if (lanes != null && b.section == vm.baseSection && b.query.isBlank() && b.kind == null) {
+                            lanes()
+                            return@LazyColumn
+                        }
                         if (v.groups.all { it.picks.isEmpty() }) {
                             item(key = "empty-${b.section.name}") {
                                 Column(verticalArrangement = gap) {
@@ -624,13 +637,26 @@ private fun Details(
             }
         } else {
             var show by rememberSaveable(work.key) { mutableStateOf(current == null) }
-            if (current?.canAdvance == true) {
-                Button(
-                    onClick = {
-                        vm.change({ Change(Operation.SAVE, work.key, current.advance(), revision = v.shelf.revision) })
-                    },
-                    enabled = !vm.busy,
-                ) { Text(stringResource(R.string.media_watched_episode, current.progress + 1)) }
+            val res = LocalResources.current
+            if (current != null) {
+                val item = remember(current) { ShelfItem.of(current) }
+                timesText(res, current.started, current.finished, current.runs)?.let { Caption(it) }
+                work.next?.takeIf { it.airs >= System.currentTimeMillis() }?.let { Caption(stringResource(R.string.episode_next, airsText(res, it, work.kind))) }
+                val steps = when {
+                    current.canAdvance -> listOf(LogStep(LogAction.EPISODES))
+                    current.stage == Stage.DONE -> listOf(LogStep(LogAction.AGAIN))
+                    current.stage == Stage.DROPPED -> emptyList()
+                    else -> listOf(LogStep(LogAction.FINISH))
+                }
+                steps.forEach { step ->
+                    Button(
+                        onClick = { vm.change({ Change(Operation.SAVE, work.key, current.logged(step, System.currentTimeMillis()), revision = v.shelf.revision) }) },
+                        enabled = !vm.busy,
+                    ) { Text(stepLabel(res, item, step)) }
+                }
+                WorkDetailsButton(current, busy = vm.busy) { edited ->
+                    vm.change({ Change(Operation.SAVE, work.key, edited(), revision = v.shelf.revision) })
+                }
             }
             OutlinedButton({ show = !show }) {
                 Text(
@@ -646,6 +672,8 @@ private fun Details(
                     var season by rememberSaveable { mutableStateOf(current?.season?.toString() ?: "1") }
                     var rating by rememberSaveable { mutableStateOf(current?.rating?.toString().orEmpty()) }
                     var notes by rememberSaveable { mutableStateOf(current?.notes.orEmpty()) }
+                    var started by rememberSaveable { mutableStateOf(current?.started) }
+                    var finished by rememberSaveable { mutableStateOf(current?.finished) }
                     Strip {
                         Choice(stage, stages) { stage = it }
                         Choice(
@@ -671,6 +699,10 @@ private fun Details(
                             progress = it
                         }
                     }
+                    Strip {
+                        if (work.kind != Kind.MOVIE) DateField(stringResource(R.string.date_started), started) { started = it }
+                        DateField(stringResource(if (work.kind == Kind.MOVIE) R.string.date_watched else R.string.date_finished), finished) { finished = it }
+                    }
                     Field(stringResource(R.string.media_private_notes), notes, true) { notes = it.take(2000) }
                     Row(horizontalArrangement = gap) {
                         Button(
@@ -681,7 +713,7 @@ private fun Details(
                                         work.key,
                                         // The form doesn't edit visibility: keep a hidden title hidden.
                                         tracking(work, stage, progress, season, rating, notes, percent)
-                                            .copy(hidden = current?.hidden == true),
+                                            .copy(hidden = current?.hidden == true, started = started, finished = finished, runs = current?.runs.orEmpty()),
                                         revision = v.shelf.revision,
                                     )
                                 }) { show = false }
