@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -224,6 +223,7 @@ fun MediaScreen(
             items(v.results.warnings) { Text(it, color = MaterialTheme.colorScheme.error) }
             if (v.detail != null) {
                 item(key = "detail-${v.detail!!.work.key}") { Details(v, vm, locale, onGame, onBack) }
+                vm.related?.takeIf { it.browse == b }?.let { related(it, v.library.entries, locale, onOpen) }
                 opinions(
                     v = v,
                     vm = vm,
@@ -241,6 +241,7 @@ fun MediaScreen(
                 when (b.section) {
                     Section.HOME, Section.SEARCH, Section.SHELF -> {
                         item(key = "search-${b.section.name}") { Search(v, vm, locale, onOpen, onIntegrations) }
+                        vm.related?.takeIf { it.browse == b }?.let { related(it, v.library.entries, locale, onOpen) }
                         if (v.groups.all { it.picks.isEmpty() }) {
                             item(key = "empty-${b.section.name}") {
                                 Column(verticalArrangement = gap) {
@@ -279,22 +280,7 @@ fun MediaScreen(
                                 }
                             } else {
                                 item(key = "group-row-$groupIdx-${group.title}") {
-                                    LazyRow(horizontalArrangement = gap) {
-                                        items(group.picks, key = { it.work.key }) { pick ->
-                                            Card(
-                                                onClick = { onOpen(v.openKey(pick.work)) },
-                                                modifier = Modifier.width(154.dp),
-                                            ) {
-                                                Cover(pick.work, Modifier.fillMaxWidth())
-                                                Column(
-                                                    Modifier.padding(10.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                                ) {
-                                                    WorkLabel(pick, v.library.entries[pick.work.key], locale)
-                                                }
-                                            }
-                                        }
-                                    }
+                                    WorkRow(group, v, v.library.entries, locale, onOpen)
                                 }
                             }
                         }
@@ -443,11 +429,11 @@ private fun SkeletonCard() {
 }
 
 @Composable
-private fun Heading(label: String) =
+internal fun Heading(label: String) =
     Text(label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
 @Composable
-private fun Caption(label: String) =
+internal fun Caption(label: String) =
     Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
@@ -463,7 +449,7 @@ private fun Strip(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun Cover(work: Work, modifier: Modifier) {
+internal fun Cover(work: Work, modifier: Modifier) {
     Surface(
         modifier
             .aspectRatio(2f / 3)
@@ -478,10 +464,10 @@ private fun Cover(work: Work, modifier: Modifier) {
 }
 
 @Composable
-private fun WorkLabel(pick: Pick, entry: Entry?, locale: MediaLocale) {
+internal fun WorkLabel(pick: Pick, entry: Entry?, locale: MediaLocale, position: String? = null) {
     val work = pick.work
     Caption(listOfNotNull(work.kind.label(locale), work.year).joinToString(" · "))
-    Text(work.title, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    Text(position?.let { "$it. " }.orEmpty() + work.title, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
     if (work.by.isNotEmpty()) Caption(work.by.take(60))
     entry?.let { Caption(it.summary(locale)) }
     work.score?.let { Caption("${it.source} · ${it.label(locale)}") }

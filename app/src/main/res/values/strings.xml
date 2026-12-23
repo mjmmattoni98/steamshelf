@@ -543,6 +543,8 @@
     <string name="media_explore">Explore</string>
     <string name="media_previous">Previous</string>
     <string name="media_next">Next</string>
+    <string name="media_related_current">You are here</string>
+    <string name="media_related_unavailable">Related titles aren\'t available right now.</string>
     <string name="media_critic_score">Critics · %1$s · %2$s</string>
 
     <string name="media_manage_game">Manage game</string>

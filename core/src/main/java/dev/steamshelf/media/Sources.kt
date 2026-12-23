@@ -2,6 +2,7 @@ package dev.steamshelf.media
 
 import dev.steamshelf.data.net.await
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.OwnedGame
 import kotlinx.coroutines.*
@@ -113,6 +114,10 @@ data class Lookup(
     val query: String = "", val kind: Kind? = null, val work: Work? = null,
     val analyze: Boolean = false, val interests: List<String> = emptyList(),
     val candidates: List<String> = emptyList(), val topic: Boolean = false,
+    /** Sagas matching [query], or the saga, author and look-alikes of [work], instead of a search or its reviews. */
+    val related: Boolean = false,
+    /** Preferred language ("es" or "en") for the titles of [related] works. */
+    val language: String = "",
 )
 
 @Serializable
@@ -121,6 +126,7 @@ data class Results(
     val reviews: List<Review> = emptyList(), val warnings: List<String> = emptyList(),
     val aiProvider: String = "",
     val modelAvailable: Boolean = false, val analysis: String? = null, val canAnalyze: Boolean = false, val providers: List<String> = emptyList(),
+    val related: List<Related> = emptyList(),
 ) {
     fun needsComments(work: Work) = work.kind in listOf(Kind.MOVIE, Kind.SERIES) &&
         !work.key.startsWith("manual-") && "TMDB" !in providers && "Trakt" !in providers && providers.isNotEmpty()
@@ -149,7 +155,7 @@ data class Results(
     }
 
     operator fun plus(other: Results) = Results(matches + other.matches, scores + other.scores,
-        reviews + other.reviews, warnings + other.warnings)
+        reviews + other.reviews, warnings + other.warnings, related = related + other.related)
 }
 
 internal fun JsonElement.obj() = this as? JsonObject ?: JsonObject(emptyMap())
@@ -185,16 +191,47 @@ internal val genres = mapOf(
     "Aventura" to Genre("Adventure", "adventure", 12, 10759, "Aventura"),
 )
 
+private fun JsonObject.isbn() = strings("isbn").firstOrNull { it.matches(ISBN13_REGEX) }
+
+internal fun JsonObject.editionTitle(): String {
+    val name = str("title").orEmpty()
+    val parts = name.split(" / ")
+    return if (parts.size == 2 && parts[0].equals(parts[1], ignoreCase = true)) parts[0] else name
+}
+
+internal fun JsonObject.language() = when (strings("language").firstOrNull()) {
+    "spa" -> "es"
+    "eng" -> "en"
+    else -> ""
+}
+
+internal fun SteamStoreMatch.asWork(): Work =
+    GameItem(OwnedGame(appId, name), store, null, null).asEntry(emptyMap()).work.copy(key = "steam-$appId")
+
+/** An Open Library search row, with the artwork, pages and ISBN of [edition] when there is one. */
+internal fun bookWork(id: String, name: String, row: JsonObject, edition: JsonObject?): Work {
+    val path = edition?.str("key")?.takeIf { it.matches(OL_EDITION_KEY_REGEX) } ?: "/works/$id"
+    val cover = edition?.num("cover_i")?.takeIf { it > 0 } ?: row.num("cover_i")
+    return Work("ol-$id", Kind.BOOK, name.take(300),
+        row.num("first_publish_year"), row.strings("author_name").take(2).joinToString().take(300),
+        row.strings("subject").filter { it.length <= 50 }.take(12),
+        cover?.takeIf { it > 0 }?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" },
+        "https://openlibrary.org$path",
+        total = edition?.num("number_of_pages")?.takeIf { it > 0 } ?: row.num("number_of_pages_median")?.takeIf { it > 0 },
+        score = row.number("ratings_average")?.let { Score("Open Library", it, 5, row.num("ratings_count")) },
+        isbn = edition?.isbn() ?: row.isbn(), language = edition?.language().orEmpty())
+}
+
 class Sources(
     client: OkHttpClient, internal val config: SourceConfig = SourceConfig(),
-    private val clock: () -> Long = System::currentTimeMillis,
+    internal val clock: () -> Long = System::currentTimeMillis,
     private val catalog: CatalogCache? = null,
-    private val storeCountry: () -> String = { "US" },
-    private val storeLanguage: () -> String = { "english" },
+    internal val storeCountry: () -> String = { "US" },
+    internal val storeLanguage: () -> String = { "english" },
 ) : MediaProvider {
     private val http = client.newBuilder().cache(null).followRedirects(false)
         .callTimeout(12, TimeUnit.SECONDS).build()
-    private val steam = SteamApi(http, Json { ignoreUnknownKeys = true; coerceInputValues = true })
+    internal val steam = SteamApi(http, Json { ignoreUnknownKeys = true; coerceInputValues = true })
     private val opinions = Opinions(this, clock)
     private data class Cached(val expires: Long, val approxChars: Int, val result: Results)
     private val cache = LinkedHashMap<String, Cached>(96, .75f, true)
@@ -209,7 +246,13 @@ class Sources(
     internal suspend fun request(
         url: String, vararg params: Pair<String, Any>, headers: Map<String, String> = emptyMap(),
         body: String? = null, type: String = "application/json", modelTimeoutMs: Long? = null,
-    ): JsonElement {
+    ): JsonElement = Json.parseToJsonElement(requestText(url, *params, headers = headers, body = body, type = type,
+        modelTimeoutMs = modelTimeoutMs)).also { data -> require(data is JsonObject || data is JsonArray) }
+
+    internal suspend fun requestText(
+        url: String, vararg params: Pair<String, Any>, headers: Map<String, String> = emptyMap(),
+        body: String? = null, type: String = "application/json", modelTimeoutMs: Long? = null,
+    ): String {
         val target = url.toHttpUrl().newBuilder()
         params.forEach { (key, value) -> target.addQueryParameter(key, value.toString()) }
         val builder = Request.Builder().url(target.build()).header("User-Agent", "OmniShelf/1.8 (https://github.com/mjmmattoni98/steamshelf)")
@@ -224,7 +267,7 @@ class Sources(
                 if (it.body.source().request(3_000_001)) throw IOException("Response too large")
                 val text = it.body.string()
                 if (modelTimeoutMs != null && text.isBlank()) throw IncompleteAnswer(truncated = false)
-                Json.parseToJsonElement(text).also { data -> require(data is JsonObject || data is JsonArray) }
+                text
             }
         }
     }
@@ -260,7 +303,9 @@ class Sources(
                 .copy(modelAvailable = true, aiProvider = aiProvider, providers = enabled)
         }
         if (work == null && input.query.isBlank()) return Results(providers = enabled, modelAvailable = modelAvailable, aiProvider = aiProvider)
-        val key = work?.cacheKey() ?: "search:${input.topic}:${input.kind}:${input.query.lowercase()}"
+        require(input.language in setOf("", "es", "en")) { "Unsupported language code." }
+        val scope = if (input.related) "related:${input.language}:" else ""
+        val key = scope + (work?.cacheKey() ?: "search:${input.topic}:${input.kind}:${input.query.lowercase()}")
         val result = synchronized(cache) { cache[key]?.takeIf { it.expires > clock() }?.result } ?: run {
             // Coalesce concurrent requests per exact key without blocking unrelated keys on a shared stripe lock.
             val created = CompletableDeferred<Results>()
@@ -269,8 +314,13 @@ class Sources(
                 existing.await()
             } else {
                 try {
-                    val fresh = if (work == null) search(input) else opinions.fetch(work)
+                    val fresh = when {
+                        input.related -> if (work == null) sagas(input) else related(work, input.language)
+                        work == null -> search(input)
+                        else -> opinions.fetch(work)
+                    }
                     val ttl = when {
+                        input.related -> if (fresh.warnings.isEmpty()) RELATED_TTL_MS else RELATED_RETRY_MS
                         fresh.warnings.isNotEmpty() -> 30_000L
                         work == null -> 300_000L
                         work.kind == Kind.GAME -> 600_000L
@@ -342,10 +392,7 @@ class Sources(
                                 lang.startsWith("spanish") || lang == "latam" -> genre.steamQueryEs
                                 else -> genre.name
                             }
-                            Results(steam.searchStore(steamTerm, countryCode, clock(), lang).map {
-                                val game = GameItem(OwnedGame(it.appId, it.name), it.store, null, null)
-                                game.asEntry(emptyMap()).work.copy(key = "steam-${it.appId}")
-                            })
+                            Results(steam.searchStore(steamTerm, countryCode, clock(), lang).map { it.asWork() })
                         }
                         Kind.ANIME -> Results(shows(title, kind, genre))
                         Kind.BOOK -> {
@@ -364,7 +411,7 @@ class Sources(
     }
 
     /** Reserves a 1 req/s spacing slot without holding the mutex across Open Library HTTP I/O. */
-    private suspend fun openLibrary(path: String, vararg params: Pair<String, Any>): JsonObject {
+    internal suspend fun openLibrary(path: String, vararg params: Pair<String, Any>): JsonObject {
         val waitMs = openLibraryLock.withLock {
             val now = System.currentTimeMillis()
             val slot = maxOf(now, nextOpenLibraryAt)
@@ -377,11 +424,13 @@ class Sources(
 
     private fun estimateChars(r: Results): Int =
         r.reviews.sumOf { it.text.length + it.author.length + 64 } +
-            r.matches.sumOf { it.title.length + it.description.length + 128 } + 256
+            (r.matches + r.related.flatMap { it.works }).sumOf { it.title.length + it.description.length + 128 } + 256
 
     private companion object {
         const val MAX_CACHE_ENTRIES = 96
         const val MAX_CACHE_CHARS = 750_000
+        const val RELATED_TTL_MS = 12 * 3_600_000L
+        const val RELATED_RETRY_MS = 300_000L
     }
 
     private suspend fun books(q: String): List<Work> {
@@ -400,17 +449,6 @@ class Sources(
             currentCoroutineContext().ensureActive()
             fetch(4)
         }
-        fun JsonObject.isbn() = strings("isbn").firstOrNull { it.matches(ISBN13_REGEX) }
-        fun JsonObject.editionTitle(): String {
-            val name = str("title").orEmpty()
-            val parts = name.split(" / ")
-            return if (parts.size == 2 && parts[0].equals(parts[1], ignoreCase = true)) parts[0] else name
-        }
-        fun JsonObject.language() = when (strings("language").firstOrNull()) {
-            "spa" -> "es"
-            "eng" -> "en"
-            else -> ""
-        }
         val hits = query.ranked(data.rows("docs").mapNotNull { row ->
             val id = row.str("key")?.substringAfterLast('/') ?: return@mapNotNull null
             val original = row.str("title").orEmpty()
@@ -420,16 +458,7 @@ class Sources(
                     .thenBy { it.num("cover_i") != null })
                 ?.takeIf { query.match(it.editionTitle()) >= query.match(original) }
             val name = edition?.editionTitle() ?: original.ifBlank { return@mapNotNull null }
-            val path = edition?.str("key")?.takeIf { it.matches(OL_EDITION_KEY_REGEX) } ?: "/works/$id"
-            val cover = edition?.num("cover_i")?.takeIf { it > 0 } ?: row.num("cover_i")
-            Work("ol-$id", Kind.BOOK, name.take(300),
-                row.num("first_publish_year"), row.strings("author_name").take(2).joinToString().take(300),
-                row.strings("subject").filter { it.length <= 50 }.take(12),
-                cover?.takeIf { it > 0 }?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" },
-                "https://openlibrary.org$path",
-                total = edition?.num("number_of_pages")?.takeIf { it > 0 } ?: row.num("number_of_pages_median")?.takeIf { it > 0 },
-                score = row.number("ratings_average")?.let { Score("Open Library", it, 5, row.num("ratings_count")) },
-                isbn = edition?.isbn() ?: row.isbn(), language = edition?.language().orEmpty())
+            bookWork(id, name, row, edition)
         })
         // Enrich only the first exact match, never fetch a separate record for every card.
         val first = hits.firstOrNull()?.takeIf { query.exact(it.title) } ?: return hits
@@ -457,26 +486,29 @@ class Sources(
         val data = request("https://kitsu.app/api/edge/anime", *params,
             "page[limit]" to 10, "include" to "categories").obj()
         val genres = data.rows("included").associate { it.str("id") to it.obj("attributes").str("title") }
-        return data.rows("data").mapNotNull {
-            val a = it.obj("attributes")
-            val id = it.num("id") ?: return@mapNotNull null
-            if (a.bool("nsfw")) return@mapNotNull null
-            val titles = a.obj("titles")
-            val canonical = a.str("canonicalTitle")
-            val variants = titles.keys.mapNotNull { locale ->
-                titles.str(locale)?.let { it to locale.substringBefore('_').takeIf { code -> code in listOf("en", "es") }.orEmpty() }
-            } + listOfNotNull(canonical?.let { it to "" }) +
-                a.strings("abbreviatedTitles").filter { query.exact(it) }.map { it to query.hint }
-            val (name, language) = variants.maxWithOrNull(compareBy<Pair<String, String>> { query.match(it.first) }
-                .thenBy { query.hint.isNotEmpty() && it.second == query.hint }
-                .thenBy { it.first == canonical }) ?: return@mapNotNull null
-            Work("kitsu-$id", Kind.ANIME, name.take(300), a.year("startDate"),
-                listOfNotNull(canonical, titles.str("en")).firstOrNull { it != name }.orEmpty().take(300), it.obj("relationships").obj("categories").rows("data")
-                    .mapNotNull { tag -> genres[tag.str("id")] }.take(12),
-                a.obj("posterImage").str("medium"), "https://kitsu.app/anime/$id", a.str("synopsis").orEmpty().clean(),
-                a.num("episodeLength")?.takeIf { n -> n > 0 }, a.num("episodeCount")?.takeIf { n -> n > 0 },
-                a.number("averageRating")?.let { rating -> Score("Kitsu", rating, 100) }, language = language)
-        }
+        return data.rows("data").mapNotNull { animeWork(it, query, genres) }
+    }
+
+    /** Without a [query] the anime keeps the name Kitsu files it under. */
+    internal fun animeWork(row: JsonObject, query: TitleQuery? = null, genres: Map<String?, String?> = emptyMap()): Work? {
+        val a = row.obj("attributes")
+        val id = row.num("id") ?: return null
+        if (a.bool("nsfw")) return null
+        val titles = a.obj("titles")
+        val canonical = a.str("canonicalTitle")
+        val variants = titles.keys.mapNotNull { locale ->
+            titles.str(locale)?.let { it to locale.substringBefore('_').takeIf { code -> code in listOf("en", "es") }.orEmpty() }
+        } + listOfNotNull(canonical?.let { it to "" }) +
+            a.strings("abbreviatedTitles").filter { query?.exact(it) == true }.map { it to query?.hint.orEmpty() }
+        val (name, language) = variants.maxWithOrNull(compareBy<Pair<String, String>> { query?.match(it.first) ?: 0 }
+            .thenBy { !query?.hint.isNullOrEmpty() && it.second == query?.hint }
+            .thenBy { it.first == canonical }) ?: return null
+        return Work("kitsu-$id", Kind.ANIME, name.take(300), a.year("startDate"),
+            listOfNotNull(canonical, titles.str("en")).firstOrNull { it != name }.orEmpty().take(300),
+            row.obj("relationships").obj("categories").rows("data").mapNotNull { tag -> genres[tag.str("id")] }.take(12),
+            a.obj("posterImage").str("medium"), "https://kitsu.app/anime/$id", a.str("synopsis").orEmpty().clean(),
+            a.num("episodeLength")?.takeIf { n -> n > 0 }, a.num("episodeCount")?.takeIf { n -> n > 0 },
+            a.number("averageRating")?.let { rating -> Score("Kitsu", rating, 100) }, language = language)
     }
 
     internal suspend fun tmdbGet(path: String, vararg params: Pair<String, Any>) =
@@ -504,27 +536,34 @@ class Sources(
             val filter = if (kind == Kind.MOVIE) genre.movie else genre.tv ?: return emptyList()
             tmdbGet("discover/$type", "language" to "es-ES", "vote_count.gte" to 250, "with_genres" to filter)
         }
-        return data.rows("results").take(10).mapNotNull {
-            val id = it.num("id") ?: return@mapNotNull null
-            val localized = it.str("title") ?: it.str("name")
-            val original = it.str("original_title") ?: it.str("original_name")
-            val name = if (original != null && query.exact(original) && it.str("original_language") == language)
-                original else localized ?: original ?: return@mapNotNull null
-            Work("tmdb$type-$id", kind, name,
-                it.year("release_date") ?: it.year("first_air_date"), language = language,
-                genres = it.strings("genre_ids").mapNotNull(String::toIntOrNull).let { ids ->
-                    genres.filterValues { genre -> (if (kind == Kind.MOVIE) genre.movie else genre.tv) in ids }.keys.toList()
-                }, image = it.str("poster_path")?.let { path -> "https://image.tmdb.org/t/p/w342$path" },
-                link = "https://www.themoviedb.org/$type/$id", description = it.str("overview").orEmpty().clean(),
-                score = it.number("vote_average")?.takeIf { _ -> (it.num("vote_count") ?: 0) > 0 }
-                    ?.let { score -> Score("TMDB", score, 10, it.num("vote_count")) })
-        }
+        return data.rows("results").take(10).mapNotNull { tmdbWork(it, kind, language, query) }
+    }
+
+    internal fun tmdbWork(row: JsonObject, kind: Kind, language: String, query: TitleQuery? = null): Work? {
+        val type = if (kind == Kind.MOVIE) "movie" else "tv"
+        val id = row.num("id") ?: return null
+        val localized = row.str("title") ?: row.str("name")
+        val original = row.str("original_title") ?: row.str("original_name")
+        val name = if (original != null && query?.exact(original) == true && row.str("original_language") == language)
+            original else localized ?: original ?: return null
+        // Lists carry genre ids; a title's own page carries the full genres.
+        val ids = row.strings("genre_ids").mapNotNull(String::toIntOrNull) + row.rows("genres").mapNotNull { it.num("id") }
+        return Work("tmdb$type-$id", kind, name,
+            row.year("release_date") ?: row.year("first_air_date"), language = language,
+            genres = genres.filterValues { genre -> (if (kind == Kind.MOVIE) genre.movie else genre.tv) in ids }.keys.toList(),
+            image = row.str("poster_path")?.let { path -> "https://image.tmdb.org/t/p/w342$path" },
+            link = "https://www.themoviedb.org/$type/$id", description = row.str("overview").orEmpty().clean(),
+            score = row.number("vote_average")?.takeIf { (row.num("vote_count") ?: 0) > 0 }
+                ?.let { score -> Score("TMDB", score, 10, row.num("vote_count")) })
     }
 
     internal suspend fun series(q: String) = (request("https://api.tvmaze.com/search/shows", "q" to q) as JsonArray).mapNotNull {
-        val show = it.obj().obj("show")
-        val id = show.num("id") ?: return@mapNotNull null
-        Work("maze-$id", Kind.SERIES, show.str("name") ?: return@mapNotNull null, show.year("premiered"),
+        mazeWork(it.obj().obj("show"))
+    }
+
+    internal fun mazeWork(show: JsonObject): Work? {
+        val id = show.num("id") ?: return null
+        return Work("maze-$id", Kind.SERIES, show.str("name") ?: return null, show.year("premiered"),
             genres = show.strings("genres"), image = show.obj("image").str("medium"), link = show.str("url"),
             description = show.str("summary").orEmpty().clean(), minutes = show.num("averageRuntime"),
             score = show.obj("rating").number("average")?.let { n -> Score("TVmaze", n, 10) },

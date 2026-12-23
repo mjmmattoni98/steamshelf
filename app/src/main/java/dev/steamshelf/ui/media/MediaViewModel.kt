@@ -39,7 +39,12 @@ class MediaViewModel(
         private set
     var browse by mutableStateOf(restoreBrowse())
         private set
+    /** The open title's saga and look-alikes, or the sagas a search names; null until they arrive. */
+    var related by mutableStateOf<View?>(null)
+        private set
     private var job: Job? = null
+    private var relatedJob: Job? = null
+    private var relatedTo: Browse? = null
     private var saving = false
     private var shownSyncErrorId = 0L
 
@@ -99,6 +104,26 @@ class MediaViewModel(
         }
     }
 
+    /** Loads next to the page itself, so neither waits for the other. Asks again if a catalog failed. */
+    private fun loadRelated(target: Browse) {
+        val wanted = target.takeIf { it.key.isNotEmpty() || it.namesSaga }
+        val current = related?.takeIf { it.browse == wanted }
+        if (wanted == relatedTo && (relatedJob?.isActive == true || current?.results?.warnings?.isEmpty() == true)) return
+        relatedJob?.cancel()
+        relatedTo = wanted
+        related = current
+        if (wanted == null) return
+        relatedJob = viewModelScope.launch {
+            try {
+                related = container.media.related(wanted, deviceMediaLocale())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The page stands on its own without them.
+            }
+        }
+    }
+
     fun show(
         target: Browse = browse,
         refresh: Boolean = false,
@@ -109,6 +134,7 @@ class MediaViewModel(
         job?.cancel()
         browse = target
         persistBrowse(target)
+        loadRelated(target)
         // Only clear the existing view when navigating to a different work detail or crossing between detail and list.
         if (view?.browse?.key != target.key) view = null
         val locale = deviceMediaLocale()
@@ -209,6 +235,7 @@ class MediaViewModel(
                 }
                 browse = target
                 persistBrowse(target)
+                loadRelated(target)
                 val deferOpinions = target.key.isNotEmpty()
                 val updated = container.media.page(target, deferOpinions = deferOpinions, locale = locale)
                 view = updated

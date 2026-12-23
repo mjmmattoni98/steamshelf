@@ -117,6 +117,7 @@ fun HTML.shelfTitlePage(
         }
         div("s-wrap") {
             if (current != null && current.stage != Stage.DONE && current.stage != Stage.DROPPED) tonightBox(item, t, now)
+            relatedPlaceholder(v.browse.key, work, t)
             div {
                 if (v.loadingOpinions) {
                     attributes["hx-get"] = "/media?key=${v.browse.key.encodeURLParameter()}&opinions=1"

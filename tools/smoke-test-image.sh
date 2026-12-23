@@ -53,7 +53,8 @@ expect() {
 pages=(/ "/?t=hour&what=read" /library "/library?sort=name&view=list" "/library?category=game&deck=verified" /explore
     /lists /stats /recommendations /games/367520 /games/620 /titles/ol-OL893414W /titles/maze-44933 /settings
     /settings/integrations)
-fragments=("/?t=half_hour&what=watch" "/library?status=active" "/library/more?sort=name&offset=1" "/media?key=owned-620&opinions=1")
+fragments=("/?t=half_hour&what=watch" "/library?status=active" "/library/more?sort=name&offset=1" "/media?key=owned-620&opinions=1"
+    /titles/ol-OL893414W/related /titles/owned-620/related "/explore/sagas?q=dune")
 
 for language in es en; do
     echo "==> Pages in $language"

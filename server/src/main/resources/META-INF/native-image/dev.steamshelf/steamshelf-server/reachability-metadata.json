@@ -864,6 +864,15 @@
       "type": "dev.steamshelf.media.ProviderFailure"
     },
     {
+      "type": "dev.steamshelf.media.Relation",
+      "methods": [
+        {
+          "name": "values",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "dev.steamshelf.media.Sources$attempt$1",
       "fields": [
         {
@@ -6130,6 +6139,38 @@
           "parameterTypes": [
             "okhttp3.FormBody"
           ]
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.media.Related",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": {
+        "lambda": {
+          "declaringClass": "dev.steamshelf.media.Relation",
+          "interfaces": [
+            "kotlin.jvm.functions.Function0"
+          ]
+        }
+      },
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
         }
       ]
     },

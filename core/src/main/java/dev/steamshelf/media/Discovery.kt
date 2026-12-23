@@ -24,7 +24,17 @@ enum class Section(val label: String) {
 }
 
 data class Pick(val work: Work, val fit: Int?, val reason: String)
-data class Group(val title: String, val picks: List<Pick>)
+
+/**
+ * [relation] marks titles that go together, such as a saga in reading order with its [positions] by key. Their previews
+ * are kept under [previewId], because the search below may show the same book in another edition.
+ */
+data class Group(
+    val title: String, val picks: List<Pick>,
+    val relation: Relation? = null, val positions: Map<String, String> = emptyMap(),
+    val previewId: String = "",
+)
+
 data class Metric(val name: String, val value: String)
 
 /** Per-category tally of a library, split by tracking stage. */

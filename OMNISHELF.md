@@ -10,6 +10,22 @@ OmniShelf es la evolución de SteamShelf. Los juegos que ya tienes aparecen en l
 4. En **Biblioteca** filtra por categoría, título, autor y estado. Guarda una página o un porcentaje de lectura, temporada y episodio en una serie, o episodios vistos en un anime. Las notas personales admiten hasta 2.000 caracteres y la puntuación va de 1 a 10 en pasos de 0,5. Los juegos que ya tenías se editan desde **Gestionar juego**.
 5. Crea una lista en **Listas**, añade obras desde sus fichas y ordénalas por prioridad. Todas las listas admiten cualquier categoría: las antiguas listas de juegos se convierten en listas normales la primera vez que se abre la nueva versión, y se guarda una copia en `library-cache/lists-before-merge.json`. **Estadísticas** (en Android, **Datos**) reúne el recuento por categoría, las valoraciones y los cambios de seguimiento. El tiempo estimado suma minutos de juego, películas terminadas y episodios con duración conocida. En las series solo cuenta los episodios indicados de la temporada actual.
 
+### Sagas y títulos relacionados
+
+En **Explorar** escribe el nombre de una saga, por ejemplo *Nacidos de la bruma*, *trilogía de los tres cuerpos* o *Geralt de Rivia*. Encima de los resultados aparecen sus títulos en orden, aunque ninguno lleve ese nombre. Con **Todo** seleccionado sale una fila por categoría, como los libros y las películas de *Harry Potter*.
+
+Cada ficha muestra debajo del seguimiento hasta tres grupos: la saga, con el título abierto señalado; más obras del mismo autor, director o estudio; y títulos parecidos. En Android, los de un juego que ya tienes están en **Opiniones**. Las obras añadidas a mano y los juegos sin correspondencia en Steam no tienen relacionados.
+
+| Categoría | Saga | Mismo creador | Parecidos |
+| --- | --- | --- | --- |
+| Libros | Wikidata y, si no la tiene, Open Library | Open Library | Open Library, por temas compartidos y un libro por autor |
+| Cine | Wikidata, o la colección de TMDB en las fichas de TMDB | Wikidata o TMDB | Wikipedia o TMDB |
+| Series | Wikidata | | Wikipedia y TVmaze, o TMDB |
+| Anime | Kitsu, temporadas y obras derivadas | | Recomendaciones de AniList |
+| Videojuegos | Wikidata | Steam | Steam |
+
+El orden y los números son los de Wikidata. Una saga puede estar incompleta si falta allí un volumen o su enlace al catálogo. Si una fuente no responde solo desaparece su grupo.
+
 ### Idioma de los resultados
 
 En **Explorar** escribe el título que prefieras. Por ejemplo, *El nombre del viento* y *The Name of the Wind* abren ediciones del mismo libro. En libros, películas, series y anime, OmniShelf da prioridad al título que coincide con la búsqueda, incluso si omites las tildes. Si el catálogo solo ofrece otro idioma, se conserva ese resultado. Cuando el título es idéntico en ambos idiomas, la búsqueda puede ser ambigua.
@@ -52,7 +68,7 @@ Las portadas de las obras guardadas se conservan aparte del límite de 128 MiB p
 
 ### Datos y opiniones
 
-La ficha muestra primero los datos guardados. Las opiniones pendientes se cargan por separado y el texto de las reseñas externas queda fuera del almacenamiento persistente. El servidor mantiene hasta 48 consultas en memoria. Las búsquedas duran cinco minutos, las opiniones de juegos diez minutos y las demás hasta una hora. Los fallos parciales se vuelven a intentar tras 30 segundos. Los proveedores reciben las consultas o identificadores necesarios.
+La ficha muestra primero los datos guardados. Las opiniones pendientes se cargan por separado y el texto de las reseñas externas queda fuera del almacenamiento persistente. El servidor mantiene hasta 48 consultas en memoria. Las búsquedas duran cinco minutos, las opiniones de juegos diez minutos y las demás hasta una hora. Las sagas y los títulos relacionados se cargan aparte y duran doce horas. Los fallos parciales se vuelven a intentar tras 30 segundos, o cinco minutos en los relacionados. Los proveedores reciben las consultas o identificadores necesarios.
 
 En disco se conservan hasta 512 registros públicos de Open Library y Wikidata durante 24 horas en `library-cache/catalog-facts.json`. Incluyen puntuaciones, duración e identificador de IMDb cuando están disponibles. Si la búsqueda de un libro ya incluye su nota, la ficha la reutiliza. Al volver a una vista, Android comprueba la revisión de la biblioteca multimedia y solo descarga sus datos si ha cambiado.
 
@@ -84,7 +100,7 @@ Añade al archivo local `.env` únicamente las variables que necesites. Docker C
 | `OMNISHELF_HARDCOVER_TOKEN` | [Hardcover](https://hardcover.app/account/api), valoraciones y reseñas por ISBN-13. También puede conectarse desde **IA y opiniones**. |
 | `OMNISHELF_TWITCH_ID`, `OMNISHELF_TWITCH_SECRET` | [IGDB](https://api-docs.igdb.com/), credenciales de aplicación Twitch. Solo funciona cuando se identifica el juego a través de su ID de Steam. |
 
-El uso de cada fuente está sujeto a sus condiciones. Los textos abreviados de [TVmaze](https://www.tvmaze.com/api) y [Wikipedia](https://es.wikipedia.org/) se atribuyen en las fichas y están sujetos a sus licencias [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) aporta datos estructurados. Data via [MDBList](https://mdblist.com/). This product uses the TMDB API but is not endorsed or certified by TMDB.
+El uso de cada fuente está sujeto a sus condiciones. Los textos abreviados de [TVmaze](https://www.tvmaze.com/api) y [Wikipedia](https://es.wikipedia.org/) se atribuyen en las fichas y están sujetos a sus licencias [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) aporta datos estructurados. Las recomendaciones de anime proceden de [AniList](https://anilist.co/). Data via [MDBList](https://mdblist.com/). This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Elegir qué ver, leer o jugar
 

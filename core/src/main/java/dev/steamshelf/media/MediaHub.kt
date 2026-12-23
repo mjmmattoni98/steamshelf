@@ -18,7 +18,10 @@ import java.util.concurrent.ConcurrentHashMap
 data class Browse(
     val section: Section = Section.HOME, val query: String = "", val kind: Kind? = null,
     val stage: Stage? = null, val key: String = "", val list: String = "", val page: Int = 0, val topic: Boolean = false,
-)
+) {
+    /** Whether the search could be the name of a saga, which [MediaHub.related] looks up. */
+    val namesSaga: Boolean get() = section == Section.SEARCH && key.isBlank() && query.isNotBlank() && !topic
+}
 
 data class View(
     val browse: Browse, val library: Discovery, val groups: List<Group> = emptyList(),
@@ -28,7 +31,12 @@ data class View(
 ) {
     val shelf get() = library.shelf
     val current get() = library.entries[detail?.work?.key ?: browse.key]
-    fun openKey(work: Work) = if (searchId.isEmpty() || work.gameId != null) work.key else "${work.key}~$searchId"
+    /** A search result opens the edition it shows; a title suggested in a [group] opens the saved one. */
+    fun openKey(work: Work, group: Group? = null): String {
+        val id = group?.previewId?.ifEmpty { null } ?: searchId
+        val saved = group?.relation != null && work.key in library.entries
+        return if (id.isEmpty() || work.gameId != null || saved) work.key else "${work.key}~$id"
+    }
     val selectedList get() = shelf.lists.find { it.id == browse.list }
     val heading get() = detail?.work?.title ?: browse.section.label
     fun heading(locale: MediaLocale) = detail?.work?.title ?: browse.section.label(locale)
@@ -212,6 +220,51 @@ class MediaHub(
                 }), offline = cachedOnly)
             }
             Section.STATS -> View(b, discovery, offline = cachedOnly)
+        }
+    }
+
+    /**
+     * What goes with the page [b] is on: the saga, more by the same creator and look-alikes of an open title, or the
+     * sagas a search names. Pages load it apart, because these catalogs take longer than the page itself.
+     */
+    suspend fun related(b: Browse, locale: MediaLocale = MediaLocale.ES): View = withContext(Dispatchers.Default) {
+        require(b.query.length <= 160) { "Invalid browse query or page number." }
+        val work = if (b.key.isBlank()) null else resolve(b.key) ?: throw NoSuchElementException()
+        repo.awaitLoaded()
+        val discovery = discoveryFor(repo.shelf.value, repo.currentItems(), repo.tagNames.value)
+        val language = locale.name.lowercase()
+        val results = when {
+            work != null -> if (work.canHaveRelated) lookup(Lookup(work = work, related = true, language = language)) else Results()
+            b.namesSaga -> lookup(Lookup(query = b.query, kind = b.kind, related = true, language = language))
+            else -> Results()
+        }
+        // The same page always gets the same id, so reopening it doesn't push other previews out.
+        val previewId = UUID.nameUUIDFromBytes("related:${b.key}:${b.kind}:${b.query}".toByteArray()).toString()
+        View(b, discovery, relatedGroups(results.related, discovery, locale, previewId, nameKind = work == null && b.kind == null),
+            detail = work?.let { discovery.pick(it, locale) }, results = results.localized(locale))
+    }
+
+    private fun relatedGroups(
+        related: List<Related>, discovery: Discovery, locale: MediaLocale, previewId: String, nameKind: Boolean,
+    ): List<Group> {
+        if (related.isEmpty()) return emptyList()
+        val byGame = discovery.entries.values.filter { it.work.steamId != null }.associateBy { it.work.steamId }
+        // The same film can be saved from TMDB and suggested by Wikipedia: its name and year say it's the same.
+        fun Work.identity() = Triple(kind, plainText(title), year)
+        val byName = discovery.shelf.entries.values.associateBy { it.work.identity() }
+        return related.mapNotNull { group ->
+            val keys = mutableMapOf<String, String>()
+            val works = group.works.filter { runCatching { it.validate() }.isSuccess }.map { found ->
+                val saved = discovery.entries[found.key] ?: found.steamId?.let { byGame[it] }
+                    ?: found.takeIf { it.year != null }?.let { byName[it.identity()] }
+                (saved?.work ?: found).also {
+                    keys[found.key] = it.key
+                    if (saved == null) remember("${it.key}~$previewId", it)
+                }
+            }.distinctBy { it.key }
+            if (works.isEmpty()) return@mapNotNull null
+            val title = group.heading(locale) + if (nameKind) " · ${works.first().kind.label(locale)}" else ""
+            Group(title, works.map { discovery.pick(it, locale) }, group.relation, group.positions.mapKeys { keys[it.key] ?: it.key }, previewId)
         }
     }
 

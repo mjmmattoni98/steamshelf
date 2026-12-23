@@ -5,7 +5,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.*
 
 // Cross-language page links identify the same article even when its titles share no words.
-private data class Article(
+internal data class Article(
     val id: Int, val title: String, val other: String?, val entity: String?, val subject: String,
     val intro: String, val image: String?, val language: String,
 ) {
@@ -20,10 +20,16 @@ private val year = Regex("\\b(18|19|20)[0-9]{2}\\b")
 private val qualifier = Regex(" \\((?:película|serie de televisión|anime|manga|film|TV series|[0-9]{4} film)[^)]*\\)$")
 private fun String.withoutQualifier() = replace(qualifier, "")
 
-private suspend fun Sources.articles(language: String, search: String, limit: Int): List<Article> {
+internal suspend fun Sources.articles(language: String, search: String, limit: Int): List<Article> =
+    articles(language, limit, "generator" to "search", "gsrsearch" to search, "gsrlimit" to limit)
+
+/** At most 20 [titles]: Wikipedia returns no more summaries at once. */
+internal suspend fun Sources.articlesNamed(language: String, titles: List<String>): List<Article> =
+    if (titles.isEmpty()) emptyList() else articles(language, 20, "titles" to titles.joinToString("|"))
+
+private suspend fun Sources.articles(language: String, limit: Int, vararg selection: Pair<String, Any>): List<Article> {
     val data = request("https://$language.wikipedia.org/w/api.php",
-        "action" to "query", "format" to "json", "formatversion" to 2,
-        "generator" to "search", "gsrsearch" to search, "gsrlimit" to limit,
+        "action" to "query", "format" to "json", "formatversion" to 2, *selection,
         "prop" to "langlinks|pageprops|pageterms|extracts|pageimages", "ppprop" to "wikibase_item",
         "wbptterms" to "description", "lllang" to if (language == "es") "en" else "es", "lllimit" to limit,
         "explaintext" to 1, "exintro" to 1, "exchars" to 900, "exlimit" to limit,
@@ -36,6 +42,12 @@ private suspend fun Sources.articles(language: String, search: String, limit: In
             page.obj("thumbnail").str("source")?.takeIf { it.startsWith("https://") }, language)
     }
 }
+
+/** [spanishId] is the same film's Spanish page, whose key every language shares. */
+internal fun Article.filmWork(spanishId: Int?, artwork: String?, localized: String? = null) =
+    Work(if (spanishId != null) "wiki-$spanishId" else "wikien-$id", Kind.MOVIE, (localized ?: name).take(300),
+        year.find("$subject $title")?.value?.toIntOrNull(), by = subject.take(250), link = url, description = intro,
+        image = artwork, language = language)
 
 private data class PageReference(val id: Int, val image: String?)
 
@@ -77,13 +89,8 @@ internal suspend fun Sources.movies(query: TitleQuery): Results {
     val works = pages.map { page ->
         val counterpart = spanish[page.entity]
         val id = counterpart?.id ?: linked[page.entity]?.id ?: page.id.takeIf { page.language == "es" }
-        val key = if (id != null) "wiki-$id" else "wikien-${page.id}"
         val localized = page.documentedTitle(query)
-        Work(key, Kind.MOVIE, (localized ?: page.name).take(300),
-            year.find("${page.subject} ${page.title}")?.value?.toIntOrNull(),
-            by = page.subject.take(250), link = page.url, description = page.intro,
-            image = page.image ?: counterpart?.image ?: linked[page.entity]?.image ?: covers[page.entity]?.image,
-            language = page.language)
+        page.filmWork(id, page.image ?: counterpart?.image ?: linked[page.entity]?.image ?: covers[page.entity]?.image, localized)
     }
     val preferEnglish = query.hint.isEmpty() && pages.any {
         it.language == "es" && query.exact(it.name) && it.intro.take(150).contains(spanishRelease)

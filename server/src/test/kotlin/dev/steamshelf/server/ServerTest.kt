@@ -88,6 +88,8 @@ class ServerTest {
     private val providerCalls = CopyOnWriteArrayList<okhttp3.Request>()
     private val cover = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQImWP8z8Dwn4GBgYGJAQoAHxcCAi5/y90AAAAASUVORK5CYII=")
 
+    @Volatile private var sagaVolumes = false
+
     private fun providerClient() = FakeBackend.routingClient(steam).newBuilder().apply {
         interceptors().add(0, okhttp3.Interceptor { chain ->
             val request = chain.request()
@@ -96,7 +98,7 @@ class ServerTest {
                 return@Interceptor okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
                     .code(200).message("art").body(cover.toResponseBody("image/png".toMediaType())).build()
             }
-            if (request.url.host !in setOf("openrouter.ai", "api.themoviedb.org", "api.trakt.tv", "api.hardcover.app", "openlibrary.org")) {
+            if (request.url.host !in setOf("openrouter.ai", "api.themoviedb.org", "api.trakt.tv", "api.hardcover.app", "openlibrary.org", "query.wikidata.org")) {
                 return@Interceptor chain.proceed(request)
             }
             providerCalls.add(request)
@@ -105,8 +107,9 @@ class ServerTest {
                     val spanish = request.url.queryParameter("lang") == "es"
                     val title = if (spanish) "El nombre del viento" else "The Name of the Wind"
                     val art = if (spanish) 122 else 123
+                    val second = if (sagaVolumes) """,{"key":"/works/OL2W","title":"Second","author_name":["Patrick Rothfuss"]}""" else ""
                     200 to """{"docs":[{"key":"/works/OL8479867W","title":"The Name of the Wind","ratings_average":4.3,
-                        "editions":{"docs":[{"title":"$title","cover_i":$art}]}}]}"""
+                        "editions":{"docs":[{"title":"$title","cover_i":$art}]}}$second]}"""
                 }
                 "/api/v1/key" -> if (request.header("Authorization") == "Bearer test-router-private") 200 to """{"data":{"limit":0}}"""
                     else 401 to "rejected"
@@ -115,6 +118,11 @@ class ServerTest {
                 "/3/find/tt11280740" -> 200 to """{"tv_results":[{"id":95396}]}"""
                 "/3/tv/95396/reviews" -> 200 to """{"results":[{"content":"Beautiful shots","author":"Art"}]}"""
                 "/3/tv/95396" -> 200 to """{"reviews":{"results":[{"content":"Una serie excelente","author":"Ana"}]}}"""
+                "/sparql" -> 200 to """{"results":{"bindings":[${listOf("1" to "OL8479867W", "2" to "OL2W").joinToString(",") { (n, id) ->
+                    """{"s":{"value":"http://www.wikidata.org/entity/Q1"},"w":{"value":"http://www.wikidata.org/entity/Q1$n"},
+                        "sagaNames":{"value":"es:Crónica del asesino de reyes"},"names":{"value":"es:Volumen $n"},
+                        "position":{"value":"$n"},"book":{"value":"$id"}}"""
+                }}]}}"""
                 "/genres/shows" -> 200 to """[{"name":"Drama"}]"""
                 "/v1/graphql" -> when {
                     request.header("Authorization") != "Bearer test-hardcover-private" -> 401 to """{"error":"invalid_token"}"""
@@ -356,6 +364,43 @@ class ServerTest {
         web.post("/settings/sign-out")
         assertTrue(container.integrations.status().saved.isEmpty())
         assertEquals(HttpStatusCode.Unauthorized, mobile.get(api) { header(HttpHeaders.Authorization, token) }.status)
+    }
+
+    @Test
+    fun `a saga leads the search and its volumes come with every title`() = app {
+        val web = browser()
+        web.setUpOwner()
+        sagaVolumes = true
+        suspend fun fragment(url: String) = web.get(url) { header("HX-Request", "true"); header(HttpHeaders.AcceptLanguage, "es") }
+        val query = "q=${"crónica asesino reyes".encodeURLParameter()}&kind=BOOK"
+        assertTrue("the search doesn't wait for the saga", web.get("/explore?$query").bodyAsText().contains("hx-get=\"/explore/sagas?q="))
+        assertFalse(web.get("/explore").bodyAsText().contains("/explore/sagas"))
+        val page = fragment("/explore/sagas?$query").bodyAsText()
+        assertTrue(page.contains("Saga · Crónica del asesino de reyes"))
+        assertTrue(page.indexOf("1. Volumen 1") in 0 until page.indexOf("2. Volumen 2"))
+        val second = requireNotNull(Regex("/titles/(ol-OL2W~[a-f0-9-]+)").find(page)).groupValues[1]
+        val title = web.get("/titles/$second") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
+        assertTrue(title.contains("<h1>Volumen 2</h1>"))
+        assertTrue("the page doesn't wait for other catalogs", title.contains("hx-get=\"/titles/$second/related\""))
+
+        suspend fun related(key: String) = fragment("/titles/$key/related")
+        val rows = related(second).bodyAsText()
+        assertFalse(rows.contains("<html"))
+        assertTrue(rows.contains("Estás aquí"))
+        val first = requireNotNull(Regex("/titles/(ol-OL8479867W~[a-f0-9-]+)").find(rows)).groupValues[1]
+        assertEquals("reopening it keeps the same links", rows, related(second).bodyAsText())
+
+        val work = requireNotNull(container.media.resolve(first))
+        container.repository.changeShelf(Change(Operation.SAVE, work.key, Entry(work, Stage.DONE), revision = container.repository.shelf.value.revision))
+        val saved = related(second).bodyAsText()
+        assertTrue(saved.contains("En tu biblioteca · Terminado"))
+        assertTrue("a saved volume opens its own page", saved.contains("href=\"/titles/ol-OL8479867W\""))
+
+        assertEquals("/titles/$second", web.get("/titles/$second/related").headers[HttpHeaders.Location])
+        assertEquals(HttpStatusCode.NotFound, related("ol-OL404W").status)
+        val game = container.repository.items.first().first().appId
+        assertTrue(web.get("/games/$game").bodyAsText().contains("hx-get=\"/titles/owned-$game/related\""))
+        assertEquals(HttpStatusCode.OK, related("owned-$game").status)
     }
 
     @Test

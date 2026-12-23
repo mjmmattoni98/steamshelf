@@ -186,6 +186,22 @@ class SteamApi(
         now: Long,
         language: String = SteamLanguage.ENGLISH,
     ): List<StoreInfo> {
+        val byId = storeItems(appIds, countryCode, language)
+        return appIds.map { id ->
+            val item = byId[id]
+            if (item == null || item.success != 1) StoreInfo(appId = id, fetchedAt = now, found = false)
+            else item.toStoreInfo(id, now, language)
+        }
+    }
+
+    /** The base games among [appIds], named and in that order. DLC, soundtracks and delisted apps are left out. */
+    suspend fun getStoreGames(appIds: List<Int>, countryCode: String, now: Long, language: String): List<SteamStoreMatch> {
+        if (appIds.isEmpty()) return emptyList()
+        val byId = storeItems(appIds, countryCode, language)
+        return appIds.mapNotNull { id -> byId[id]?.toMatch(now, language) }
+    }
+
+    private suspend fun storeItems(appIds: List<Int>, countryCode: String, language: String): Map<Int?, StoreItemDto> {
         val input = buildJsonObject {
             putJsonArray("ids") { appIds.forEach { id -> addJsonObject { put("appid", id) } } }
             putJsonObject("context") {
@@ -199,12 +215,7 @@ class SteamApi(
             .build()
         val items = json.decodeFromString<StoreItemsEnvelope>(get(url)).response.storeItems
         // Unknown apps come back with appid 0 and the requested id in "id".
-        val byId = items.associateBy { it.appid?.takeIf { id -> id != 0 } ?: it.id }
-        return appIds.map { id ->
-            val item = byId[id]
-            if (item == null || item.success != 1) StoreInfo(appId = id, fetchedAt = now, found = false)
-            else item.toStoreInfo(id, now, language)
-        }
+        return items.associateBy { it.appid?.takeIf { id -> id != 0 } ?: it.id }
     }
 
     /**
@@ -236,12 +247,14 @@ class SteamApi(
             .addQueryParameter("input_json", input.toString())
             .build()
         val items = json.decodeFromString<StoreItemsEnvelope>(get(url)).response.storeItems
-        return items.mapNotNull { item ->
-            val id = item.appid?.takeIf { it > 0 } ?: item.id?.takeIf { it > 0 } ?: return@mapNotNull null
-            val name = item.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (item.success != 1 || item.type != 0) return@mapNotNull null
-            SteamStoreMatch(appId = id, name = name, store = item.toStoreInfo(id, now, language))
-        }
+        return items.mapNotNull { it.toMatch(now, language) }
+    }
+
+    private fun StoreItemDto.toMatch(now: Long, language: String): SteamStoreMatch? {
+        val appId = appid?.takeIf { it > 0 } ?: id?.takeIf { it > 0 } ?: return null
+        val title = name?.takeIf { it.isNotBlank() } ?: return null
+        if (success != 1 || type != 0) return null
+        return SteamStoreMatch(appId = appId, name = title, store = toStoreInfo(appId, now, language))
     }
 
     private fun kotlinx.serialization.json.JsonObjectBuilder.putStoreDataRequest() {

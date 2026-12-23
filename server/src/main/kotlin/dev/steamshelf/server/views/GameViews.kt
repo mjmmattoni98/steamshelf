@@ -2,6 +2,7 @@ package dev.steamshelf.server.views
 
 import dev.steamshelf.media.Kind
 import dev.steamshelf.media.Stage
+import dev.steamshelf.media.asEntry
 import dev.steamshelf.server.views.shelf.ShelfNav
 import dev.steamshelf.server.views.shelf.ShelfPaths
 import dev.steamshelf.server.views.shelf.Tx
@@ -9,6 +10,7 @@ import dev.steamshelf.server.views.shelf.duration
 import dev.steamshelf.server.views.shelf.expandableText
 import dev.steamshelf.server.views.shelf.fact
 import dev.steamshelf.server.views.shelf.hero
+import dev.steamshelf.server.views.shelf.relatedPlaceholder
 import dev.steamshelf.server.views.shelf.progressBar as shelfProgress
 import dev.steamshelf.server.views.shelf.shelfPage
 import dev.steamshelf.shelf.ShelfItem
@@ -86,6 +88,7 @@ fun HTML.gamePage(
         gameHero(item, tagNames, t)
         div("s-wrap") {
             gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs, embedded = true)
+            if (item.steamAppId != null) relatedPlaceholder(ShelfItem.ownedKey(item.appId), item.asEntry(tagNames).work, t)
             section("s-section") {
                 attributes["aria-label"] = t("Opiniones", "Reviews")
                 div {

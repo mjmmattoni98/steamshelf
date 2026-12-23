@@ -11,6 +11,7 @@ internal fun String.titleWords(): String = Normalizer.normalize(lowercase(), Nor
 
 private val spanish = setOf("el", "la", "los", "las", "de", "del", "al", "un", "una", "mi", "en", "y", "con", "sin", "por", "para", "que", "es")
 private val english = setOf("the", "of", "an", "and", "in", "on", "at", "to", "with", "without", "from", "for", "my", "is", "it", "you")
+internal val FILLER_WORDS = spanish + english
 
 /** The title itself outranks any language guess, including for one-word and romanized titles. */
 internal class TitleQuery(val text: String) {

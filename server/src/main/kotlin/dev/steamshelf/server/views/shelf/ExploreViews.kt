@@ -1,6 +1,5 @@
 package dev.steamshelf.server.views.shelf
 
-import dev.steamshelf.media.Entry
 import dev.steamshelf.media.Kind
 import dev.steamshelf.media.View
 import dev.steamshelf.media.themeLabel
@@ -10,7 +9,6 @@ import dev.steamshelf.server.views.icon
 import dev.steamshelf.server.views.mediaManualForm
 import dev.steamshelf.server.views.noTextCorrection
 import dev.steamshelf.shelf.ShelfIndex
-import dev.steamshelf.shelf.ShelfItem
 import io.ktor.http.encodeURLParameter
 import kotlinx.html.ButtonType
 import kotlinx.html.FormMethod
@@ -50,8 +48,8 @@ fun HTML.explorePage(v: View, index: ShelfIndex, chrome: PageChrome) {
                             input(type = InputType.search, name = "q") {
                                 value = v.browse.query
                                 maxLength = "160"
-                                placeholder = t("Título, autor o ISBN", "Title, author or ISBN")
-                                attributes["aria-label"] = t("Título, autor o ISBN", "Title, author or ISBN")
+                                placeholder = t("Título, saga, autor o ISBN", "Title, saga, author or ISBN")
+                                attributes["aria-label"] = t("Título, saga, autor o ISBN", "Title, saga, author or ISBN")
                                 noTextCorrection()
                             }
                         }
@@ -80,11 +78,12 @@ fun HTML.explorePage(v: View, index: ShelfIndex, chrome: PageChrome) {
                     }
                 }
                 p("s-sub") {
-                    +t("Busca en Steam, Open Library, TMDB, TVmaze, Kitsu y Wikipedia, en español e inglés. Abrir un resultado no cambia tu biblioteca.",
-                        "Searches Steam, Open Library, TMDB, TVmaze, Kitsu and Wikipedia in Spanish and English. Opening a result never changes your library.")
+                    +t("Busca en Steam, Open Library, TMDB, TVmaze, Kitsu y Wikipedia, en español e inglés. Con el nombre de una saga verás sus títulos en orden. Abrir un resultado no cambia tu biblioteca.",
+                        "Searches Steam, Open Library, TMDB, TVmaze, Kitsu and Wikipedia in Spanish and English. Type the name of a saga to see its titles in order. Opening a result never changes your library.")
                 }
             }
 
+            sagasPlaceholder(v.browse, t)
             val groups = v.groups.filter { it.picks.isNotEmpty() }
             if (groups.isEmpty()) {
                 val start = v.browse.query.isBlank()
@@ -98,29 +97,7 @@ fun HTML.explorePage(v: View, index: ShelfIndex, chrome: PageChrome) {
                 section("s-section") {
                     div("s-section-head") { h2 { +group.title } }
                     ul("s-grid") {
-                        group.picks.forEach { pick ->
-                            val work = pick.work
-                            val owned = index[work.key]
-                            val item = owned ?: ShelfItem.of(Entry(work))
-                            val badge = when {
-                                work.gameId != null -> t("Tuyo", "Owned") + " · " + t.stage(item.stage)
-                                owned != null -> t("En tu biblioteca", "In your library") + " · " + t.stage(owned.stage)
-                                else -> null
-                            }
-                            li {
-                                div("s-card") {
-                                    attributes["data-kind"] = work.kind.name
-                                    a(href = ShelfPaths.title(v.openKey(work))) {
-                                        cover(item, badge = badge)
-                                        span("s-name") { +work.title }
-                                        span("s-meta") {
-                                            +work.subtitle(chrome.locale)
-                                            if (pick.reason.isNotBlank()) +" · ${pick.fit}% · ${pick.reason}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        group.picks.forEach { pick -> li { workCard(pick, group, v, index, t) } }
                     }
                 }
             }
@@ -151,6 +128,7 @@ fun HTML.explorePage(v: View, index: ShelfIndex, chrome: PageChrome) {
                 p {
                     a("https://www.tvmaze.com/api") { +"TVmaze" }; +" · "
                     a("https://es.wikipedia.org/") { +"Wikipedia" }; +" · "
+                    a("https://www.wikidata.org/") { +"Wikidata" }; +" · "
                     a("https://creativecommons.org/licenses/by-sa/4.0/") { +"CC BY-SA" }
                 }
                 if ("TMDB" in v.results.providers) p {

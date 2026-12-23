@@ -19,6 +19,7 @@ import dev.steamshelf.server.views.shelf.Tonight
 import dev.steamshelf.server.views.shelf.homePage
 import dev.steamshelf.server.views.shelf.progressLine
 import dev.steamshelf.server.views.shelf.reason
+import dev.steamshelf.server.views.shelf.relatedFragment
 import dev.steamshelf.server.views.shelf.tonightFragment
 import dev.steamshelf.shelf.ShelfItem
 import dev.steamshelf.shelf.TonightPlanner
@@ -223,12 +224,32 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         call.respondHtmlPage { shelfTitlePage(view, layout, container.clock(), filters = filters, showAllReviews = showAll) }
     }
 
-    get(ShelfPaths.EXPLORE) {
-        val p = call.request.queryParameters
+    get("/titles/{key}/related") {
+        val key = call.parameters["key"].orEmpty()
+        if (call.request.header("HX-Request") != "true") return@get call.respondRedirect(ShelfPaths.title(key))
         val layout = call.chrome()
-        val kind = p["kind"]?.takeIf { it.isNotBlank() }?.let { raw -> Kind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
-        val browse = Browse(Section.SEARCH, p["q"].orEmpty().trim().take(160), kind, topic = p["topic"] == "1")
-        val view = container.media.page(browse, locale = layout.locale)
+        val view = try {
+            container.media.related(Browse(key = key), layout.locale)
+        } catch (_: NoSuchElementException) {
+            return@get call.respond(HttpStatusCode.NotFound)
+        }
+        call.respondHtmlFragment(relatedFragment(view, service.index(), Tx(layout.locale)))
+    }
+
+    fun searchOf(p: Parameters) = Browse(Section.SEARCH, p["q"].orEmpty().trim().take(160),
+        p["kind"]?.takeIf { it.isNotBlank() }?.let { raw -> Kind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } },
+        topic = p["topic"] == "1")
+
+    get(ShelfPaths.EXPLORE + "/sagas") {
+        if (call.request.header("HX-Request") != "true") return@get call.respondRedirect(ShelfPaths.EXPLORE)
+        val layout = call.chrome()
+        val view = container.media.related(searchOf(call.request.queryParameters), layout.locale)
+        call.respondHtmlFragment(relatedFragment(view, service.index(), Tx(layout.locale)))
+    }
+
+    get(ShelfPaths.EXPLORE) {
+        val layout = call.chrome()
+        val view = container.media.page(searchOf(call.request.queryParameters), locale = layout.locale)
         val index = service.index()
         call.respondHtmlPage { explorePage(view, index, layout) }
     }
