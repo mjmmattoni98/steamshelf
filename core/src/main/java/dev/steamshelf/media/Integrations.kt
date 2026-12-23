@@ -48,4 +48,13 @@ class IntegrationEdit(
 fun interface MediaProvider {
     suspend fun lookup(input: Lookup): Results
     fun needsFetch(work: Work): Boolean = true
+
+    /** [work] with its current length and episodes; null when its catalog can't be asked. Failures are thrown. */
+    suspend fun length(work: Work): Work? = null
+
+    /** The saga [work] belongs to, in order. Failures are thrown. */
+    suspend fun saga(work: Work): Related? = null
+
+    /** The catalog title of each of [rows], all of one category. Failures are thrown. */
+    suspend fun match(rows: List<HistoryRow>): List<HistoryMatch> = rows.map { HistoryMatch() }
 }

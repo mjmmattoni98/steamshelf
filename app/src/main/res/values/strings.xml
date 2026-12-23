@@ -548,7 +548,6 @@
     <string name="media_critic_score">Critics · %1$s · %2$s</string>
 
     <string name="media_manage_game">Manage game</string>
-    <string name="media_watched_episode">Watched episode %1$d</string>
     <string name="media_edit_tracking">%1$s · Edit</string>
     <string name="media_save_to_library">Save to my library</string>
     <string name="media_no_rating">No rating</string>
@@ -682,7 +681,7 @@
     </plurals>
 
     <!-- Direction C: Library -->
-    <string name="shelf_search_hint">Search titles, authors, studios</string>
+    <string name="shelf_search_hint">Search titles, authors, notes</string>
     <string name="shelf_category_all">All</string>
     <plurals name="shelf_count">
         <item quantity="one">%1$s title</item>
@@ -822,4 +821,139 @@
     <string name="stats_history">Activity history</string>
     <string name="stats_history_empty">Progress updates will appear here.</string>
     <string name="stats_history_more">Show more</string>
+
+    <!-- Logging, dates, diary, saved views, backups and imported histories -->
+    <string name="log_watched_series">Watched S%1$d · E%2$d</string>
+    <string name="log_watched_ep">Watched ep %1$d</string>
+    <string name="log_finished_movie">Watched</string>
+    <string name="log_finished_book">Finished</string>
+    <string name="log_finished">Finished</string>
+    <string name="log_again_movie">Watched again</string>
+    <string name="log_again_book">Read again</string>
+    <string name="log_again_game">Play again</string>
+    <string name="log_again_watch">Watch again</string>
+    <string name="log_set_page">I\'m on page…</string>
+    <string name="log_page_title">Where are you in %1$s?</string>
+    <string name="log_page_label">Page</string>
+    <string name="log_percent_label">Percentage read</string>
+    <string name="log_saved">Saved: %1$s</string>
+    <string name="log_saved_finished">%1$s finished</string>
+    <string name="episode_next">Next: %1$s</string>
+    <string name="episode_up_to_date">Up to date</string>
+    <string name="line_up_to_date">%1$s · up to date</string>
+    <string name="home_coming_up">Coming up</string>
+    <string name="home_new_episodes">New episodes</string>
+    <string name="home_today">Today</string>
+    <string name="home_tomorrow">Tomorrow</string>
+    <string name="home_sagas">Continue your sagas</string>
+    <string name="home_saga_progress">%1$d of %2$d</string>
+    <string name="home_saga_after">After %1$s</string>
+    <string name="home_saga_dismiss">Don\'t suggest %1$s</string>
+    <string name="home_for_you">For you</string>
+    <string name="home_more_games">More games that fit you</string>
+    <string name="saga_next">You\'ve finished %1$d of %2$d. Next: %3$s</string>
+    <string name="pending_conflict">“%1$s” also changed on the server, so your change is on hold.</string>
+    <string name="pending_use_mine">Use mine</string>
+    <string name="pending_keep_server">Keep the server\'s</string>
+    <string name="pending_send_now">Send now</string>
+    <string name="date_started">Started</string>
+    <string name="date_finished">Finished</string>
+    <string name="date_watched">Watched on</string>
+    <string name="date_none">%1$s: no date</string>
+    <string name="date_value">%1$s: %2$s</string>
+    <string name="date_clear">Clear date</string>
+    <string name="times_since">since %1$s</string>
+    <string name="details_edit">Edit details</string>
+    <string name="details_length">Correct length</string>
+    <string name="details_author">Author, director or studio</string>
+    <string name="details_pages">Pages</string>
+    <string name="details_minutes">Length in minutes</string>
+    <string name="details_minutes_episode">Minutes an episode</string>
+    <string name="details_episodes">Episodes</string>
+    <string name="details_episodes_seasons">Episodes in each season, like 9, 10</string>
+    <string name="details_catalog">Use the catalog\'s</string>
+    <string name="game_journal">Notes and dates</string>
+    <string name="game_journal_hint">Launch options, mods, where you left off… Never sent to any AI.</string>
+    <string name="found_in_notes">In your notes: %1$s</string>
+    <string name="views_save">Save this view</string>
+    <string name="views_name">Name</string>
+    <string name="views_hint">Keeps the filters, search and order you have now. The same name replaces it.</string>
+    <string name="views_delete">Delete view %1$s</string>
+    <string name="diary_title">Diary</string>
+    <string name="diary_all_years">All years</string>
+    <string name="diary_empty">What you finish will be kept here with its date.</string>
+    <string name="diary_again">time %1$d</string>
+    <string name="diary_year">Your %1$d</string>
+    <string name="diary_finished">Finished</string>
+    <string name="diary_time">Time</string>
+    <string name="diary_pages">Pages</string>
+    <string name="diary_average">Average rating</string>
+    <string name="diary_longest">Longest: %1$s</string>
+    <string name="diary_by_month">Finished by month</string>
+    <string name="diary_show_all">Show all %1$d</string>
+    <string name="settings_pace">Reading pace</string>
+    <string name="settings_pace_hint">Turns page counts into time in Tonight, the time filters and Stats.</string>
+    <string name="settings_pace_label">Pages an hour</string>
+    <string name="settings_backup">Backup and import</string>
+    <string name="settings_backup_hint">The backup has your titles, notes, lists, ratings, dates and game statuses. It has no keys or tokens, but it does have your private notes.</string>
+    <string name="settings_backup_save">Save backup</string>
+    <string name="settings_backup_saved">Backup saved.</string>
+    <string name="settings_backup_restore">Restore</string>
+    <string name="settings_backup_restored">Backup restored.</string>
+    <string name="settings_backup_invalid">That file isn\'t an OmniShelf backup.</string>
+    <string name="settings_backup_wait">Wait for the first Steam sync to finish, then try again.</string>
+    <string name="settings_backup_question">What should happen to what is here now?</string>
+    <string name="settings_backup_merge">Keep it and add what is missing</string>
+    <string name="settings_backup_replace">Replace it</string>
+    <string name="settings_import_history">Import Goodreads, Letterboxd or MyAnimeList</string>
+    <string name="import_title">Import your history</string>
+    <string name="import_how">Export your data from Goodreads (.csv), Letterboxd (.zip) or MyAnimeList (.xml.gz), then choose the file. Nothing is saved until you confirm.</string>
+    <string name="import_choose">Choose file</string>
+    <string name="import_looking">Looking up your %1$s titles</string>
+    <string name="import_count">%1$d of %2$d</string>
+    <string name="import_paused">The catalog stopped answering. What was found so far is kept.</string>
+    <string name="import_continue">Continue</string>
+    <string name="import_discard">Discard</string>
+    <string name="import_result">%1$d found · %2$d to check · %3$d not found</string>
+    <string name="import_check">Tick the ones that are right</string>
+    <string name="import_missing">Also add the ones not found and those I don\'t tick, without cover or reviews</string>
+    <string name="import_keep">Titles already in your library keep your rating, notes and progress.</string>
+    <string name="import_save">Save to library</string>
+    <string name="import_match">%1$s → %2$s</string>
+    <plurals name="log_watched_count">
+        <item quantity="one">Watched %1$d episode</item>
+        <item quantity="other">Watched %1$d episodes</item>
+    </plurals>
+    <plurals name="log_read_pages">
+        <item quantity="one">Read %1$d page</item>
+        <item quantity="other">Read %1$d pages</item>
+    </plurals>
+    <plurals name="home_in_days">
+        <item quantity="one">In %1$d day</item>
+        <item quantity="other">In %1$d days</item>
+    </plurals>
+    <plurals name="home_unseen">
+        <item quantity="one">%1$d not watched</item>
+        <item quantity="other">%1$d not watched</item>
+    </plurals>
+    <plurals name="pending_edits">
+        <item quantity="one">%1$d change waiting for the server</item>
+        <item quantity="other">%1$d changes waiting for the server</item>
+    </plurals>
+    <plurals name="times_before">
+        <item quantity="one">before: %1$d time</item>
+        <item quantity="other">before: %1$d times</item>
+    </plurals>
+    <plurals name="diary_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="diary_undated">
+        <item quantity="one">%1$d finished title has no date. You can set it on its page.</item>
+        <item quantity="other">%1$d finished titles have no date. You can set it on each one\'s page.</item>
+    </plurals>
+    <plurals name="import_done">
+        <item quantity="one">%1$d title is in your library.</item>
+        <item quantity="other">%1$d titles are in your library.</item>
+    </plurals>
 </resources>

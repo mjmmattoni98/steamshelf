@@ -150,7 +150,8 @@ fun Tx.progressLine(item: ShelfItem): String {
         }
         entry != null -> when (item.kind) {
             Kind.SERIES -> if (entry.progress > 0) this("T", "S") + "${entry.season} · E${entry.progress}" +
-                (entry.work.total?.let { this(" de ", " of ") + it } ?: "") else stage(item.stage)
+                (entry.work.seasons.getOrNull(entry.season - 1)?.takeIf { it > 0 }?.let { this(" de ", " of ") + it } ?: "") +
+                (if (entry.caughtUp) this(" · al día", " · up to date") else "") else stage(item.stage)
             Kind.ANIME -> if (entry.progress > 0) this("Ep. ", "Ep ") + entry.progress + (entry.work.total?.let { " / $it" } ?: "") else stage(item.stage)
             Kind.BOOK -> when {
                 entry.percent && entry.progress > 0 -> "${entry.progress} %"
@@ -250,21 +251,27 @@ fun Tx.badge(item: ShelfItem): String? = when {
     else -> null
 }
 
+/** Why a search found a title whose name doesn't match. */
+private fun FlowContent.noteExcerpt(item: ShelfItem, query: String, t: Tx) {
+    if (query.isNotBlank()) item.noteExcerpt(query)?.let { span("s-meta s-found") { +t("En tus notas: ", "In your notes: "); +it } }
+}
+
 /** A poster card that links to the title page. */
-fun FlowContent.card(item: ShelfItem, t: Tx, lazy: Boolean = true, fetchPriority: String? = null, hideButton: Boolean = false, restore: String? = null) {
+fun FlowContent.card(item: ShelfItem, t: Tx, lazy: Boolean = true, fetchPriority: String? = null, hideButton: Boolean = false, restore: String? = null, query: String = "") {
     div("s-card") {
         attributes["data-kind"] = item.kind.name
         a(href = ShelfPaths.title(item.key)) {
             cover(item, lazy = lazy, badge = t.badge(item), progress = true, fetchPriority = fetchPriority)
             span("s-name") { +item.title }
             span("s-meta") { +"${t.kind(item.kind)} · ${t.progressLine(item)}" }
+            noteExcerpt(item, query, t)
         }
         if (hideButton) hideButton(item, t, restore = restore)
     }
 }
 
-fun UL.cardItem(item: ShelfItem, t: Tx, lazy: Boolean, fetchPriority: String? = null, restore: String? = null) {
-    li { card(item, t, lazy, fetchPriority, hideButton = true, restore = restore) }
+fun UL.cardItem(item: ShelfItem, t: Tx, lazy: Boolean, fetchPriority: String? = null, restore: String? = null, query: String = "") {
+    li { card(item, t, lazy, fetchPriority, hideButton = true, restore = restore, query = query) }
 }
 
 /** Hides or unhides any title without leaving the page (POST /library/hide answers with the new list item). */
@@ -284,21 +291,22 @@ fun FlowContent.hideButton(item: ShelfItem, t: Tx, layout: String = "grid", rest
 }
 
 /** A list row: thumbnail, title, progress, then [extra] actions. */
-fun FlowContent.row(item: ShelfItem, t: Tx, lazy: Boolean = true, extra: (FlowContent.() -> Unit)? = null) {
+fun FlowContent.row(item: ShelfItem, t: Tx, lazy: Boolean = true, query: String = "", extra: (FlowContent.() -> Unit)? = null) {
     div("s-thumb") { cover(item, lazy = lazy) }
     div("s-info") {
         a(href = ShelfPaths.title(item.key)) { +item.title }
         span("s-sub") { +"${t.kind(item.kind)} · ${t.progressLine(item)}" }
+        noteExcerpt(item, query, t)
         item.progress?.takeIf { it > 0f && item.stage == Stage.ACTIVE }?.let { progressBar(it) }
     }
     t.badge(item)?.let { span("s-sub") { +it } }
     extra?.invoke(this)
 }
 
-fun UL.rowItem(item: ShelfItem, t: Tx, lazy: Boolean, restore: String? = null) {
+fun UL.rowItem(item: ShelfItem, t: Tx, lazy: Boolean, restore: String? = null, query: String = "") {
     li {
         attributes["data-kind"] = item.kind.name
-        row(item, t, lazy) { hideButton(item, t, "list", restore) }
+        row(item, t, lazy, query) { hideButton(item, t, "list", restore) }
     }
 }
 

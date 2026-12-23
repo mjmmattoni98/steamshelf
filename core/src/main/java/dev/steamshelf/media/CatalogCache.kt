@@ -18,6 +18,10 @@ internal data class CatalogFacts(
     val cover: Int? = null, val pages: Int? = null, val synopsis: String = "",
 )
 
+/** The saga a title belongs to, or that it has none, as last looked up. */
+@Serializable
+internal data class SagaMemo(val checked: Long, val saga: Related? = null)
+
 class CatalogCache(private val disk: CacheStore, private val clock: () -> Long = System::currentTimeMillis) {
     private val lock = Mutex()
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<CatalogFacts>>()
@@ -79,14 +83,41 @@ class CatalogCache(private val disk: CacheStore, private val clock: () -> Long =
         }
     }
 
+    private val sagaSerializer = MapSerializer(String.serializer(), SagaMemo.serializer())
+    private var sagas: Map<String, SagaMemo>? = null
+
+    private suspend fun readSagas() = sagas ?: disk.read(SAGA_FILE, sagaSerializer).orEmpty().also { sagas = it }
+
+    /** The remembered answer for [key], or a saga remembered for another of its titles; null when it's time to ask. */
+    internal suspend fun sagaWith(key: String): SagaMemo? = lock.withLock {
+        val fresh = readSagas().filterValues { it.checked > clock() - SAGA_TTL }
+        fresh[key] ?: fresh.values.firstOrNull { memo -> memo.saga?.works?.any { it.key == key } == true }
+    }
+
+    internal suspend fun rememberSaga(key: String, saga: Related?) = lock.withLock {
+        // Only titles, order and covers are used; synopses would make this file many times larger.
+        val slim = saga?.let { it.copy(works = it.works.map { work -> work.copy(description = work.description.take(300), genres = work.genres.take(4)) }) }
+        val updated = (readSagas() + (key to SagaMemo(clock(), slim))).entries.sortedByDescending { it.value.checked }.take(300).associate { it.toPair() }
+        sagas = updated
+        try {
+            disk.write(SAGA_FILE, sagaSerializer, updated)
+        } catch (_: IOException) {
+            // It is asked again after a restart.
+        }
+    }
+
     internal suspend fun clear() = lock.withLock {
         generation++
         data = emptyMap()
+        sagas = emptyMap()
         disk.remove(FILE)
+        disk.remove(SAGA_FILE)
     }
 
     private companion object {
         const val FILE = "catalog-facts.json"
+        const val SAGA_FILE = "sagas.json"
+        const val SAGA_TTL = 30 * 24 * 60 * 60 * 1000L
         const val DAY = 24 * 60 * 60 * 1000L
     }
 }

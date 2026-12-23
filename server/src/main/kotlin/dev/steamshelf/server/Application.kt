@@ -5,6 +5,7 @@ import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.server.routes.apiRoutes
 import dev.steamshelf.server.routes.mediaRoutes
 import dev.steamshelf.server.routes.gameRoutes
+import dev.steamshelf.server.routes.journalRoutes
 import dev.steamshelf.server.routes.libraryRoutes
 import dev.steamshelf.server.routes.listRoutes
 import dev.steamshelf.server.routes.recommendationRoutes
@@ -159,6 +160,7 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
             listRoutes(container, chrome)
             gameRoutes(container, chrome)
             settingsRoutes(container, chrome)
+            journalRoutes(container, chrome)
             syncRoutes(container)
         }
     }

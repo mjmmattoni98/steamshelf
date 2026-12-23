@@ -76,7 +76,7 @@ object TonightPlanner {
         what: TonightWhat,
         where: TonightWhere,
         now: Long,
-        pagesPerHour: Int = DEFAULT_PAGES_PER_HOUR,
+        pagesPerHour: Int = index.pagesPerHour,
     ): List<TonightPlan> {
         val scope = filterFor(what, where)
         val budget = time.minutes
@@ -121,7 +121,8 @@ object TonightPlanner {
                 val episodes = min(budget / perEpisode, episodesLeft)
                 when {
                     episodes <= 0 -> null
-                    episodes == episodesLeft -> TonightPlan(item, PlanAction.FINISH, left, episodes)
+                    // Reaching the last episode that is out doesn't finish a show still on air.
+                    episodes == episodesLeft && item.entry?.work?.ongoing != true -> TonightPlan(item, PlanAction.FINISH, left, episodes)
                     else -> TonightPlan(item, PlanAction.EPISODES, episodes * perEpisode, episodes)
                 }
             }

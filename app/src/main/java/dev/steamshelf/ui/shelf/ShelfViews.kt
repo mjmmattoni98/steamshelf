@@ -1,5 +1,8 @@
 package dev.steamshelf.ui.shelf
 
+import androidx.compose.ui.text.font.FontStyle
+import dev.steamshelf.shelf.done
+import dev.steamshelf.shelf.LogStep
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -171,9 +174,11 @@ fun progressLine(res: Resources, item: ShelfItem): String {
             when (item.kind) {
                 Kind.SERIES -> when {
                     entry.progress <= 0 -> ""
-                    total != null -> res.getString(R.string.line_series_total, entry.season, entry.progress, total)
-                    else -> res.getString(R.string.line_series, entry.season, entry.progress)
-                }
+                    // The total of a series counts every season, so the line shows the length of this one.
+                    else -> entry.work.seasons.getOrNull(entry.season - 1)?.takeIf { it > 0 }
+                        ?.let { res.getString(R.string.line_series_total, entry.season, entry.progress, it) }
+                        ?: res.getString(R.string.line_series, entry.season, entry.progress)
+                }.let { if (entry.caughtUp && it.isNotEmpty()) res.getString(R.string.line_up_to_date, it) else it }
                 Kind.ANIME -> when {
                     entry.progress <= 0 -> ""
                     total != null -> res.getString(R.string.line_anime_total, entry.progress, total)
@@ -348,6 +353,8 @@ fun ShelfRow(
     onClick: () -> Unit,
     onToggleHidden: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The search that found it, to show the piece of the notes that matched. */
+    query: String = "",
 ) {
     val colors = item.kind.colors()
     Card(
@@ -385,6 +392,9 @@ fun ShelfRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                item.noteExcerpt(query)?.let {
+                    Text(stringResource(R.string.found_in_notes, it), style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic)
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val game = item.game
                     if (game != null) {
@@ -414,7 +424,7 @@ fun ShelfRow(
 
 /** A Tonight plan: category and time, title, what to do, progress. */
 @Composable
-fun PlanCard(plan: TonightPlan, budget: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun PlanCard(plan: TonightPlan, budget: Int, onClick: () -> Unit, modifier: Modifier = Modifier, onLog: ((ShelfItem, LogStep) -> Unit)? = null) {
     val res = LocalResources.current
     val item = plan.item
     val colors = item.kind.colors()
@@ -456,6 +466,8 @@ fun PlanCard(plan: TonightPlan, budget: Int, onClick: () -> Unit, modifier: Modi
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val step = plan.done
+                if (onLog != null && step != null) LogButton(item, step, onLog)
             }
         }
     }

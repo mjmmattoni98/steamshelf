@@ -14,6 +14,9 @@ import dev.steamshelf.server.views.icon
 import dev.steamshelf.server.views.mediaAction
 import dev.steamshelf.server.views.mediaTrackingForm
 import dev.steamshelf.server.views.opinionPanel
+import dev.steamshelf.shelf.LogAction
+import dev.steamshelf.shelf.LogStep
+import dev.steamshelf.shelf.nextStep
 import dev.steamshelf.shelf.PlanAction
 import dev.steamshelf.shelf.ShelfItem
 import dev.steamshelf.shelf.TonightPlan
@@ -72,13 +75,15 @@ fun HTML.shelfTitlePage(
         ) {
             facts(item, current, v, t, chrome)
             item.progress?.takeIf { it > 0f && item.stage == Stage.ACTIVE }?.let { progressBar(it, t("Parte ya hecha", "Share already done")) }
+            if (current != null) t.times(current.started, current.finished, current.runs)?.let { p("s-sub") { +it } }
+            work.next?.takeIf { it.airs >= now }?.let { p("s-sub") { +t("Próximo episodio: ", "Next episode: "); +t.airs(it, work.kind) } }
             div("s-row s-actions") {
                 if (current?.canAdvance == true) mediaAction(v, Operation.SAVE, work.key) {
                     input(InputType.hidden, name = "advance") { value = "1" }
                     input(InputType.hidden, name = "return") { value = "title" }
                     button(type = ButtonType.submit, classes = "s-btn primary") {
                         icon("check")
-                        +t("Visto el episodio ${current.progress + 1}", "Watched episode ${current.progress + 1}")
+                        +(item.nextStep?.let { t.step(item, it) } ?: t("Visto el siguiente", "Watched the next one"))
                     }
                 }
                 details("om-expandable") {
@@ -88,6 +93,13 @@ fun HTML.shelfTitlePage(
                         +(if (current != null) t("Mi seguimiento", "My tracking") else t("Guardar en la biblioteca", "Save to library"))
                     }
                     div("om-flyout") { mediaTrackingForm(v, work, current, chrome.locale, draft) }
+                }
+                if (current != null && current.stage != Stage.DONE && current.stage != Stage.DROPPED && !current.canAdvance)
+                    logForm(item, LogStep(LogAction.FINISH), t, TITLE_VIEW)
+                if (current?.stage == Stage.DONE) logForm(item, LogStep(LogAction.AGAIN), t, TITLE_VIEW)
+                if (current != null) details("om-expandable") {
+                    summary("s-btn") { icon("clock"); +(if (work.key.startsWith("manual-")) t("Editar datos", "Edit details") else t("Corregir duración", "Correct length")) }
+                    div("om-flyout") { detailsForm(current, t) }
                 }
                 if (current != null && v.shelf.lists.isNotEmpty()) details("om-expandable") {
                     summary("s-btn") { icon("bookmark"); +t("Listas", "Lists") }

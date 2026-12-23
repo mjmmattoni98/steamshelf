@@ -1,5 +1,10 @@
 package dev.steamshelf.ui.detail
 
+import kotlinx.coroutines.flow.map
+import dev.steamshelf.data.UnifiedLists
+import dev.steamshelf.media.Operation
+import dev.steamshelf.media.GameLog
+import dev.steamshelf.media.Change
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.steamshelf.R
@@ -312,6 +317,16 @@ class GameDetailViewModel(
     }
 
     fun clearPlaytime() = mutate { repository.setImportedPlaytime(appId, null) }
+
+    /** Notes and dates, kept with the shelf. */
+    val log: StateFlow<GameLog> = repository.shelf.map { it.gameLogs[UnifiedLists.ownedKey(appId)] ?: GameLog.EMPTY }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GameLog.EMPTY)
+
+    fun saveLog(log: GameLog) = mutate {
+        repository.changeShelf(Change(Operation.GAME, UnifiedLists.ownedKey(appId), game = log, revision = repository.shelf.value.revision))
+    }
+
+    fun playAgain() = mutate { repository.replayGame(appId) }
 
     fun setRating(rating: Double?) = mutate { repository.setRating(appId, rating) }
 

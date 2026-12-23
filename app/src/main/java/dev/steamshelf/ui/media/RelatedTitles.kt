@@ -1,5 +1,7 @@
 package dev.steamshelf.ui.media
 
+import java.time.LocalDate
+import dev.steamshelf.media.upNext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,9 @@ import dev.steamshelf.media.View
 internal fun LazyListScope.related(view: View, entries: Map<String, Entry>, locale: MediaLocale, onOpen: (String) -> Unit) {
     view.groups.forEachIndexed { index, group ->
         item(key = "related-heading-$index") { Heading(group.title) }
+        group.upNext(LocalDate.now().year) { entries[it.key]?.stage }?.let { next ->
+            item(key = "related-next-$index") { Caption(stringResource(R.string.saga_next, next.done, next.total, next.work.title)) }
+        }
         item(key = "related-row-$index") { WorkRow(group, view, entries, locale, onOpen) }
     }
     if (view.groups.isEmpty() && view.results.warnings.isNotEmpty()) {

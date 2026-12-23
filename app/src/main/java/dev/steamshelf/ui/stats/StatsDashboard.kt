@@ -1,5 +1,6 @@
 package dev.steamshelf.ui.stats
 
+import dev.steamshelf.shelf.Diary
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -109,7 +110,11 @@ fun StatsDashboard(
     onOpenTitle: (Work) -> Unit,
     onOpenKind: (Kind) -> Unit,
     onOpenTheme: (String) -> Unit,
+    onOpenKey: (String) -> Unit = {},
 ) {
+    val diary by produceState<Diary?>(null, index) {
+        if (index != null) value = withContext(Dispatchers.Default) { Diary.of(index) }
+    }
     val summary by produceState<StatsSummary?>(null, view.library) {
         value = withContext(Dispatchers.Default) { view.library.summary() }
     }
@@ -147,13 +152,14 @@ fun StatsDashboard(
                 { RatingByMonth(stats.monthly) },
             ),
         )
+        diary?.let { DiarySection(it, onOpenKey) }
         AdaptiveGrid(
             minWidth = 360.dp,
             gap = 20.dp,
             cells = listOf(
                 { Themes(stats.themes, locale, onOpenTheme) },
                 { TopRated(stats.topRated, onOpenTitle) },
-                { History(view.shelf.history) },
+                { History(view.shelf.history, locale, index, onOpenKey) },
             ),
         )
     }
@@ -385,7 +391,7 @@ private fun TopRated(entries: List<Entry>, onOpenTitle: (Work) -> Unit) = StatsB
 }
 
 @Composable
-private fun History(history: List<Activity>) = StatsBox {
+private fun History(history: List<Activity>, locale: MediaLocale, index: ShelfIndex?, onOpenKey: (String) -> Unit) = StatsBox {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val res = LocalResources.current
     BoxTitle(R.string.stats_history)
@@ -398,8 +404,9 @@ private fun History(history: List<Activity>) = StatsBox {
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(event.title) }
-                withStyle(muted) { append(" · ${event.summary} · ${shortRelativeDate(res, event.date / 1000)}") }
+                withStyle(muted) { append(" · ${event.describe(locale)} · ${shortRelativeDate(res, event.date / 1000)}") }
             },
+            modifier = if (index?.get(event.key) != null) Modifier.clickable(role = Role.Button) { onOpenKey(event.key) } else Modifier,
         )
     }
     if (expanded && history.size > HISTORY_MAX) {
@@ -416,7 +423,7 @@ private fun History(history: List<Activity>) = StatsBox {
 
 /** The web's bordered box (`.s-box`). */
 @Composable
-private fun StatsBox(modifier: Modifier = Modifier, spacing: Dp = 14.dp, content: @Composable ColumnScope.() -> Unit) {
+internal fun StatsBox(modifier: Modifier = Modifier, spacing: Dp = 14.dp, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -429,7 +436,7 @@ private fun StatsBox(modifier: Modifier = Modifier, spacing: Dp = 14.dp, content
 
 /** As many equal columns of at least [minWidth] as fit, like CSS `repeat(auto-fit, minmax(…, 1fr))`. */
 @Composable
-private fun AdaptiveGrid(minWidth: Dp, gap: Dp, cells: List<@Composable () -> Unit>, equalHeight: Boolean = false) {
+internal fun AdaptiveGrid(minWidth: Dp, gap: Dp, cells: List<@Composable () -> Unit>, equalHeight: Boolean = false) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = ((maxWidth + gap) / (minWidth + gap)).toInt().coerceIn(1, cells.size)
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -451,11 +458,11 @@ private fun AdaptiveGrid(minWidth: Dp, gap: Dp, cells: List<@Composable () -> Un
 }
 
 @Composable
-private fun BoxTitle(@StringRes label: Int) =
+internal fun BoxTitle(@StringRes label: Int) =
     Text(stringResource(label), style = display(20), modifier = Modifier.semantics { heading() })
 
 @Composable
-private fun Sub(text: String) =
+internal fun Sub(text: String) =
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
@@ -464,7 +471,7 @@ private fun subSpan() = SpanStyle(
     fontSize = MaterialTheme.typography.bodyMedium.fontSize,
 )
 
-private fun display(size: Int, weight: FontWeight = FontWeight.SemiBold) =
+internal fun display(size: Int, weight: FontWeight = FontWeight.SemiBold) =
     TextStyle(fontFamily = DisplayFont, fontSize = size.sp, lineHeight = 1.1.em, fontWeight = weight, letterSpacing = (-0.02).em)
 
 /** Progress, not identity: ink, accent and greys, so no status looks like a category's colour. Dropped is hatched. */

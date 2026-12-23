@@ -1,5 +1,9 @@
 package dev.steamshelf
 
+import kotlinx.coroutines.delay
+import dev.steamshelf.sync.PendingEditsWorker
+import dev.steamshelf.media.HistoryImporter
+import dev.steamshelf.media.CatalogKeeper
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStore
 import dev.steamshelf.media.MediaHub
@@ -83,19 +87,26 @@ class AppContainer(context: Context) {
         scope = appScope,
         launcher = WorkManagerSyncLauncher(context.applicationContext),
         serverApi = serverApi,
+        onEditWaiting = { PendingEditsWorker.schedule(context.applicationContext) },
         installId = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString(),
     )
-    val media = MediaHub(
-        repository,
-        settings,
-        Sources(
-            httpClient,
-            catalog = repository.catalog,
-            storeCountry = ::deviceStoreCountry,
-            storeLanguage = ::deviceStoreLanguage,
-        ),
-        serverApi,
+    private val sources = Sources(
+        httpClient,
+        catalog = repository.catalog,
+        storeCountry = ::deviceStoreCountry,
+        storeLanguage = ::deviceStoreLanguage,
     )
+    val media = MediaHub(repository, settings, sources, serverApi)
+
+    /** Imports a history on this phone; a paired one leaves that to its server. */
+    val importer = HistoryImporter(repository, sources, CacheStore(libraryDir, json), appScope)
+    private val catalogKeeper = CatalogKeeper(repository, sources)
+
+    /** Lengths, episodes and sagas of saved titles, when no server looks after them. */
+    suspend fun refreshCatalog() {
+        repository.awaitLoaded()
+        if (settings.serverConnection.first() == null && settings.account.first() != null) while (catalogKeeper.refresh()) delay(5_000)
+    }
 
     /** The unified library (games and saved titles) that Home and Library read. */
     val shelfSource = ShelfSource(repository, appScope)

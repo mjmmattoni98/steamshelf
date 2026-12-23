@@ -304,6 +304,10 @@ class Sources(
         return synchronized(cache) { (cache[work.cacheKey()]?.expires ?: 0L) <= clock() }
     }
 
+    override suspend fun length(work: Work): Work? = lengthOf(work)
+    override suspend fun saga(work: Work): Related? = sagaOf(work)
+    override suspend fun match(rows: List<HistoryRow>): List<HistoryMatch> = matchHistory(rows)
+
     override suspend fun lookup(input: Lookup): Results {
         require(input.query.length <= 160 && input.interests.size <= 12 && input.interests.all { it.length <= 80 })
         val work = input.work

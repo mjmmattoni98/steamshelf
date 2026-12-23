@@ -2,6 +2,7 @@ package dev.steamshelf.media
 
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.TextNormalizer
+import dev.steamshelf.shelf.DEFAULT_PAGES_PER_HOUR
 import java.time.Instant
 import java.time.ZoneId
 import java.text.Normalizer
@@ -347,7 +348,9 @@ class Discovery internal constructor(
     } else {
         LinkedHashMap<String, Entry>(((ownedGameEntries.size + shelf.entries.size) * 4) / 3 + 1).apply {
             putAll(ownedGameEntries)
-            putAll(shelf.entries)
+            val owned = ownedGameEntries.values.mapNotNullTo(HashSet()) { it.work.steamId }
+            // A game saved from the store and owned since is already there.
+            shelf.entries.forEach { (key, entry) -> if (entry.work.kind != Kind.GAME || entry.work.steamId !in owned) put(key, entry) }
         }
     }
     val savedCount: Int get() = shelf.entries.size
@@ -472,8 +475,8 @@ class Discovery internal constructor(
     private fun estimatedDurationMinutes(work: Work, entry: Entry?): Int? = when (work.kind) {
         Kind.SERIES, Kind.ANIME -> {
             val perEpisode = work.minutes ?: return null
-            val totalEps = work.total ?: return null
-            val remaining = (totalEps - (entry?.progress ?: 0)).coerceAtLeast(1)
+            val totalEps = work.available ?: return null
+            val remaining = (totalEps - (entry?.let { it.watched ?: it.progress } ?: 0)).coerceAtLeast(1)
             (perEpisode.toLong() * remaining).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         }
         else -> work.minutes
@@ -587,14 +590,11 @@ class Discovery internal constructor(
                 ratingCount++
                 ratedEntries.add(entry)
             }
-            minutes += when (entry.work.kind) {
-                Kind.GAME -> entry.progress.toLong()
-                Kind.MOVIE -> if (entry.stage == Stage.DONE) entry.work.minutes?.toLong() ?: 0L else 0L
-                Kind.ANIME, Kind.SERIES -> entry.progress.toLong() * (entry.work.minutes ?: 0)
-                else -> 0L
-            }
+            minutes += entry.minutesSpent(shelf.pagesPerHour ?: DEFAULT_PAGES_PER_HOUR)
         }
+        // A rated series writes its rating down with every episode: each title counts once a month, with its last rating.
         val monthly = shelf.history.filter { it.rating != null }.groupBy { day(it.date).take(7) }
+            .mapValues { (_, events) -> events.sortedByDescending { it.date }.distinctBy { it.kind to it.title } }
             .map { (month, events) -> MonthRating(month, events.mapNotNull { it.rating }.average(), events.size) }
             .sortedBy { it.month }.takeLast(12)
         val stagesMap = Stage.entries.associateWith { stageCountArr[it.ordinal] }

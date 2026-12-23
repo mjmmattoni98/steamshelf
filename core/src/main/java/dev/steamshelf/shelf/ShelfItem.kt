@@ -2,7 +2,9 @@ package dev.steamshelf.shelf
 
 import dev.steamshelf.media.CollectionList
 import dev.steamshelf.media.Entry
+import dev.steamshelf.media.GameLog
 import dev.steamshelf.media.Kind
+import dev.steamshelf.media.Run
 import dev.steamshelf.media.Score
 import dev.steamshelf.media.Shelf
 import dev.steamshelf.media.Stage
@@ -51,6 +53,8 @@ data class ShelfItem(
     val release: Long? = null,
     val game: GameItem? = null,
     val entry: Entry? = null,
+    /** The owner's notes and dates for an owned game. */
+    val log: GameLog? = null,
     /** Extra normalised text the search also matches (an imported game's original name). */
     private val alsoKnownAs: String = "",
 ) {
@@ -61,6 +65,33 @@ data class ShelfItem(
         append(plainText(title))
         if (creator.isNotBlank()) append(' ').append(plainText(creator))
         if (alsoKnownAs.isNotEmpty()) append(' ').append(alsoKnownAs)
+    }
+
+    val notes: String get() = entry?.notes ?: log?.notes.orEmpty()
+
+    /** The owner's notes, normalised for searching. Only worked out once a search needs it. */
+    private val notesKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) { plainText(notes) }
+
+    val started: Long? get() = if (isGame && entry == null) log?.started else entry?.started
+    val finished: Long? get() = if (isGame && entry == null) log?.finished else entry?.finished
+    val runs: List<Run> get() = entry?.runs ?: log?.runs.orEmpty()
+
+    /** Whether a search for [needle], already normalised, finds it, in its name or in the owner's notes. */
+    fun matches(needle: String): Boolean = searchKey.contains(needle) || matchesNotes(needle)
+
+    private fun matchesNotes(needle: String) = notes.isNotEmpty() && notesKey.contains(needle)
+
+    /** The piece of the notes around [query], when only the notes explain why a search found this title. */
+    fun noteExcerpt(query: String): String? {
+        val needle = plainText(query)
+        if (needle.isEmpty() || searchKey.contains(needle) || !matchesNotes(needle)) return null
+        val flat = notes.replace(Regex("\\s+"), " ").trim()
+        val word = needle.substringBefore(' ')
+        val at = flat.split(' ').runningFold(0) { sum, part -> sum + part.length + 1 }
+            .firstOrNull { it < flat.length && plainText(flat.substring(it)).startsWith(word) } ?: 0
+        val from = if (at <= 30) 0 else flat.indexOf(' ', at - 30).takeIf { it in 0..at }?.plus(1) ?: at
+        val piece = flat.substring(from).let { if (it.length <= 90) it else it.take(90).substringBeforeLast(' ') + "…" }
+        return if (from > 0) "…$piece" else piece
     }
 
     val genreKeys: Set<String> = genres.mapTo(HashSet(genres.size)) { genreKey(it) }
@@ -82,7 +113,7 @@ data class ShelfItem(
         /** Genre and tag names compare without case, accents or punctuation. */
         fun genreKey(name: String): String = plainText(name)
 
-        fun of(game: GameItem, tagNames: Map<Int, String>): ShelfItem {
+        fun of(game: GameItem, tagNames: Map<Int, String>, log: GameLog? = null): ShelfItem {
             val stage = when {
                 game.dropped -> Stage.DROPPED
                 game.beaten -> Stage.DONE
@@ -108,6 +139,7 @@ data class ShelfItem(
                 lastActivity = game.game.lastPlayed * 1000,
                 release = store?.releaseDate?.takeIf { it > 0 },
                 game = game,
+                log = log,
                 alsoKnownAs = if (game.name != game.originalName) plainText(game.originalName) else "",
             )
         }
@@ -117,23 +149,16 @@ data class ShelfItem(
             val pace = pagesPerHour.coerceIn(5, 500)
             val total: Int? = when (work.kind) {
                 Kind.GAME, Kind.MOVIE -> work.minutes
-                Kind.SERIES, Kind.ANIME -> work.minutes?.let { per -> work.total?.let { per.toLong() * it } }
+                Kind.SERIES, Kind.ANIME -> work.minutes?.let { per -> work.available?.let { per.toLong() * it } }
                     ?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
                 Kind.BOOK -> work.total?.let { (it * 60L / pace).toInt().coerceAtLeast(1) }
             }
-            val spent: Int = when (work.kind) {
-                Kind.GAME -> entry.progress
-                Kind.MOVIE -> if (entry.stage == Stage.DONE) work.minutes ?: 0 else 0
-                Kind.SERIES, Kind.ANIME -> (work.minutes ?: 0) * entry.progress
-                Kind.BOOK -> when {
-                    entry.percent -> work.total?.let { (it * entry.progress / 100) * 60 / pace } ?: 0
-                    else -> entry.progress * 60 / pace
-                }
-            }
+            val spent = entry.minutesSpent(pace)
             val left: Int? = when (entry.stage) {
                 Stage.DONE -> 0
                 Stage.DROPPED -> null
-                else -> total?.let { max(0, it - spent) }
+                // Season 3, episode 4 says nothing about what is left when the earlier seasons' lengths aren't known.
+                else -> total?.takeIf { entry.watched != null }?.let { max(0, it - spent) }
             }
             return ShelfItem(
                 key = work.key,
@@ -182,7 +207,7 @@ data class ShelfList(val id: String, val name: String, val keys: List<String>) {
 }
 
 /** Every title in the library, built once per snapshot of the two stores. */
-class ShelfIndex(val items: List<ShelfItem>) {
+class ShelfIndex(val items: List<ShelfItem>, val pagesPerHour: Int = DEFAULT_PAGES_PER_HOUR) {
     val byKey: Map<String, ShelfItem> = items.associateBy { it.key }
 
     operator fun get(key: String): ShelfItem? = byKey[key]
@@ -194,15 +219,18 @@ class ShelfIndex(val items: List<ShelfItem>) {
             games: List<GameItem>,
             tagNames: Map<Int, String>,
             shelf: Shelf,
-            pagesPerHour: Int = DEFAULT_PAGES_PER_HOUR,
+            pagesPerHour: Int = shelf.pagesPerHour ?: DEFAULT_PAGES_PER_HOUR,
         ): ShelfIndex {
             val rows = ArrayList<ShelfItem>(games.size + shelf.entries.size)
-            games.mapTo(rows) { ShelfItem.of(it, tagNames) }
+            games.mapTo(rows) { ShelfItem.of(it, tagNames, shelf.gameLogs[ShelfItem.ownedKey(it.appId)]) }
+            val owned = games.mapNotNullTo(HashSet()) { it.steamAppId }
             for (entry in shelf.entries.values) {
                 if (entry.work.gameId != null) continue
+                // Saved from the store and in the library since: one game, one row.
+                if (entry.work.kind == Kind.GAME && entry.work.steamId in owned) continue
                 rows += ShelfItem.of(entry, pagesPerHour)
             }
-            return ShelfIndex(rows)
+            return ShelfIndex(rows, pagesPerHour)
         }
     }
 }
@@ -219,7 +247,7 @@ class ShelfIndexCache {
 
     @Volatile private var last: Snapshot? = null
 
-    fun get(games: List<GameItem>, tagNames: Map<Int, String>, shelf: Shelf, pagesPerHour: Int = DEFAULT_PAGES_PER_HOUR): ShelfIndex {
+    fun get(games: List<GameItem>, tagNames: Map<Int, String>, shelf: Shelf, pagesPerHour: Int = shelf.pagesPerHour ?: DEFAULT_PAGES_PER_HOUR): ShelfIndex {
         val current = last
         if (current != null && current.games === games && current.tagNames === tagNames &&
             current.shelf === shelf && current.pagesPerHour == pagesPerHour

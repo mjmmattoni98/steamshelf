@@ -4,6 +4,7 @@ import dev.steamshelf.data.LibraryImport
 import dev.steamshelf.data.SyncPrefs
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.media.MediaLocale
+import dev.steamshelf.media.PACE_RANGE
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
 import dev.steamshelf.model.SyncStatus
@@ -12,7 +13,11 @@ import dev.steamshelf.server.STORE_LANGUAGES
 import dev.steamshelf.server.ServerPrefs
 import dev.steamshelf.server.label
 import dev.steamshelf.server.library.key
+import dev.steamshelf.shelf.DEFAULT_PAGES_PER_HOUR
 import kotlinx.html.ButtonType
+import kotlinx.html.FormEncType
+import kotlinx.html.fieldSet
+import kotlinx.html.legend
 import kotlinx.html.FlowContent
 import kotlinx.html.FormMethod
 import kotlinx.html.HTML
@@ -185,6 +190,9 @@ data class SettingsModel(
     val newApiToken: String? = null,
     val familyCount: Int = 0,
     val familyError: String? = null,
+    /** Null for the default pace. */
+    val pagesPerHour: Int? = null,
+    val importing: Boolean = false,
 )
 
 fun HTML.settingsPage(model: SettingsModel, chrome: PageChrome) {
@@ -198,6 +206,63 @@ private fun HTMLTag.settingsTarget() {
     attributes["hx-target"] = "#settings"
     attributes["hx-select"] = "#settings"
     attributes["hx-swap"] = "outerHTML"
+}
+
+/** Reading pace, backups and imported histories. */
+private fun FlowContent.dataSections(model: SettingsModel) {
+    section("card") {
+        id = "reading"
+        h2 { +"Reading pace" }
+        form(action = "/settings/pace", method = FormMethod.post, classes = "inline-form") {
+            label("field narrow") {
+                span { +"Pages an hour" }
+                input(type = InputType.number, name = "pages") {
+                    value = (model.pagesPerHour ?: DEFAULT_PAGES_PER_HOUR).toString()
+                    min = PACE_RANGE.first.toString()
+                    max = PACE_RANGE.last.toString()
+                    attributes["aria-describedby"] = "pace-hint"
+                    attributes["inputmode"] = "numeric"
+                }
+            }
+            p("hint") {
+                id = "pace-hint"
+                +"Turns page counts into time in Tonight, the time filters and Stats. Also used on a paired phone."
+            }
+            div("actions") { button(type = ButtonType.submit, classes = "btn primary") { +"Save pace" } }
+        }
+    }
+    section("card") {
+        id = "data"
+        h2 { +"Backup and import" }
+        p("hint") { +"The backup has your titles, notes, lists, ratings, dates, game statuses and saved views. It has no Steam key, tokens or connected services, but it does have your private notes." }
+        div("actions") {
+            a(href = "/settings/backup", classes = "btn primary") { attributes["download"] = ""; +"Download backup" }
+            a(href = "/settings/library.csv", classes = "btn") { attributes["download"] = ""; +"Export as a spreadsheet (CSV)" }
+            a(href = "/settings/import", classes = "btn") { +(if (model.importing) "Continue importing" else "Import Goodreads, Letterboxd or MyAnimeList") }
+        }
+        details {
+            summary("btn") { +"Restore a backup" }
+            form(action = "/settings/restore", method = FormMethod.post, encType = FormEncType.multipartFormData, classes = "inline-form") {
+                attributes["aria-label"] = "Restore a backup"
+                label("field") {
+                    span { +"Backup file (.json)" }
+                    input(type = InputType.file, name = "file") { required = true; accept = ".json,application/json" }
+                }
+                fieldSet("s-check") {
+                    legend { +"What to do with what is here now" }
+                    label {
+                        input(type = InputType.radio, name = "mode") { value = "merge"; checked = true }
+                        span { +"Keep it, and add what is missing" }
+                    }
+                    label {
+                        input(type = InputType.radio, name = "mode") { value = "replace" }
+                        span { +"Replace it with the backup" }
+                    }
+                }
+                div("actions") { button(type = ButtonType.submit, classes = "btn primary") { +"Restore" } }
+            }
+        }
+    }
 }
 
 fun FlowContent.settingsContent(model: SettingsModel) {
@@ -269,11 +334,13 @@ fun FlowContent.settingsContent(model: SettingsModel) {
                 button(type = ButtonType.button, classes = "btn danger") {
                     attributes["hx-post"] = "/settings/sign-out"
                     attributes["hx-confirm"] =
-                        "Sign out? This deletes your API key, media library, notes, lists, ratings, history, game statuses and hand-picked matches from this server."
+                        "Sign out? This deletes your API key, media library, notes, lists, ratings, history, game statuses and hand-picked matches from this server. Download a backup first if you may want them back."
                     +"Sign out"
                 }
             }
         }
+
+        dataSections(model)
 
         section("card") {
             id = "mobile-sync"

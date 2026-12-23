@@ -1,5 +1,13 @@
 package dev.steamshelf.ui.shelf
 
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Add
+import dev.steamshelf.shelf.open
+import dev.steamshelf.media.SavedView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -268,6 +276,8 @@ fun ShelfScreen(
                 onClear = viewModel::clearFilters,
             )
             ActiveChips(filter, content, tagNames, viewModel::updateFilter)
+            val views by viewModel.views.collectAsStateWithLifecycle()
+            SavedViewChips(views, prefs, query, viewModel::openView, viewModel::saveView, viewModel::deleteView)
             SyncBar(state.sync, onCancel = viewModel::cancelSync)
 
             PullToRefreshBox(
@@ -322,10 +332,10 @@ fun ShelfScreen(
                         if (grouped) {
                             content.sections.forEach { section ->
                                 item(key = "h-${section.stage}", contentType = "header") { SectionHeader(section.stage, section.items.size) }
-                                listRows(section.items, viewModel, onOpenTitle)
+                                listRows(section.items, viewModel, onOpenTitle, query)
                             }
                         } else {
-                            listRows(content.items, viewModel, onOpenTitle)
+                            listRows(content.items, viewModel, onOpenTitle, query)
                         }
                     }
                 }
@@ -359,13 +369,67 @@ private fun LazyGridScope.gridCells(items: List<ShelfItem>, viewModel: ShelfView
     }
 }
 
-private fun LazyListScope.listRows(items: List<ShelfItem>, viewModel: ShelfViewModel, onOpenTitle: (String) -> Unit) {
+private fun LazyListScope.listRows(items: List<ShelfItem>, viewModel: ShelfViewModel, onOpenTitle: (String) -> Unit, query: String) {
     items(items, key = { it.key }, contentType = { "row" }) { item ->
         ShelfRow(
+            query = query,
             item = item,
             onClick = { onOpenTitle(item.key) },
             onToggleHidden = { viewModel.toggleHidden(item) },
             modifier = Modifier.animateItem(),
+        )
+    }
+}
+
+/** Views the owner keeps, and the way to keep the one on screen. */
+@Composable
+private fun SavedViewChips(
+    views: List<SavedView>, prefs: ShelfPrefs, query: String,
+    onOpen: (SavedView) -> Unit, onSave: (String) -> Unit, onDelete: (SavedView) -> Unit,
+) {
+    var saving by rememberSaveable { mutableStateOf(false) }
+    val states = remember(views) { views.map { it to it.open() } }
+    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(states, key = { it.first.id }) { (view, state) ->
+            FilterChip(
+                selected = state != null && state.filter == prefs.filter && state.sort == prefs.sort && state.query == query.trim(),
+                enabled = state != null,
+                onClick = { onOpen(view) },
+                label = { Text(view.name) },
+                leadingIcon = { Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            )
+        }
+        item(key = "save-view") {
+            AssistChip(
+                onClick = { saving = true },
+                label = { Text(stringResource(R.string.views_save)) },
+                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            )
+        }
+    }
+    if (saving) {
+        var name by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { saving = false },
+            title = { Text(stringResource(R.string.views_save)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it.take(60) }, label = { Text(stringResource(R.string.views_name)) }, singleLine = true)
+                    Text(stringResource(R.string.views_hint), style = MaterialTheme.typography.bodySmall)
+                    views.forEach { view ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(view.name, Modifier.weight(1f))
+                            IconButton(onClick = { onDelete(view) }) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.views_delete, view.name))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { saving = false; onSave(name) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = { TextButton(onClick = { saving = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }

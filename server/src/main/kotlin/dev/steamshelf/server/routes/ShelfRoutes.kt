@@ -21,7 +21,9 @@ import dev.steamshelf.server.views.shelf.progressLine
 import dev.steamshelf.server.views.shelf.reason
 import dev.steamshelf.server.views.shelf.relatedFragment
 import dev.steamshelf.server.views.shelf.tonightFragment
+import dev.steamshelf.shelf.Diary
 import dev.steamshelf.shelf.ShelfItem
+import dev.steamshelf.shelf.upcoming
 import dev.steamshelf.shelf.TonightPlanner
 import dev.steamshelf.shelf.TonightTime
 import dev.steamshelf.shelf.TonightWhat
@@ -63,8 +65,7 @@ import io.ktor.server.response.respondRedirect
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
+import java.time.Year
 
 /** The unified Library (`/library`): games and media together, with the Games filter pack. */
 fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
@@ -91,7 +92,8 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val index = service.index()
         val now = container.clock()
         val plans = withContext(Dispatchers.Default) { TonightPlanner.plan(index, tonight.time, tonight.what, tonight.where, now) }
-        if (!full) return HomeModel(index, tonight, plans, emptyList(), emptyList(), ask, emptyList(), Results())
+        val shelf = container.repository.shelf.value
+        if (!full) return HomeModel(index, tonight, plans, emptyList(), emptyList(), ask, emptyList(), Results(), now = now, revision = shelf.revision)
         val locale = chrome().locale
         val t = Tx(locale)
         val view = container.media.page(Browse(section = Section.HOME, query = ask), locale = locale)
@@ -100,7 +102,7 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val mediaPicks = view.groups.lastOrNull()?.picks.orEmpty()
             .mapNotNull { pick -> index[pick.work.key]?.let { ForYou(it, pick.reason.ifBlank { t.progressLine(it) }) } }
         val continuing = index.items.filter { it.stage == Stage.ACTIVE && !it.hidden }.sortedByDescending { it.lastActivity }.take(12)
-        if (ask.isNotBlank()) return HomeModel(index, tonight, plans, continuing, emptyList(), ask, mediaPicks.take(16), results)
+        if (ask.isNotBlank()) return HomeModel(index, tonight, plans, continuing, emptyList(), ask, mediaPicks.take(16), results, now, shelf.revision)
         val games = withContext(Dispatchers.Default) {
             GameRecommender.recommend(
                 container.repository.currentItems(), container.repository.tagNames.value, container.repository.lists.value,
@@ -109,7 +111,8 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         }
         val media = mediaPicks.filterNot { it.item.isGame }.take(8)
         val mixed = (0 until maxOf(games.size, media.size)).flatMap { i -> listOfNotNull(media.getOrNull(i), games.getOrNull(i)) }
-        return HomeModel(index, tonight, plans, continuing, mixed.distinctBy { it.item.key }.take(16), ask, emptyList(), results)
+        return HomeModel(index, tonight, plans, continuing, mixed.distinctBy { it.item.key }.take(16), ask, emptyList(), results,
+            now, shelf.revision, shelf.upNext, index.upcoming(now))
     }
 
     get(ShelfPaths.HOME) {
@@ -172,7 +175,8 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
             call.respondHtmlFragment(shelfLibraryFragment(page, call.chrome(), sync, swap, tagNames))
         } else {
             val layout = call.chrome()
-            call.respondHtmlPage { shelfLibraryPage(page, layout, sync, swap, tagNames) }
+            val index = service.index()
+            call.respondHtmlPage { shelfLibraryPage(page, layout, sync, swap, tagNames, container.repository.shelf.value.views, index) }
         }
     }
 
@@ -259,7 +263,12 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val view = container.media.page(Browse(Section.STATS), locale = layout.locale)
         val index = service.index()
         val totals = withContext(Dispatchers.Default) { ShelfStats.of(index.items.filterNot { it.hidden }) }
-        call.respondHtmlPage { statsPage(view.library.summary(), totals, view.shelf.history, layout, container.clock()) }
+        val diary = withContext(Dispatchers.Default) { Diary.of(index) }
+        val year = call.request.queryParameters["year"]?.toIntOrNull()?.let { Year.of(it.coerceIn(1900, 3000)) }?.takeIf { it in diary.years }
+        call.respondHtmlPage {
+            statsPage(view.library.summary(), totals, view.shelf.history, layout, container.clock(), diary, year,
+                allDiary = call.request.queryParameters["all"] == "1", known = index.byKey.keys)
+        }
     }
 
     post("/library/hide") {
@@ -284,7 +293,7 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val t = Tx(layoutChrome.locale)
         val message = if (hidden) t("“${item.title}” oculto. Actívalo en Todos los filtros › Ocultos.", "“${item.title}” hidden. Show it from All filters › Hidden.")
         else t("“${item.title}” vuelve a la biblioteca.", "“${item.title}” is back in the library.")
-        call.response.header("HX-Trigger", buildJsonObject { put("toast", JsonPrimitive(message)) }.toString())
+        call.response.header("HX-Trigger", hxTrigger(toast = message))
         call.respondHtmlFragment(shelfItemFragment(updated, layout, layoutChrome, previous?.name))
     }
 }

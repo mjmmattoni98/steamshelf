@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockWebServer
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
+import java.time.Instant
 import kotlin.system.exitProcess
 
 /**
@@ -72,6 +73,9 @@ fun main(args: Array<String>) {
         val severance = Work("maze-44933", Kind.SERIES, "Severance", 2022, minutes = 50, total = 19)
         change(Operation.SAVE, dune.key, Entry(dune, Stage.ACTIVE, progress = 212, rating = 8.5))
         change(Operation.SAVE, severance.key, Entry(severance, Stage.PENDING))
+        // Something finished, so the diary and its year have dates to format in each language.
+        val film = Work("wiki-1", Kind.MOVIE, "Heat", 1995, minutes = 170)
+        change(Operation.SAVE, film.key, Entry(film, Stage.DONE, finished = Instant.parse("2026-03-02T12:00:00Z").toEpochMilli()))
         change(Operation.CREATE, name = "Play next")
         val list = repository.shelf.value.lists.single().id
         change(Operation.ADD, "owned-620", list = list)

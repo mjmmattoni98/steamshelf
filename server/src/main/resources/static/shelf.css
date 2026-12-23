@@ -467,3 +467,34 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
     }
   }
 }
+
+/* ---- Logging, diary, views and imports ---- */
+.s-log { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.s-log input[type="number"] { width: 5.5em; min-height: 40px; }
+.s-log label { font-size: 13px; color: var(--text-muted); }
+.s-log.s-sub .icon { width: 16px; height: 16px; }
+.s-plan-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.s-plan-card > .s-plan { flex: 1; }
+.s-plan strong a { color: inherit; }
+.s-card-main { display: contents; }
+.s-card-main > a { display: flex; flex-direction: column; gap: 6px; color: var(--text); text-decoration: none; }
+.s-found { font-style: italic; }
+.s-views > details[open] { flex-basis: 100%; }
+.s-views > details > .s-box { margin-top: 8px; max-width: 640px; }
+.s-views summary { list-style: none; }
+.s-views summary::-webkit-details-marker { display: none; }
+.s-diary-month { display: flex; flex-direction: column; gap: 10px; }
+.s-diary-month h3 { margin: 6px 0 0; font-size: 17px; }
+.s-day { width: 34px; font-size: 20px; text-align: right; color: var(--text-muted); }
+.s-plain { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.s-year { grid-auto-columns: minmax(0, 1fr); }
+.s-col-track > .s-col-stack { display: flex; flex-direction: column-reverse; gap: 2px; background: none; overflow: hidden; }
+.s-col-stack > span { background: var(--k-fg); min-height: 3px; }
+.s-sw-kind { background: var(--k-fg); }
+.s-check { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.s-check legend { padding: 0 0 6px; font-weight: 600; }
+.s-check label { display: flex; align-items: flex-start; gap: 10px; min-height: 32px; overflow-wrap: anywhere; }
+.s-check input { flex: none; margin-top: 3px; }
+.toast-action { min-height: 32px; padding: 0 10px; border: 1px solid currentColor; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+@media (forced-colors: active) { .s-col-stack > span { border: 1px solid CanvasText; } }
+.s-next { margin: 0; }

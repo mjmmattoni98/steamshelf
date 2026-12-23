@@ -1,5 +1,7 @@
 package dev.steamshelf
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -23,7 +25,20 @@ class SteamShelfApp : Application(), SingletonImageLoader.Factory {
                 container.appScope.launch {
                     if (container.repository.shouldAutoSync()) container.repository.sync()
                 }
+                catalog?.cancel()
+                catalog = container.appScope.launch {
+                    try {
+                        container.importer.restore()
+                        container.refreshCatalog()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Tried again the next time the app opens.
+                    }
+                }
             }
+
+            private var catalog: Job? = null
 
             // Android may kill a backgrounded app without warning: write pending changes now.
             override fun onStop(owner: LifecycleOwner) {

@@ -171,20 +171,15 @@ class ServerSyncTest {
         assertEquals(99, repo.items.first().single { it.appId == -1 }.hltb?.hltbId)
 
         // When offline, refresh keeps cached library and reports LibraryNotRefreshed,
-        // and status writes fail without mutating local state.
+        // and a status change waits for the server.
         failNext = true
         repo.runSync(force = false)
         assertTrue(repo.sync.value.error is SyncProblem.LibraryNotRefreshed)
         assertEquals(2, repo.items.first().size)
 
-        var failed = false
-        try {
-            repo.setPlayStatus(10, PlayStatus.HIDDEN)
-        } catch (e: ServerApiException) {
-            failed = e.reason == ServerApiException.Reason.HTTP_ERROR
-        }
-        assertTrue(failed)
-        assertEquals(PlayStatus.DROPPED, repo.items.first().single { it.appId == 10 }.status)
+        repo.setPlayStatus(10, PlayStatus.HIDDEN)
+        assertEquals(PlayStatus.HIDDEN, repo.items.first().single { it.appId == 10 }.status)
+        assertEquals(PlayStatus.HIDDEN, repo.pendingEdits.value.single().status?.value)
 
         // Disconnecting without a local API key signs out cleanly.
         repo.disconnectFromServer()
@@ -679,7 +674,7 @@ class ServerSyncTest {
 
         val repo = newRepository()
         repo.awaitLoaded()
-        assertEquals(entry.copy(changed = now), repo.shelf.value.entries.getValue(book.key))
+        assertEquals(entry.copy(changed = now, started = now), repo.shelf.value.entries.getValue(book.key))
         val legacy = LibrarySnapshot(RemoteAccount(account.steamId))
         server.enqueue(MockResponse(code = 200, body = testJson.encodeToString(LibrarySnapshot.serializer(), legacy)))
         val failure = runCatching { repo.connectToServer(server.url("").toString(), "token") }.exceptionOrNull()

@@ -19,7 +19,9 @@ import dev.steamshelf.server.views.hltbResultsFragment
 import dev.steamshelf.server.views.respondHtmlFragment
 import dev.steamshelf.server.views.respondHtmlPage
 import dev.steamshelf.server.views.steamResultsFragment
+import dev.steamshelf.media.GameLog
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.formUrlEncode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveParameters
 import io.ktor.server.response.header
@@ -30,6 +32,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.coroutines.CancellationException
+
+private val REVIEW_PARAMETERS = setOf("source", "language", "opinion", "sort", "spoilers", "all", "ai")
 
 fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall.() -> PageChrome) {
     val repository = container.repository
@@ -47,6 +51,10 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
         if (closeDialog || toast != null) call.response.header("HX-Trigger", hxTrigger(closeDialog, toast))
         val chromeValue = call.chrome()
         val libraryPrefs = container.currentLibraryPrefs()
+        val log = repository.shelf.value.gameLogs["owned-${item.appId}"] ?: GameLog.EMPTY
+        // Filters and AI summaries of the reviews come back to this page as parameters, for the part that loads them.
+        val reviews = call.request.queryParameters.entries().filter { it.key in REVIEW_PARAMETERS }
+            .flatMap { (name, values) -> values.map { name to it } }.formUrlEncode()
         call.respondHtmlPage {
             gamePage(
                 fresh,
@@ -58,6 +66,8 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 container.clock(),
                 preserveRating = preserveRating,
                 libraryPrefs = libraryPrefs,
+                log = log,
+                reviewQuery = reviews,
             )
         }
     }
@@ -341,10 +351,12 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
 }
 
 /** An HX-Trigger header value. Header values must be ASCII, so everything else is escaped as JSON \u sequences. */
-fun hxTrigger(closeDialog: Boolean = false, toast: String? = null): String {
+fun hxTrigger(closeDialog: Boolean = false, toast: String? = null, undo: String? = null, undoLabel: String = "Undo"): String {
     val parts = buildList {
         if (closeDialog) add("\"dialog-close\":true")
-        if (toast != null) add("\"toast\":\"${jsonEscape(toast)}\"")
+        if (toast != null && undo != null) {
+            add("\"undo-toast\":{\"message\":\"${jsonEscape(toast)}\",\"id\":\"${jsonEscape(undo)}\",\"label\":\"${jsonEscape(undoLabel)}\"}")
+        } else if (toast != null) add("\"toast\":\"${jsonEscape(toast)}\"")
     }
     return parts.joinToString(",", "{", "}")
 }

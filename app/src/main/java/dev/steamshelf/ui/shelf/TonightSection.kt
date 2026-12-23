@@ -1,5 +1,6 @@
 package dev.steamshelf.ui.shelf
 
+import dev.steamshelf.shelf.LogStep
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -116,6 +117,7 @@ fun LazyListScope.tonightSection(
     onChange: (Tonight) -> Unit,
     onOpenTitle: (String) -> Unit,
     onOpenInLibrary: () -> Unit,
+    onLog: (ShelfItem, LogStep) -> Unit,
 ) {
     item(key = "tonight-picker") { TonightPicker(tonight, onChange) }
     item(key = "tonight-head") {
@@ -144,7 +146,7 @@ fun LazyListScope.tonightSection(
             val budget = if (tonight.time.limited) tonight.time.minutes else state.plans.maxOf { it.minutes }.coerceAtLeast(1)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.plans, key = { it.item.key }) { plan ->
-                    PlanCard(plan, budget, onClick = { onOpenTitle(plan.item.key) }, modifier = Modifier.width(280.dp))
+                    PlanCard(plan, budget, onClick = { onOpenTitle(plan.item.key) }, modifier = Modifier.width(300.dp), onLog = onLog)
                 }
             }
         }
@@ -160,7 +162,10 @@ fun LazyListScope.tonightSection(
         item(key = "continue-row") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.continuing, key = { it.key }) { item ->
-                    ShelfCard(item, onClick = { onOpenTitle(item.key) }, modifier = Modifier.width(124.dp))
+                    Column(Modifier.width(168.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ShelfCard(item, onClick = { onOpenTitle(item.key) })
+                        QuickLog(item, onLog)
+                    }
                 }
             }
         }

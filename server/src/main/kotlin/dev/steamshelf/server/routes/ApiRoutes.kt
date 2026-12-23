@@ -1,5 +1,6 @@
 package dev.steamshelf.server.routes
 
+import dev.steamshelf.data.Backup
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.server.CreateListRequest
@@ -78,7 +79,7 @@ fun Route.apiRoutes(container: ServerContainer) {
             else call.respondJson(json, Shelf.serializer(), shelf)
         }
         post("/media/change") {
-            val change = call.receiveJson(json, Change.serializer(), 64 * 1024L) ?: return@post
+            val change = call.receiveJson(json, Change.serializer(), 64 * 1024L)?.upgraded(repository.shelf.value) ?: return@post
             try {
                 val result = repository.changeShelfWithResult(change)
                 if (call.request.headers[MEDIA_DELTA_HEADER] == "1" &&
@@ -91,7 +92,7 @@ fun Route.apiRoutes(container: ServerContainer) {
                         ShelfChangeAck.serializer(),
                         ShelfChangeAck(
                             revision = result.shelf.revision,
-                            changedAt = if (change.op == Operation.SAVE) result.changedAt else null,
+                            changedAt = if (change.op == Operation.SAVE || change.op == Operation.GAME) result.changedAt else null,
                             createdListId = result.createdListId,
                         ),
                     )
@@ -297,6 +298,42 @@ fun Route.apiRoutes(container: ServerContainer) {
             }
             val snapshot = repository.snapshot() ?: return@post call.respond(HttpStatusCode.ServiceUnavailable)
             call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
+        }
+
+        get("/backup") { call.respondJson(json, Backup.serializer(), repository.backup()) }
+
+        post("/backup") {
+            val backup = call.receiveJson(json, Backup.serializer(), OVERRIDES_BODY_LIMIT) ?: return@post
+            try {
+                val done = repository.restore(backup, replace = call.request.queryParameters["replace"] == "true")
+                call.respond(if (done) HttpStatusCode.NoContent else HttpStatusCode.ServiceUnavailable)
+            } catch (e: IllegalArgumentException) {
+                call.respondText(e.message.orEmpty(), status = HttpStatusCode.UnprocessableEntity)
+            }
+        }
+
+        // Every answer is the import as it is now, so the phone draws the same thing the web page does.
+        route("/import") {
+            suspend fun ApplicationCall.respondImport() =
+                respondJson(json, ImportStatus.serializer(), ImportStatus(container.importer.job.value?.summary()))
+            suspend fun ApplicationCall.changing(action: suspend () -> Unit) = try {
+                action()
+                respondImport()
+            } catch (e: IllegalArgumentException) {
+                respondText(e.message.orEmpty(), status = HttpStatusCode.UnprocessableEntity)
+            }
+            get { call.respondImport() }
+            post {
+                val bytes = call.receiveChannel().readBuffer(HistoryFiles.MAX_BYTES + 1).readByteArray()
+                if (bytes.size > HistoryFiles.MAX_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge)
+                call.changing { container.importer.start(bytes) }
+            }
+            post("/resume") { call.changing { container.importer.resume() } }
+            post("/apply") {
+                val choice = call.receiveJson(json, ImportChoice.serializer(), 256 * 1024L) ?: return@post
+                call.changing { container.importer.apply(choice) }
+            }
+            delete { call.changing { container.importer.discard() } }
         }
 
         route("/family") {
