@@ -268,9 +268,9 @@ keyPassword=…
 or set `STEAMSHELF_KEYSTORE`, `STEAMSHELF_KEYSTORE_PASSWORD`, `STEAMSHELF_KEY_ALIAS` and
 `STEAMSHELF_KEY_PASSWORD` (handy in CI). Switching keys means uninstalling the old build first.
 
-**Version.** `versionCode` and `versionName` default to `1` / `1.0.0`; override them with
-`./gradlew assembleRelease -PversionCode=2 -PversionName=1.1.0` (or `ORG_GRADLE_PROJECT_versionCode` /
-`ORG_GRADLE_PROJECT_versionName` in CI).
+**Version.** `versionCode` and `versionName` are in `gradle.properties`. Raise both for every APK you hand out:
+Android won't install one with a lower `versionCode` than the app on the phone, and only says "App not
+installed". `-PversionCode=…` or `ORG_GRADLE_PROJECT_versionCode` override them for one build.
 
 **CI.** `.github/workflows/ci.yml` runs the unit tests and lint, builds the debug APK, and builds and
 smoke-tests the web server's Docker image for x86-64 and 64-bit ARM on every push and pull request. On `main`, the

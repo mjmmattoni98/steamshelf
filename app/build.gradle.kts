@@ -36,9 +36,9 @@ android {
         applicationId = "dev.steamshelf"
         minSdk = 26
         targetSdk = 36
-        // Override with -PversionCode=… -PversionName=… (or ORG_GRADLE_PROJECT_versionCode in CI).
-        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.0.0"
+        // Set in gradle.properties. A lower versionCode than the installed app's can't be installed over it.
+        versionCode = providers.gradleProperty("versionCode").get().toInt()
+        versionName = providers.gradleProperty("versionName").get()
     }
 
     signingConfigs {
