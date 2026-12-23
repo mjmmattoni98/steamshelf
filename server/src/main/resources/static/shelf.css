@@ -298,6 +298,8 @@ dialog.s-drawer[open] { display: flex; flex-direction: column; }
 .s-excerpt:has(+ .s-full[open]), .s-full[open] .s-when-closed, .s-full:not([open]) .s-when-open { display: none; }
 .s-full summary { cursor: pointer; }
 .s-full p { margin-top: 8px; }
+/* Its texts are spaced like the rest of the header, and without any it takes no room. */
+#title-about { display: contents; }
 .page-game .game { max-width: none; margin: 0; }
 .s-facts { display: flex; gap: 24px; flex-wrap: wrap; }
 .s-facts > div { display: flex; flex-direction: column; gap: 2px; min-width: 110px; }

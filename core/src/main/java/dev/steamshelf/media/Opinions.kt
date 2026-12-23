@@ -50,6 +50,9 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
                     }
                     Results(scores = facts.scores)
                 }
+                if (work.description.isBlank()) source("Open Library") {
+                    Results(matches = listOf(work.copy(description = api.bookSynopsis(work))))
+                }
                 if (config.hardcover.isNotBlank() && work.isbn != null) source("Hardcover") { hardcover(work.isbn) }
             }
             Kind.ANIME -> if (work.key.startsWith("kitsu-")) {
@@ -89,7 +92,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
                 ?: scores.firstOrNull { !it.critic },
             criticScore = scores.firstOrNull { it.critic },
         )
-        merged.copy(matches = listOf(enriched), scores = scores,
+        merged.copy(matches = listOf(enriched), scores = scores, warnings = merged.warnings.distinct(),
             reviews = merged.reviews.filter { it.text.isNotBlank() && it.link.toHttpUrlOrNull()?.isHttps == true }
                 .distinctBy { it.text.lowercase() })
     }
@@ -165,7 +168,7 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
             fun locale(code: String) = if (code == "es") "es-ES" else "en-US"
             val other = if (primary == "es") "en" else "es"
             val details = async { api.attempt("TMDB ${primary.uppercase()}") {
-                val data = api.tmdbGet("$type/$id", "language" to locale(primary), "append_to_response" to "reviews")
+                val data = api.tmdbGet("$type/$id", "language" to locale(primary), "append_to_response" to "reviews,translations")
                 tmdbDetails(work, data) + tmdbReviews(type, id, primary, data.obj("reviews"))
             } }
             val reviews = async { api.attempt("TMDB ${other.uppercase()}") {
@@ -178,7 +181,11 @@ internal class Opinions(private val api: Sources, private val clock: () -> Long)
     private fun tmdbDetails(work: Work, data: JsonObject): Results {
         val score = data.number("vote_average")?.takeIf { (data.num("vote_count") ?: 0) > 0 }
             ?.let { Score("TMDB", it, 10, data.num("vote_count")) }
-        val enriched = work.copy(description = data.str("overview")?.clean() ?: work.description,
+        // Many titles have no Spanish overview; the English one says more than nothing.
+        val overview = data.str("overview") ?: work.description.ifBlank {
+            data.obj("translations").rows("translations").firstOrNull { it.str("iso_639_1") == "en" }?.obj("data")?.str("overview").orEmpty()
+        }
+        val enriched = work.copy(description = overview.clean(),
             minutes = data.num("runtime")?.takeIf { it > 0 }
             ?: data.strings("episode_run_time").firstOrNull()?.toIntOrNull()?.takeIf { it > 0 } ?: work.minutes,
             total = data.num("number_of_episodes")?.takeIf { it > 0 } ?: work.total, score = score ?: work.score,

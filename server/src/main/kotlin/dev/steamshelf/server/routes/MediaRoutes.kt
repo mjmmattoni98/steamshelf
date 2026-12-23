@@ -1,6 +1,8 @@
 package dev.steamshelf.server.routes
 
 import dev.steamshelf.server.views.shelf.ShelfPaths
+import dev.steamshelf.server.views.shelf.Tx
+import dev.steamshelf.server.views.shelf.lateDescription
 import dev.steamshelf.server.views.shelf.shelfTitlePage
 import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
@@ -131,7 +133,10 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                 p["sort"].orEmpty(), p["spoilers"] == "1")
             val showAll = p["all"] == "1"
             if (view.detail != null && isOpinionFragment) {
-                call.respondHtmlFragment(renderFragment { div { opinionPanel(view, filters, locale, showAll) } })
+                call.respondHtmlFragment(renderFragment {
+                    div { opinionPanel(view, filters, locale, showAll) }
+                    if (p["about"] == "1") lateDescription(requireNotNull(view.detail).work, Tx(locale))
+                })
             } else call.respondRedirect(ShelfPaths.HOME)
         } catch (_: NoSuchElementException) {
             call.respondHtmlPage(HttpStatusCode.NotFound) {

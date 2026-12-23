@@ -219,18 +219,47 @@ class MediaTest {
             val source = restart()
             val found = source.lookup(Lookup("Dune", Kind.BOOK)).matches.single()
             assertEquals(4.3, source.lookup(Lookup(work = found)).scores.single().value, 0.01)
-            assertEquals(1, calls.size)
+            assertEquals("the rating came with the search; only the description is missing", 2, calls.size)
             val wiki = Work("wiki-42", Kind.MOVIE, "Personal title")
             assertEquals("tt1160419", source.lookup(Lookup(work = wiki)).matches.single().imdb)
             val cold = restart()
             assertEquals(4.3, cold.lookup(Lookup(work = book)).scores.single().value, 0.01)
             assertEquals("tt1160419", cold.lookup(Lookup(work = wiki.copy(title = "Other"))).matches.single().imdb)
-            assertEquals(3, calls.size)
+            assertEquals(4, calls.size)
             assertFalse(dir.resolve("catalog-facts.json").readText().contains("Personal title"))
             now += 86_400_001
             assertEquals(4.4, cold.lookup(Lookup(work = book)).scores.single().value, 0.01)
-            assertEquals(4, calls.size)
+            assertEquals(6, calls.size)
         } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun booksSavedWithoutADescriptionGetTheirEditionsOrTheWorks() = runBlocking {
+        val edition = book.copy(link = "https://openlibrary.org/books/OL7M")
+        var ownText = ""
+        val client = fake {
+            when (it.url.encodedPath) {
+                "/books/OL7M.json" -> """{"works":[{"key":"/works/OL893414W"}],"description":"$ownText"}"""
+                "/works/OL893414W.json" -> """{"type":{"key":"/type/redirect"},"location":"/works/OL2W"}"""
+                "/works/OL2W.json" -> """{"description":{"type":"/type/text","value":"**Arrakis**, the [desert](https://example.org) planet.\r\n\r\n---\r\n\r\nPaul.\r\n\r\n([source][1])\r\n\r\n  [1]: https://example.org/a\r\n\r\n---\r\n\r\nAlso contained in:\r\n\r\n- [Omnibus](https://example.org/b)"}}"""
+                else -> """{"summary":{}}"""
+            }
+        }
+        suspend fun describe(work: Work) = Sources(client).lookup(Lookup(work = work)).also { assertEquals(emptyList<String>(), it.warnings) }
+            .matches.single().description
+        assertEquals("Arrakis, the desert planet. Paul.", describe(edition))
+        ownText = "El planeta desierto."
+        assertEquals("El planeta desierto.", describe(edition))
+        calls.clear()
+        assertEquals("Mine", describe(edition.copy(description = "Mine")))
+        assertTrue(calls.single().url.encodedPath.endsWith("/ratings.json"))
+    }
+
+    @Test fun titlesWithoutASpanishOverviewShowTheEnglishOne() = runBlocking {
+        val client = fake { """{"overview":"","translations":{"translations":[{"iso_639_1":"fr","data":{"overview":"Non"}},
+            {"iso_639_1":"en","data":{"overview":"A desert planet"}}]}}""" }
+        suspend fun describe(work: Work) = Sources(client, SourceConfig(tmdb = "fake")).lookup(Lookup(work = work)).matches.single().description
+        assertEquals("A desert planet", describe(movie))
+        assertEquals("Un planeta desierto", describe(movie.copy(description = "Un planeta desierto")))
     }
 
     @Test fun parallelRequestsShareCacheAndAnalysisRequiresExplicitConsent() = runBlocking {

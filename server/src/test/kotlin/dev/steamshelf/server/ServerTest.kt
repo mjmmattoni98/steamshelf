@@ -123,6 +123,8 @@ class ServerTest {
                         "sagaNames":{"value":"es:Crónica del asesino de reyes"},"names":{"value":"es:Volumen $n"},
                         "position":{"value":"$n"},"book":{"value":"$id"}}"""
                 }}]}}"""
+                "/works/OL27448W.json" -> 200 to """{"description":"One ring & a long walk"}"""
+                "/works/OL27448W/ratings.json" -> 200 to """{"summary":{}}"""
                 "/genres/shows" -> 200 to """[{"name":"Drama"}]"""
                 "/v1/graphql" -> when {
                     request.header("Authorization") != "Bearer test-hardcover-private" -> 401 to """{"error":"invalid_token"}"""
@@ -401,6 +403,25 @@ class ServerTest {
         val game = container.repository.items.first().first().appId
         assertTrue(web.get("/games/$game").bodyAsText().contains("hx-get=\"/titles/owned-$game/related\""))
         assertEquals(HttpStatusCode.OK, related("owned-$game").status)
+    }
+
+    @Test
+    fun `a book saved without a description gets it after the page opens`() = app {
+        val web = browser()
+        web.setUpOwner()
+        suspend fun open(url: String) = web.get(url) { header("HX-Request", "true") }.bodyAsText()
+        for (work in listOf(Work("ol-OL27448W", Kind.BOOK, "The Lord of the Rings"), Work("ol-OL5W", Kind.BOOK, "Told", description = "Already here"))) {
+            container.repository.changeShelf(Change(Operation.SAVE, work.key, Entry(work), revision = container.repository.shelf.value.revision))
+        }
+        val page = open("/titles/ol-OL27448W")
+        assertTrue(page.contains("Looking for a description…"))
+        assertTrue(page.contains("/media?key=ol-OL27448W&amp;opinions=1&amp;about=1"))
+        val late = open("/media?key=ol-OL27448W&opinions=1&about=1")
+        assertTrue(late, late.contains("""<div id="title-about" hx-swap-oob="true"><p>One ring &amp; a long walk</p></div>"""))
+        val again = open("/titles/ol-OL27448W")
+        assertTrue("known by now, so it comes with the page", again.contains("One ring &amp; a long walk") && !again.contains("title-about"))
+        val told = open("/titles/ol-OL5W")
+        assertTrue(told.contains("Already here") && !told.contains("title-about") && !told.contains("about=1"))
     }
 
     @Test

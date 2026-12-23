@@ -6,6 +6,7 @@ import dev.steamshelf.media.Kind
 import dev.steamshelf.media.Operation
 import dev.steamshelf.media.Stage
 import dev.steamshelf.media.View
+import dev.steamshelf.media.Work
 import dev.steamshelf.media.links
 import dev.steamshelf.server.views.PageChrome
 import dev.steamshelf.server.views.TrackingDraft
@@ -22,6 +23,7 @@ import kotlinx.html.ButtonType
 import kotlinx.html.FlowContent
 import kotlinx.html.HTML
 import kotlinx.html.InputType
+import kotlinx.html.TagConsumer
 import kotlinx.html.a
 import kotlinx.html.button
 import kotlinx.html.details
@@ -52,6 +54,9 @@ fun HTML.shelfTitlePage(
     val work = pick.work
     val current = v.current
     val item = ShelfItem.of(current ?: Entry(work))
+    // An answer from the AI brings the title as the catalogs describe it, which can say more than the saved one.
+    val about = work.description.ifBlank { v.results.matches.firstOrNull { it.key == work.key }?.description.orEmpty() }
+    val late = about.isBlank() && v.loadingOpinions
     shelfPage(work.title, chrome, if (current != null) ShelfNav.LIBRARY else ShelfNav.EXPLORE, "page-title") { t ->
         if (formError != null) {
             div("om-feedback error") {
@@ -103,8 +108,11 @@ fun HTML.shelfTitlePage(
                 }
             }
             if (pick.reason.isNotBlank()) p("s-sub") { +"${pick.fit}% · ${pick.reason}" }
+            if (late) div {
+                id = TITLE_ABOUT
+                p("s-sub") { +t("Buscando la descripción…", "Looking for a description…") }
+            } else if (about.isNotBlank()) expandableText(about, ABOUT_CHARS, t)
             if (work.genres.isNotEmpty()) div("s-row") { work.genres.take(6).forEach { note(it) } }
-            if (work.description.isNotBlank()) expandableText(work.description, 390, t)
             div("s-row") {
                 work.links().forEach { (name, url) ->
                     a(url, target = "_blank", classes = "s-btn") {
@@ -120,7 +128,7 @@ fun HTML.shelfTitlePage(
             relatedPlaceholder(v.browse.key, work, t)
             div {
                 if (v.loadingOpinions) {
-                    attributes["hx-get"] = "/media?key=${v.browse.key.encodeURLParameter()}&opinions=1"
+                    attributes["hx-get"] = "/media?key=${v.browse.key.encodeURLParameter()}&opinions=1" + if (late) "&about=1" else ""
                     attributes["hx-trigger"] = "load"
                     attributes["hx-swap"] = "outerHTML"
                     attributes["aria-live"] = "polite"
@@ -128,6 +136,18 @@ fun HTML.shelfTitlePage(
                 opinionPanel(v, filters, chrome.locale, showAllReviews)
             }
         }
+    }
+}
+
+private const val TITLE_ABOUT = "title-about"
+private const val ABOUT_CHARS = 390
+
+/** Sent along with the reviews to a page that opened without a description; empty when no catalog has one. */
+internal fun TagConsumer<*>.lateDescription(work: Work, t: Tx) {
+    div {
+        id = TITLE_ABOUT
+        attributes["hx-swap-oob"] = "true"
+        if (work.description.isNotBlank()) expandableText(work.description, ABOUT_CHARS, t)
     }
 }
 

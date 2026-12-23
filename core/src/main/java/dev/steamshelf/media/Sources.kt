@@ -171,9 +171,23 @@ private val HTML_TAG_REGEX = Regex("<[^>]+>")
 private val WHITESPACE_REGEX = Regex("\\s+")
 private val ISBN13_REGEX = Regex("[0-9]{13}")
 private val OL_EDITION_KEY_REGEX = Regex("/books/OL[0-9]+M")
+private val OL_WORK_KEY_REGEX = Regex("/works/OL[0-9]+W")
 
 internal fun String.clean(limit: Int = 1500) = take(limit * 3).replace(HTML_TAG_REGEX, " ")
     .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace(WHITESPACE_REGEX, " ").trim().take(limit)
+
+// Readers write Open Library's descriptions in Markdown and end many of them with lists of other records.
+private val MARKDOWN_LINK = Regex("\\[([^\\]]+)](?:\\([^)\\s]*\\)|\\[[^\\]]*])")
+private val LINK_TARGET = Regex("(?m)^\\s*\\[[^\\]]+]:\\s*\\S+.*$")
+private val OTHER_RECORDS = Regex("(?:^|\\n)[-*_#\\s]*(?:see also|also contained in|contained in|contains)[*_\\s]*:.*$",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private val SOURCE_NOTE = Regex("\\(source(?::[^)]*)?\\)|(?m:^\\s*source\\s*$)", RegexOption.IGNORE_CASE)
+private val MARKDOWN_MARKS = Regex("(?m)^\\s*[-*_]{3,}\\s*$|\\*{2,3}|__")
+
+/** The description of an Open Library work or edition, as plain text. */
+internal fun JsonObject.synopsis(): String = (str("description") ?: obj("description").str("value")).orEmpty()
+    .replace(LINK_TARGET, "").replace(MARKDOWN_LINK, "$1").replace(OTHER_RECORDS, "")
+    .replace(SOURCE_NOTE, "").replace(MARKDOWN_MARKS, "").clean()
 
 internal class ProviderFailure(val code: Int) : IOException("HTTP $code")
 
@@ -462,21 +476,39 @@ class Sources(
         })
         // Enrich only the first exact match, never fetch a separate record for every card.
         val first = hits.firstOrNull()?.takeIf { query.exact(it.title) } ?: return hits
-        val edition = first.link?.substringAfter("/books/", "")?.takeIf { it.isNotEmpty() } ?: return hits
-        val details = optionalTranslation {
+        val details = editionFacts(first) ?: return hits
+        return listOf(first.copy(image = details.cover?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" }
+            ?: first.image, total = details.pages ?: first.total, description = details.synopsis)) + hits.drop(1)
+    }
+
+    /** What Open Library knows of the edition a book links to, or null when it links to no edition or it fails. */
+    private suspend fun editionFacts(work: Work): CatalogFacts? {
+        val edition = work.link?.substringAfter("/books/", "")?.takeIf { it.isNotEmpty() } ?: return null
+        return optionalTranslation {
             facts("edition-$edition") {
                 val book = openLibrary("books/$edition.json")
-                require(book.rows("works").any { it.str("key") == "/works/${first.key.removePrefix("ol-")}" })
+                require(book.rows("works").any { it.str("key") == "/works/${work.key.removePrefix("ol-")}" })
                 // Later uploads can be interior scans or unrelated images. Prefer the earliest
                 // cover attached to this edition, excluding Open Library's negative placeholders.
                 val cover = book.strings("covers").mapNotNull(String::toIntOrNull).filter { it > 0 }.minOrNull()
-                val text = book.str("description") ?: book.obj("description").str("value")
-                CatalogFacts(cover = cover, pages = book.num("number_of_pages")?.takeIf { it > 0 },
-                    synopsis = text.orEmpty().clean())
+                CatalogFacts(cover = cover, pages = book.num("number_of_pages")?.takeIf { it > 0 }, synopsis = book.synopsis())
             }
-        } ?: return hits
-        return listOf(first.copy(image = details.cover?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" }
-            ?: first.image, total = details.pages ?: first.total, description = details.synopsis)) + hits.drop(1)
+        }
+    }
+
+    /**
+     * A search carries no descriptions, so a book's page asks for its own: the one of its edition, which is in the
+     * edition's language, or else the one all editions share.
+     */
+    internal suspend fun bookSynopsis(work: Work): String {
+        editionFacts(work)?.synopsis?.ifBlank { null }?.let { return it }
+        val id = work.key.removePrefix("ol-")
+        return facts("synopsis-$id") {
+            val record = openLibrary("works/$id.json")
+            // A work merged into another only says where it went.
+            val merged = record.str("location")?.takeIf { it.matches(OL_WORK_KEY_REGEX) }
+            CatalogFacts(synopsis = (if (merged == null) record else openLibrary("${merged.drop(1)}.json")).synopsis())
+        }.synopsis
     }
 
     internal suspend fun anime(q: String, genre: Genre?): List<Work> {
