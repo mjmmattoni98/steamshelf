@@ -24,6 +24,7 @@ import dev.steamshelf.shelf.ShelfItem
 import dev.steamshelf.shelf.Upcoming
 import dev.steamshelf.shelf.YearReview
 import dev.steamshelf.shelf.count
+import dev.steamshelf.shelf.logState
 import dev.steamshelf.shelf.nextStep
 import dev.steamshelf.shelf.open
 import io.ktor.http.encodeURLParameter
@@ -95,6 +96,7 @@ private fun FORM.logRequest(item: ShelfItem, action: LogAction, view: String) {
     }
     input(InputType.hidden, name = "key") { value = item.key }
     input(InputType.hidden, name = "do") { value = action.name }
+    input(InputType.hidden, name = "at") { value = item.logState }
     input(InputType.hidden, name = "view") { value = view }
 }
 
@@ -146,7 +148,7 @@ fun FlowContent.continueCard(item: ShelfItem, t: Tx, lazy: Boolean) {
 }
 
 /** What takes a card's place after a log from it. */
-fun loggedFragment(item: ShelfItem, plan: Boolean, t: Tx): String = renderFragment {
+fun loggedFragment(item: ShelfItem, plan: Boolean, t: Tx, saved: Boolean = true): String = renderFragment {
     div {
         if (plan) div("s-plan-card") {
             attributes["data-kind"] = item.kind.name
@@ -155,7 +157,7 @@ fun loggedFragment(item: ShelfItem, plan: Boolean, t: Tx): String = renderFragme
                 div("s-plan-text") {
                     strong { a(href = ShelfPaths.title(item.key)) { +item.title } }
                     span("s-sub") { +t.progressLine(item) }
-                    if (item.stage == Stage.DONE) finishedNote(item, t) else p("s-log s-sub") { icon("check-circle"); +t("Guardado", "Saved") }
+                    if (item.stage == Stage.DONE) finishedNote(item, t) else if (saved) p("s-log s-sub") { icon("check-circle"); +t("Guardado", "Saved") }
                 }
             }
         } else continueCard(item, t, lazy = false)
@@ -254,16 +256,7 @@ fun FlowContent.upcomingLane(upcoming: List<Upcoming>, t: Tx, now: Long) {
 fun FlowContent.savedViews(page: ShelfPage, views: List<SavedView>, index: ShelfIndex, t: Tx) {
     div("s-row s-views") {
         id = "shelf-views"
-        views.forEach { view ->
-            val state = view.open()
-            if (state == null) note(view.name + t(" (hecha con una versión más nueva)", " (made with a newer version)"))
-            else a(href = ShelfParams.url(ShelfView(state.filter, state.sort, page.view.layout, state.query)), classes = "s-chip") {
-                if (state.filter == page.view.filter && state.query == page.view.query && state.sort == page.view.sort) attributes["aria-current"] = "true"
-                icon("bookmark")
-                +view.name
-                span("s-sub") { +state.count(index, page.lists).toString() }
-            }
-        }
+        viewChips(page, views, index, t, oob = false)
         details("om-expandable") {
             summary("s-chip") { icon("plus"); +t("Guardar esta vista", "Save this view") }
             // This is inside the filter form, and a form can't hold another: `form` says which one each control is for.
@@ -299,12 +292,31 @@ fun FlowContent.savedViews(page: ShelfPage, views: List<SavedView>, index: Shelf
     }
 }
 
+/** Apart from the rest, so a filter change can mark another view without touching a name being typed. */
+fun FlowContent.viewChips(page: ShelfPage, views: List<SavedView>, index: ShelfIndex, t: Tx, oob: Boolean) {
+    div("s-view-chips") {
+        id = "shelf-view-chips"
+        if (oob) attributes["hx-swap-oob"] = "true"
+        views.forEach { view ->
+            val state = view.open()
+            if (state == null) note(view.name + t(" (hecha con una versión más nueva)", " (made with a newer version)"))
+            else a(href = ShelfParams.url(ShelfView(state.filter, state.sort, page.view.layout, state.query)), classes = "s-chip") {
+                if (state.filter == page.view.filter && state.query == page.view.query && state.sort == page.view.sort) attributes["aria-current"] = "true"
+                icon("bookmark")
+                +view.name
+                span("s-sub") { +state.count(index, page.lists).toString() }
+            }
+        }
+    }
+}
+
 // ---- Title pages: dates, earlier times and length ----
 
-private fun FORM.dateField(name: String, caption: String, time: Long?) {
+private fun FlowContent.dateField(name: String, caption: String, time: Long?, form: String?) {
     label("om-field") {
         span { +caption }
         input(InputType.date, name = name) {
+            if (form != null) attributes["form"] = form
             value = time?.let { localDate(it).toString() }.orEmpty()
             max = LocalDate.now().plusDays(1).toString()
         }
@@ -312,9 +324,9 @@ private fun FORM.dateField(name: String, caption: String, time: Long?) {
 }
 
 /** The two dates, for the tracking form and the game's. */
-internal fun FORM.dateFields(started: Long?, finished: Long?, kind: Kind, t: Tx) {
-    if (kind != Kind.MOVIE) dateField("started", t("Empezado", "Started"), started)
-    dateField("finished", if (kind == Kind.MOVIE) t("Vista el", "Watched on") else t("Terminado", "Finished"), finished)
+internal fun FlowContent.dateFields(started: Long?, finished: Long?, kind: Kind, t: Tx, form: String? = null) {
+    if (kind != Kind.MOVIE) dateField("started", t("Empezado", "Started"), started, form)
+    dateField("finished", if (kind == Kind.MOVIE) t("Vista el", "Watched on") else t("Terminado", "Finished"), finished, form)
 }
 
 fun Tx.times(started: Long?, finished: Long?, runs: List<Run>): String? {
@@ -332,11 +344,12 @@ fun Tx.times(started: Long?, finished: Long?, runs: List<Run>): String? {
 }
 
 /** What the catalog doesn't know or has wrong. Titles added by hand can be edited whole. */
-fun FlowContent.detailsForm(entry: Entry, t: Tx) {
+fun FlowContent.detailsForm(entry: Entry, revision: Long, t: Tx) {
     val work = entry.work
     val byHand = work.key.startsWith("manual-")
     form(action = "/titles/${work.key}/details", method = FormMethod.post, classes = "om-form") {
         attributes["aria-label"] = t("Datos de ${work.title}", "Details of ${work.title}")
+        input(InputType.hidden, name = "revision") { value = revision.toString() }
         fun text(name: String, caption: String, current: String, type: InputType = InputType.text, hint: String? = null, limit: Int = 300) = label("om-field") {
             span { +caption }
             input(type, name = name) {
@@ -369,30 +382,39 @@ fun FlowContent.detailsForm(entry: Entry, t: Tx) {
             }
         }
         button(type = ButtonType.submit, classes = "btn primary") { +t("Guardar datos", "Save details") }
-        if (!byHand && work.ownLength) button(type = ButtonType.submit, name = "reset", classes = "btn") {
+        if (!byHand && (work.ownLength || work.ownMinutes)) button(type = ButtonType.submit, name = "reset", classes = "btn") {
             value = "1"
             +t("Volver a los datos del catálogo", "Go back to the catalog's")
         }
     }
 }
 
-/** Notes and dates of an owned game, next to its rating. */
-fun FlowContent.gameJournal(appId: Int, title: String, log: GameLog, finished: Boolean, t: Tx) {
+/**
+ * Notes and dates of an owned game. Changing its status or rating redraws the dates, which it may set, and leaves the
+ * notes being written alone; both are sent together.
+ */
+fun FlowContent.gameJournal(appId: Int, title: String, log: GameLog, finished: Boolean, revision: Long, t: Tx) {
+    val formId = "game-journal"
     section("card") {
         h2 { +t("Notas y fechas", "Notes and dates") }
-        t.times(log.started, log.finished, log.runs)?.let { p("s-sub") { +it } }
+        div("om-form") {
+            id = "game-journal-dates"
+            input(InputType.hidden, name = "revision") { attributes["form"] = formId; value = revision.toString() }
+            dateFields(log.started, log.finished, Kind.GAME, t, formId)
+            t.times(log.started, log.finished, log.runs)?.let { p("s-sub") { +it } }
+            if (finished) form(action = "/games/$appId/again", method = FormMethod.post) {
+                button(type = ButtonType.submit, classes = "btn") { icon("refresh"); +t("Volver a jugarlo", "Play it again") }
+            }
+        }
         form(action = "/games/$appId/journal", method = FormMethod.post, classes = "om-form") {
+            id = formId
             attributes["aria-label"] = t("Notas y fechas de $title", "Notes and dates of $title")
-            dateFields(log.started, log.finished, Kind.GAME, t)
             label("om-field om-expand") {
                 span { +t("Notas privadas", "Private notes") }
                 textArea { name = "notes"; maxLength = "$MAX_NOTES"; +log.notes }
                 small("s-sub") { +t("Opciones de lanzamiento, mods, dónde lo dejaste… No se envían a ninguna IA.", "Launch options, mods, where you left off… Never sent to any AI.") }
             }
             button(type = ButtonType.submit, classes = "btn primary") { +t("Guardar", "Save") }
-        }
-        if (finished) form(action = "/games/$appId/again", method = FormMethod.post) {
-            button(type = ButtonType.submit, classes = "btn") { icon("refresh"); +t("Volver a jugarlo", "Play it again") }
         }
     }
 }

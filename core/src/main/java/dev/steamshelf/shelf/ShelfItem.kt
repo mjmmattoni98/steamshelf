@@ -223,11 +223,8 @@ class ShelfIndex(val items: List<ShelfItem>, val pagesPerHour: Int = DEFAULT_PAG
         ): ShelfIndex {
             val rows = ArrayList<ShelfItem>(games.size + shelf.entries.size)
             games.mapTo(rows) { ShelfItem.of(it, tagNames, shelf.gameLogs[ShelfItem.ownedKey(it.appId)]) }
-            val owned = games.mapNotNullTo(HashSet()) { it.steamAppId }
             for (entry in shelf.entries.values) {
                 if (entry.work.gameId != null) continue
-                // Saved from the store and in the library since: one game, one row.
-                if (entry.work.kind == Kind.GAME && entry.work.steamId in owned) continue
                 rows += ShelfItem.of(entry, pagesPerHour)
             }
             return ShelfIndex(rows, pagesPerHour)

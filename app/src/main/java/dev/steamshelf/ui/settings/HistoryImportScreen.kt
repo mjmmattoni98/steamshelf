@@ -91,7 +91,10 @@ class HistoryImportViewModel(private val container: AppContainer) : ViewModel() 
     fun discard() = act({ container.serverApi.discardImport(it) }) { importer.discard() }
 
     fun apply(choice: ImportChoice) = act({ connection ->
-        container.serverApi.applyImport(connection, choice).also { container.repository.refreshShelf() }
+        container.serverApi.applyImport(connection, choice).also {
+            // Saved in the server either way; without this the phone just shows it a little later.
+            try { container.repository.refreshShelf() } catch (_: IOException) { }
+        }
     }) { importer.apply(choice) }
 
     private fun act(remote: suspend (ServerConnection) -> ImportSummary?, local: suspend () -> Unit) {

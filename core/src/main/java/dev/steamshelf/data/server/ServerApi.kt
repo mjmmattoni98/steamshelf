@@ -103,10 +103,10 @@ data class ListOverride(
 )
 
 @Serializable
-data class PlayStatusUpdate(val status: PlayStatus? = null)
+data class PlayStatusUpdate(val status: PlayStatus? = null, /** When it was set, if that wasn't now. */ val at: Long? = null)
 
 @Serializable
-data class RatingUpdate(val rating: Double? = null)
+data class RatingUpdate(val rating: Double? = null, val at: Long? = null)
 
 /** Playtime for an imported game, in minutes. Null marks playtime as unknown. */
 @Serializable
@@ -317,15 +317,15 @@ class ServerApi(
         return LibraryFetch(decode(result, LibrarySnapshot.serializer()), result.etag, result.lastSync)
     }
 
-    suspend fun setPlayStatus(connection: ServerConnection, appId: Int, status: PlayStatus?) {
-        val body = json.encodeToString(PlayStatusUpdate.serializer(), PlayStatusUpdate(status))
+    suspend fun setPlayStatus(connection: ServerConnection, appId: Int, status: PlayStatus?, at: Long? = null) {
+        val body = json.encodeToString(PlayStatusUpdate.serializer(), PlayStatusUpdate(status, at))
             .toRequestBody(JSON_MEDIA_TYPE)
         val request = request(connection, "api/v1/games/$appId/status").put(body).build()
         executeEmpty(request)
     }
 
-    suspend fun setRating(connection: ServerConnection, appId: Int, rating: Double?) {
-        val body = json.encodeToString(RatingUpdate.serializer(), RatingUpdate(rating))
+    suspend fun setRating(connection: ServerConnection, appId: Int, rating: Double?, at: Long? = null) {
+        val body = json.encodeToString(RatingUpdate.serializer(), RatingUpdate(rating, at))
             .toRequestBody(JSON_MEDIA_TYPE)
         val request = request(connection, "api/v1/games/$appId/rating").put(body).build()
         executeEmpty(request)

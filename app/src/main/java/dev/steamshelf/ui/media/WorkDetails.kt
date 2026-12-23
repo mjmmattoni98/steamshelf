@@ -77,7 +77,7 @@ internal fun WorkDetailsButton(entry: Entry, busy: Boolean, onSave: (() -> Entry
                         Input(if (work.kind == Kind.SERIES) R.string.details_episodes_seasons else R.string.details_episodes, total) { total = it }
                     }
                 }
-                if (!byHand && work.ownLength) TextButton(onClick = { save(reset = true) }) { Text(stringResource(R.string.details_catalog)) }
+                if (!byHand && (work.ownLength || work.ownMinutes)) TextButton(onClick = { save(reset = true) }) { Text(stringResource(R.string.details_catalog)) }
             }
         },
         confirmButton = { TextButton(onClick = { save(reset = false) }) { Text(stringResource(R.string.save)) } },

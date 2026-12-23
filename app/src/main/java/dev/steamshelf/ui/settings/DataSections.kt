@@ -35,6 +35,7 @@ import androidx.lifecycle.viewModelScope
 import dev.steamshelf.AppContainer
 import dev.steamshelf.R
 import dev.steamshelf.data.Backup
+import dev.steamshelf.data.MAX_BACKUP_BYTES
 import dev.steamshelf.media.Change
 import dev.steamshelf.media.Operation
 import dev.steamshelf.media.PACE_RANGE
@@ -96,7 +97,7 @@ class DataViewModel(private val container: AppContainer) : ViewModel() {
 
     fun restore(resolver: ContentResolver, source: Uri, replace: Boolean) = run {
         val backup = withContext(Dispatchers.IO) {
-            val bytes = resolver.openInputStream(source)?.use { it.readUpTo(MAX_BACKUP) } ?: throw IOException("The file can't be read.")
+            val bytes = resolver.openInputStream(source)?.use { it.readUpTo(MAX_BACKUP_BYTES.toInt()) } ?: throw IOException("The file can't be read.")
             runCatching { container.json.decodeFromString(Backup.serializer(), bytes.decodeToString()) }.getOrNull()?.takeIf { it.app == "OmniShelf" }
         } ?: return@run UiText.Res(R.string.settings_backup_invalid)
         val connection = container.settings.serverConnection.first()
@@ -120,10 +121,6 @@ class DataViewModel(private val container: AppContainer) : ViewModel() {
                 _busy.value = false
             }
         }
-    }
-
-    private companion object {
-        const val MAX_BACKUP = 16 * 1024 * 1024
     }
 }
 

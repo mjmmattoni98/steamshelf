@@ -180,6 +180,8 @@ class ServerContainer(
         repository.awaitLoaded()
         importer.restore()
         while (isActive) {
+            // Taken before looking, so what is saved in the meantime counts as new.
+            val seen = repository.shelf.value
             val more = try {
                 catalogKeeper.refresh()
             } catch (e: CancellationException) {
@@ -189,7 +191,6 @@ class ServerContainer(
                 false
             }
             // A new title, or progress on one, is worth a look at once.
-            val seen = repository.shelf.value
             if (more) delay(CATALOG_PAUSE_MS)
             else withTimeoutOrNull(checkEveryMillis) {
                 repository.shelf.first { it.entries.keys != seen.entries.keys || it.history.firstOrNull() != seen.history.firstOrNull() }

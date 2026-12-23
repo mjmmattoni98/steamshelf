@@ -67,6 +67,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 preserveRating = preserveRating,
                 libraryPrefs = libraryPrefs,
                 log = log,
+                revision = repository.shelf.value.revision,
                 reviewQuery = reviews,
             )
         }

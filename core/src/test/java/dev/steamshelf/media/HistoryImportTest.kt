@@ -89,4 +89,18 @@ class HistoryImportTest {
         assertThrows(IllegalArgumentException::class.java) { HistoryFiles.parse(zip("notes.txt" to "x")) }
         assertThrows(IllegalArgumentException::class.java) { HistoryFiles.parse(zip("watched.csv" to "x".repeat(50 * 1024 * 1024))) }
     }
+
+    @Test fun twoViewingsOnOneDayAreTwo() {
+        val export = zip("diary.csv" to "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\n1,Dune,2021,u,4,,,2024-02-02\n1,Dune,2021,u,4,Yes,,2024-02-02\n",
+            "reviews.csv" to "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Review,Tags,Watched Date\n1,Dune,2021,u,4,,Good,,2024-02-02\n")
+        assertEquals(1, HistoryFiles.parse(export).second.single().runs.size)
+    }
+
+    @Test(timeout = 20_000) fun hostileFilesEndQuickly() {
+        assertThrows("what is skipped counts too", IllegalArgumentException::class.java) {
+            HistoryFiles.parse(zip("lists/ignored.csv" to "x".repeat(60 * 1024 * 1024), "watched.csv" to "Name,Letterboxd URI\nDune,u\n"))
+        }
+        assertThrows(IllegalArgumentException::class.java) { HistoryFiles.parse(("<myanimelist>" + "<anime>".repeat(1_000_000)).toByteArray()) }
+        assertThrows(IllegalArgumentException::class.java) { HistoryFiles.parse(("<myanimelist><anime>" + "<a>".repeat(1_000_000) + "</anime>").toByteArray()) }
+    }
 }

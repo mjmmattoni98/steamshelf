@@ -284,6 +284,9 @@ class LibraryRepository(
                 }
             }
             storeShelf(next)
+            if (change.op == Operation.UNDO) UnifiedLists.appIdOf(change.key)?.let { id ->
+                statuses.update { if (change.status == null) it - id else it + (id to change.status) }
+            }
             if (waitingEdits.isEmpty()) lastShelfRefresh = now
             val createdListId = if (change.op == Operation.CREATE) next.lists.lastOrNull()?.id else null
             ShelfChangeResult(
@@ -297,7 +300,7 @@ class LibraryRepository(
 
     private suspend fun ownedKeys(change: Change): Set<String> = when (change.op) {
         Operation.ADD -> currentItems().filterNot { it.hidden }.mapTo(hashSetOf()) { UnifiedLists.ownedKey(it.appId) }
-        Operation.GAME -> currentItems().mapTo(hashSetOf()) { UnifiedLists.ownedKey(it.appId) }
+        Operation.GAME, Operation.UNDO -> currentItems().mapTo(hashSetOf()) { UnifiedLists.ownedKey(it.appId) }
         else -> emptySet()
     }
 
@@ -311,6 +314,7 @@ class LibraryRepository(
     private val waitingEdits: List<PendingEdit> get() = _pendingEdits.value.filter { it.conflict == null }
 
     private suspend fun setPending(edits: List<PendingEdit>) {
+        if (edits == _pendingEdits.value) return
         cache.write(PENDING_FILE, ListSerializer(PendingEdit.serializer()), edits)
         _pendingEdits.value = edits
     }
@@ -327,7 +331,9 @@ class LibraryRepository(
             edit.copy(change = change.copy(list = UUID.randomUUID().toString())) else edit
         if (change != null) {
             // Made on top of what this phone shows, which the change's own revision may be older than.
-            val next = _shelf.value.apply(requireNotNull(kept.change).copy(revision = _shelf.value.revision), keys, edit.at)
+            // Undoing is the exception: it only takes back what is still there.
+            val made = requireNotNull(kept.change)
+            val next = _shelf.value.apply(if (made.op == Operation.UNDO) made else made.copy(revision = _shelf.value.revision), keys, edit.at)
             // Only the last state of a title matters, unless a list refers to it in between.
             val replaced = waitingEdits.lastOrNull()?.takeIf {
                 change.op in STATE_OPERATIONS && it.change?.op == change.op && it.change.key == change.key
@@ -387,8 +393,8 @@ class LibraryRepository(
     private suspend fun send(api: ServerApi, connection: ServerConnection, edit: PendingEdit, server: Shelf, revision: Long): Shelf {
         val appId = edit.appId
         if (appId != null) {
-            edit.status?.let { api.setPlayStatus(connection, appId, it.value) }
-            edit.rating?.let { api.setRating(connection, appId, it.value) }
+            edit.status?.let { api.setPlayStatus(connection, appId, it.value, edit.at) }
+            edit.rating?.let { api.setRating(connection, appId, it.value, edit.at) }
             return api.getShelf(connection, server)
         }
         val change = requireNotNull(edit.change)
@@ -470,37 +476,23 @@ class LibraryRepository(
 
     /** Starts a finished game again, keeping when it was finished before. */
     suspend fun replayGame(appId: Int) {
+        // A second tap finds it already started again.
+        if (item(appId)?.beaten != true) return
         val key = UnifiedLists.ownedKey(appId)
         val shelf = _shelf.value
         changeShelf(Change(Operation.GAME, key, game = (shelf.gameLogs[key] ?: GameLog.EMPTY).again(clock()), revision = shelf.revision))
         setPlayStatus(appId, PlayStatus.PLAYING)
     }
 
-    /** Takes back something just logged: the title is as it was, and the history forgets it. */
-    suspend fun putBack(key: String, entry: Entry?, log: GameLog?, status: PlayStatus?) {
-        awaitLoaded()
-        remoteSyncLock.withLock {
-            val shelf = _shelf.value
-            val last = shelf.history.indexOfFirst { it.key == key }
-            storeShelf(shelf.copy(
-                entries = if (entry == null) shelf.entries else shelf.entries + (key to entry),
-                gameLogs = if (log == null || log.isEmpty) shelf.gameLogs - key else shelf.gameLogs + (key to log),
-                history = if (last < 0) shelf.history else shelf.history.filterIndexed { i, _ -> i != last },
-                revision = shelf.revision + 1, entryRevisions = shelf.entryRevisions + (key to shelf.revision + 1),
-            ))
-            UnifiedLists.appIdOf(key)?.let { id -> statuses.update { if (status == null) it - id else it + (id to status) } }
-        }
-    }
-
     /** Writes a change of status or rating down in the history, with the dates it implies. */
-    private suspend fun logGame(before: GameItem?, status: PlayStatus?, rated: Boolean) {
+    private suspend fun logGame(before: GameItem?, status: PlayStatus?, rated: Boolean, at: Long) {
         if (before == null || status == PlayStatus.HIDDEN || !rated && before.status == PlayStatus.HIDDEN) return
         if (MEDIA_FILE in corruptUserFiles) return
         val after = item(before.appId) ?: return
         val was = before.asEntry(emptyMap()).stage
         val now = after.asEntry(emptyMap()).stage
         if (was == now && before.rating == after.rating) return
-        storeShelf(_shelf.value.withGameEvent(UnifiedLists.ownedKey(after.appId), after.name, was, now, after.rating, clock()))
+        storeShelf(_shelf.value.withGameEvent(UnifiedLists.ownedKey(after.appId), after.name, was, now, after.rating, at))
     }
 
     /** Everything the owner has made, without account, keys or anything a sync brings back. */
@@ -518,13 +510,17 @@ class LibraryRepository(
         backup.data.shelf?.let { Shelf().merge(it) { key -> key } }
         if (!canMerge(backup.data)) return false
         if (replace) {
-            listOf(MEDIA_FILE, STATUS_FILE, RATINGS_FILE, TITLES_FILE).forEach(::requireWritable)
+            listOf(MEDIA_FILE, STATUS_FILE, RATINGS_FILE, TITLES_FILE, HLTB_FILE, STORE_FILE).forEach(::requireWritable)
             cache.write(BEFORE_RESTORE_FILE, Backup.serializer(), backup())
             remoteSyncLock.withLock {
                 storeShelf(Shelf(revision = _shelf.value.revision + 1, version = 1))
                 statuses.value = emptyMap()
                 ratings.value = emptyMap()
                 customTitles.value = emptyMap()
+                // Matches made by hand and other platforms' games are in the backup too.
+                hltbTimes.update { current -> current.filterValues { !it.manual } }
+                synchronized(enrichmentLock) { store.value = store.value.filterValues { !it.manual } }
+                settings.replaceImportedLibraries(LibrarySource.importable.associateWith { emptyList() })
             }
         }
         val merged = mergeUserOverrides(backup.data)
@@ -802,6 +798,14 @@ class LibraryRepository(
         scope.launch {
             awaitLoaded()
             watchSyncPrefs()
+        }
+        scope.launch {
+            awaitLoaded()
+            try {
+                adoptOwnedGames()
+            } catch (e: IOException) {
+                // A disk error; it is tried again with the next sync.
+            }
         }
     }
 
@@ -1382,6 +1386,11 @@ class LibraryRepository(
             val initialFetch = api.getLibraryConditional(connection, ifNoneMatch = null)
             val initial = requireNotNull(initialFetch.snapshot)
             val existingServer = settings.serverConnection.first()
+            if (existingServer != null && _pendingEdits.value.isNotEmpty()) {
+                // Its revisions mean nothing to another server, which must not be overwritten without asking.
+                if (existingServer.url != connection.url) setPending(_pendingEdits.value.map { it.copy(conflict = it.conflict ?: OTHER_SERVER) })
+                else if (!sendWaiting(connection)) throw IOException("The server can't be reached.")
+            }
             val localAccount = settings.account.first()
             if (localAccount != null && localAccount.steamId != initial.account.steamId) {
                 throw ServerApiException(ServerApiException.Reason.ACCOUNT_MISMATCH)
@@ -2027,21 +2036,23 @@ class LibraryRepository(
     }
 
     /** Sets the user's status for a game; null goes back to automatic. */
-    suspend fun setPlayStatus(appId: Int, status: PlayStatus?) {
+    suspend fun setPlayStatus(appId: Int, status: PlayStatus?, at: Long? = null) {
         awaitLoaded()
         remoteSyncLock.withLock {
             val server = settings.serverConnection.first()
             val before = item(appId)
-            var waits = false
+            // Behind the edits that already wait, or an older one would be sent after this one.
+            var waits = server != null && waitingEdits.isNotEmpty()
             if (server != null) {
-                waits = !reaches { requireNotNull(serverApi).setPlayStatus(server, appId, status) }
+                if (!waits) waits = !reaches { requireNotNull(serverApi).setPlayStatus(server, appId, status) }
             } else {
                 requireWritable(STATUS_FILE)
             }
             statuses.update { if (status == null) it - appId else it + (appId to status) }
             if (waits) keepForLater(PendingEdit(appId = appId, status = PendingEdit.Status(status), at = clock(), base = pendingBase(), title = before?.name.orEmpty()))
             // The server writes its own history, which arrives with the next refresh.
-            if (server == null || waits) logGame(before, status, rated = false) else lastShelfRefresh = 0L
+            if (server == null || waits) logGame(before, status, rated = false, at = at?.coerceIn(0, clock()) ?: clock()) else lastShelfRefresh = 0L
+            if (server != null && waits) sendWaiting(server)
         }
     }
 
@@ -2071,21 +2082,22 @@ class LibraryRepository(
     }
 
     /** Sets the user's rating (1.0–10.0 in 0.5 steps) for a game; null clears the rating. */
-    suspend fun setRating(appId: Int, rating: Double?) {
+    suspend fun setRating(appId: Int, rating: Double?, at: Long? = null) {
         val validated = rating?.let(GameRating::validate)
         awaitLoaded()
         remoteSyncLock.withLock {
             val server = settings.serverConnection.first()
             val before = item(appId)
-            var waits = false
+            var waits = server != null && waitingEdits.isNotEmpty()
             if (server != null) {
-                waits = !reaches { requireNotNull(serverApi).setRating(server, appId, validated) }
+                if (!waits) waits = !reaches { requireNotNull(serverApi).setRating(server, appId, validated) }
             } else {
                 requireWritable(RATINGS_FILE)
             }
             ratings.update { if (validated == null) it - appId else it + (appId to validated) }
             if (waits) keepForLater(PendingEdit(appId = appId, rating = PendingEdit.Rating(validated), at = clock(), base = pendingBase(), title = before?.name.orEmpty()))
-            if (server == null || waits) logGame(before, before?.status, rated = true) else lastShelfRefresh = 0L
+            if (server == null || waits) logGame(before, before?.status, rated = true, at = at?.coerceIn(0, clock()) ?: clock()) else lastShelfRefresh = 0L
+            if (server != null && waits) sendWaiting(server)
         }
     }
 
@@ -2189,11 +2201,12 @@ class LibraryRepository(
             val server = settings.serverConnection.first()
             if (server != null) {
                 var updated: GameList? = null
-                if (reaches { updated = requireNotNull(serverApi).addGameToList(server, listId, appId) }) {
+                if (waitingEdits.isEmpty() && reaches { updated = requireNotNull(serverApi).addGameToList(server, listId, appId) }) {
                     listLock.withLock { replaceListLocked(updated!!) }
+                    mirrorList(server, updated!!)
                     return@withLock updated!!
                 }
-                return@withLock keepListEdit(Operation.ADD, listId, appId)
+                return@withLock keepListEdit(Operation.ADD, listId, appId, server)
             }
             if (findGame(appId) == null) throw NoSuchElementException("Game not found.")
             val key = UnifiedLists.ownedKey(appId)
@@ -2208,25 +2221,45 @@ class LibraryRepository(
             val server = settings.serverConnection.first()
             if (server != null) {
                 var updated: GameList? = null
-                if (reaches { updated = requireNotNull(serverApi).removeGameFromList(server, listId, appId) }) {
+                if (waitingEdits.isEmpty() && reaches { updated = requireNotNull(serverApi).removeGameFromList(server, listId, appId) }) {
                     listLock.withLock { replaceListLocked(updated!!) }
+                    mirrorList(server, updated!!)
                     return@withLock updated!!
                 }
-                return@withLock keepListEdit(Operation.UNLINK, listId, appId)
+                return@withLock keepListEdit(Operation.UNLINK, listId, appId, server)
             }
             val key = UnifiedLists.ownedKey(appId)
             updateLocalList(listId) { list -> list.copy(keys = list.keys - key) }
         }
     }
 
-    private suspend fun keepListEdit(op: Operation, listId: String, appId: Int): GameList {
+    /**
+     * Brings over a list the server has just changed. Its revision matters as much as its games: an edit made offline
+     * later starts from it, and with the old one it would look like a conflict.
+     */
+    private suspend fun mirrorList(server: ServerConnection, updated: GameList) {
+        val shelf = _shelf.value
+        try {
+            storeShelf(requireNotNull(serverApi).getShelf(server, shelf))
+            lastShelfRefresh = clock()
+        } catch (e: IOException) {
+            // The edit is saved there. Show its games now; the rest comes with the next refresh.
+            storeShelf(shelf.copy(lists = shelf.lists.map {
+                if (it.id == updated.id) it.copy(keys = UnifiedLists.replaceGames(it.keys, updated.appIds)) else it
+            }))
+            lastShelfRefresh = 0L
+        }
+    }
+
+    private suspend fun keepListEdit(op: Operation, listId: String, appId: Int, server: ServerConnection): GameList {
         val key = UnifiedLists.ownedKey(appId)
         val list = _shelf.value.lists.firstOrNull { it.id == listId } ?: throw NoSuchElementException("List not found.")
         if ((key in list.keys) != (op == Operation.ADD)) {
             keepForLater(PendingEdit(change = Change(op, key, list = listId, revision = _shelf.value.revision), at = clock(),
                 base = pendingBase(), title = list.name), setOf(key))
+            sendWaiting(server)
         }
-        return UnifiedLists.project(_shelf.value.lists.first { it.id == listId })
+        return UnifiedLists.project(_shelf.value.lists.firstOrNull { it.id == listId } ?: list)
     }
 
     /** Moves a game earlier ([delta] < 0) or later ([delta] > 0) among visible library games in the list. */
@@ -3251,6 +3284,7 @@ class LibraryRepository(
         private const val MEDIA_FILE = "media.json"
         private const val PULLED_FILE = "server-library.json"
         private const val PENDING_FILE = "pending-edits.json"
+        private const val OTHER_SERVER = "This change was made on another server."
         const val BEFORE_RESTORE_FILE = "before-restore.json"
         private val STATE_OPERATIONS = setOf(Operation.SAVE, Operation.GAME, Operation.PACE)
         private val USER_DATA_FILES = setOf(MEDIA_FILE, STATUS_FILE, TITLES_FILE, RATINGS_FILE, LISTS_FILE, HLTB_FILE, STORE_FILE)

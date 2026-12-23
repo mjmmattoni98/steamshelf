@@ -27,6 +27,7 @@ import dev.steamshelf.shelf.logged
 import dev.steamshelf.shelf.upcoming
 import dev.steamshelf.ui.common.UiText
 import dev.steamshelf.ui.media.deviceMediaLocale
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,11 +92,19 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 LogAction.AGAIN -> repository.replayGame(game.appId)
                 else -> return@mutate
             }
-            undo = { repository.setPlayStatus(game.appId, before) }
+            val log = shelf.gameLogs[item.key]
+            // The server dates it and gives it a revision; offline, taking it back is one more change that waits.
+            val reached = try { repository.refreshShelf(); repository.pendingEdits.value.isEmpty() } catch (_: IOException) { false }
+            val revision = repository.shelf.value.entryRevisions[item.key]
+            undo = {
+                if (reached && revision != null) repository.changeShelf(Change(Operation.UNDO, item.key, game = log, status = before, revision = revision))
+                else repository.setPlayStatus(game.appId, before)
+            }
         } else {
             val before = shelf.entries[item.key] ?: return@mutate
             save(before.logged(step, System.currentTimeMillis()))
-            undo = { save(before) }
+            val revision = repository.shelf.value.let { it.entryRevisions[item.key] ?: it.revision }
+            undo = { repository.changeShelf(Change(Operation.UNDO, item.key, before, revision = revision)) }
         }
         val finished = container.repository.shelf.value.entries[item.key]?.stage == Stage.DONE || game != null
         show(UiText.Res(if (finished) R.string.log_saved_finished else R.string.log_saved, item.title), undo)

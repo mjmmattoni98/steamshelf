@@ -15,11 +15,12 @@ private const val MAX_SEASONS = 200
  * episodes coming, now and then for what it couldn't say. Null when there is nothing to ask.
  */
 internal fun Entry.lengthDueAt(): Long? {
-    if (work.key.startsWith("manual-") || work.kind == Kind.GAME || work.ownLength) return null
+    if (work.key.startsWith("manual-") || work.kind == Kind.GAME) return null
     val episodic = work.kind == Kind.SERIES || work.kind == Kind.ANIME
     val complete = if (work.kind == Kind.BOOK) work.total != null else work.minutes != null
     return when {
-        !episodic && complete -> null
+        // A typed length stays, but a show's next episode still has to be asked for.
+        !episodic && (complete || work.ownLength) -> null
         work.checked == 0L -> 0L
         !episodic -> work.checked + 30 * DAY
         stage == Stage.DROPPED -> null
@@ -91,14 +92,16 @@ private suspend fun Sources.animeLength(work: Work, id: String): Work {
     val about = page.obj("data").obj("attributes")
     val ongoing = about.str("status") in setOf("current", "upcoming", "unreleased", "tba")
     val mal = page.rows("included").map { it.obj("attributes") }.firstOrNull { it.str("externalSite") == "myanimelist/anime" }?.num("externalId")
-    val next = if (!ongoing || mal == null) null else optionalTranslation {
+    // A failed question isn't "no more episodes": what was known stays.
+    val answer = if (!ongoing || mal == null) emptyList() else optionalTranslation {
         val body = buildJsonObject {
             put("query", "query(\$id:Int){Media(idMal:\$id,type:ANIME){nextAiringEpisode{episode airingAt}}}")
             putJsonObject("variables") { put("id", mal) }
         }
         val airing = request("https://graphql.anilist.co", body = body.toString()).obj().obj("data").obj("Media").obj("nextAiringEpisode")
-        airing.num("episode")?.let { NextEpisode(1, it, (airing.str("airingAt")?.toLongOrNull() ?: return@let null) * 1000) }
+        listOfNotNull(airing.num("episode")?.let { NextEpisode(1, it, (airing.str("airingAt")?.toLongOrNull() ?: return@let null) * 1000) })
     }
+    val next = if (answer == null) work.next else answer.firstOrNull()
     return work.copy(minutes = about.num("episodeLength")?.takeIf { it > 0 } ?: work.minutes,
         total = about.num("episodeCount")?.takeIf { it > 0 } ?: work.total, ongoing = ongoing, next = next)
 }

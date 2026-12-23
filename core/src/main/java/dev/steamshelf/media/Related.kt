@@ -111,7 +111,12 @@ internal suspend fun Sources.closestSaga(work: Work, language: String): Related?
         work.key.startsWith("tmdbmovie-") -> tmdbGet("movie/${work.key.substringAfter('-')}").obj("belongs_to_collection").num("id")
             ?.let { collection(it, language) }
         work.kind == Kind.MOVIE -> filmPage(work).first?.let { id -> sagasOf(work, id).take(2).firstNotNullOfOrNull { filmSaga(it, language, tmdb = false) } }
-        else -> sagasOf(work).take(2).firstNotNullOfOrNull { showSaga(it, language, tmdb = work.key.startsWith("tmdbtv-")) }
+        else -> {
+            val sagas = sagasOf(work).take(2)
+            sagas.firstNotNullOfOrNull { showSaga(it, language, tmdb = work.key.startsWith("tmdbtv-")) }
+                // Shows are fetched one by one and a failed one only goes missing. That isn't the answer "no saga".
+                ?: if (sagas.isEmpty()) null else throw java.io.IOException("The saga's shows aren't available.")
+        }
     } ?: return null
     // The store's key for a game that is in the library under its own.
     val own = "steam-${work.steamId}"

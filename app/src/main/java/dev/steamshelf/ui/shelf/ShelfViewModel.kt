@@ -169,11 +169,14 @@ class ShelfViewModel(
 
     fun openView(view: SavedView) {
         val state = view.open() ?: return
-        _query.value = state.query
-        _prefs.update { it?.copy(filter = state.filter, sort = state.sort) }
+        whenLoaded {
+            _query.value = state.query
+            _prefs.update { it?.copy(filter = state.filter, sort = state.sort) }
+        }
     }
 
     fun saveView(name: String) = mutate {
+        prefsLoaded.await()
         val prefs = _prefs.value ?: return@mutate
         repository.changeShelf(Change(Operation.VIEW, view = savedView(name, ViewState(prefs.filter, prefs.sort, _query.value.trim())),
             revision = repository.shelf.value.revision))

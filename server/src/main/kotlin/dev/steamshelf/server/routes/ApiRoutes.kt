@@ -1,6 +1,7 @@
 package dev.steamshelf.server.routes
 
 import dev.steamshelf.data.Backup
+import dev.steamshelf.data.MAX_BACKUP_BYTES
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.server.CreateListRequest
@@ -79,7 +80,9 @@ fun Route.apiRoutes(container: ServerContainer) {
             else call.respondJson(json, Shelf.serializer(), shelf)
         }
         post("/media/change") {
-            val change = call.receiveJson(json, Change.serializer(), 64 * 1024L)?.upgraded(repository.shelf.value) ?: return@post
+            val sent = call.receiveJson(json, Change.serializer(), 64 * 1024L) ?: return@post
+            repository.awaitLoaded()
+            val change = sent.upgraded(repository.shelf.value)
             try {
                 val result = repository.changeShelfWithResult(change)
                 if (call.request.headers[MEDIA_DELTA_HEADER] == "1" &&
@@ -126,7 +129,7 @@ fun Route.apiRoutes(container: ServerContainer) {
             val appId = call.parameters["appId"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
             details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
             val body = call.receiveJson(json, PlayStatusUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
-            repository.setPlayStatus(appId, body.status)
+            repository.setPlayStatus(appId, body.status, body.at)
             call.respond(HttpStatusCode.NoContent)
         }
 
@@ -135,7 +138,7 @@ fun Route.apiRoutes(container: ServerContainer) {
             details.item(appId) ?: return@put call.respond(HttpStatusCode.NotFound)
             val body = call.receiveJson(json, RatingUpdate.serializer(), SMALL_BODY_LIMIT) ?: return@put
             try {
-                repository.setRating(appId, body.rating)
+                repository.setRating(appId, body.rating, body.at)
             } catch (e: IllegalArgumentException) {
                 return@put call.respondText(e.message.orEmpty(), status = HttpStatusCode.BadRequest)
             }
@@ -303,7 +306,7 @@ fun Route.apiRoutes(container: ServerContainer) {
         get("/backup") { call.respondJson(json, Backup.serializer(), repository.backup()) }
 
         post("/backup") {
-            val backup = call.receiveJson(json, Backup.serializer(), OVERRIDES_BODY_LIMIT) ?: return@post
+            val backup = call.receiveJson(json, Backup.serializer(), MAX_BACKUP_BYTES) ?: return@post
             try {
                 val done = repository.restore(backup, replace = call.request.queryParameters["replace"] == "true")
                 call.respond(if (done) HttpStatusCode.NoContent else HttpStatusCode.ServiceUnavailable)

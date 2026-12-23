@@ -28,7 +28,7 @@ data class PendingEdit(
     val target: String get() = when {
         appId != null -> UnifiedLists.ownedKey(appId)
         change == null -> ""
-        change.op in setOf(Operation.SAVE, Operation.REMOVE, Operation.GAME) -> change.key
+        change.op in setOf(Operation.SAVE, Operation.REMOVE, Operation.GAME, Operation.UNDO) -> change.key
         else -> change.list
     }
 }
@@ -45,8 +45,10 @@ internal fun Shelf.has(change: Change): Boolean {
     val list = lists.firstOrNull { it.id == change.list }
     return when (change.op) {
         Operation.SAVE -> entries[change.key]?.let { now ->
-            change.entry?.copy(work = now.work, changed = now.changed, started = change.entry.started ?: now.started,
-                finished = change.entry.finished ?: now.finished) == now
+            val wanted = change.entry?.keepingLength(now)
+            // The server fills in dates, and the catalog says what airs next; anything else that differs is the edit.
+            wanted?.copy(work = wanted.work.copy(checked = now.work.checked, next = now.work.next, ongoing = now.work.ongoing), changed = now.changed,
+                started = wanted.started ?: now.started, finished = wanted.finished ?: now.finished) == now
         } == true
         Operation.REMOVE -> change.key !in entries
         Operation.GAME -> gameLogs[change.key] == change.game

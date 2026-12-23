@@ -14,6 +14,7 @@ import dev.steamshelf.server.views.icon
 import dev.steamshelf.server.views.mediaAction
 import dev.steamshelf.server.views.mediaTrackingForm
 import dev.steamshelf.server.views.opinionPanel
+import dev.steamshelf.shelf.DEFAULT_PAGES_PER_HOUR
 import dev.steamshelf.shelf.LogAction
 import dev.steamshelf.shelf.LogStep
 import dev.steamshelf.shelf.nextStep
@@ -56,7 +57,8 @@ fun HTML.shelfTitlePage(
     val pick = requireNotNull(v.detail)
     val work = pick.work
     val current = v.current
-    val item = ShelfItem.of(current ?: Entry(work))
+    val pagesPerHour = v.shelf.pagesPerHour ?: DEFAULT_PAGES_PER_HOUR
+    val item = ShelfItem.of(current ?: Entry(work), pagesPerHour)
     // An answer from the AI brings the title as the catalogs describe it, which can say more than the saved one.
     val about = work.description.ifBlank { v.results.matches.firstOrNull { it.key == work.key }?.description.orEmpty() }
     val late = about.isBlank() && v.loadingOpinions
@@ -99,7 +101,7 @@ fun HTML.shelfTitlePage(
                 if (current?.stage == Stage.DONE) logForm(item, LogStep(LogAction.AGAIN), t, TITLE_VIEW)
                 if (current != null) details("om-expandable") {
                     summary("s-btn") { icon("clock"); +(if (work.key.startsWith("manual-")) t("Editar datos", "Edit details") else t("Corregir duración", "Correct length")) }
-                    div("om-flyout") { detailsForm(current, t) }
+                    div("om-flyout") { detailsForm(current, v.shelf.revision, t) }
                 }
                 if (current != null && v.shelf.lists.isNotEmpty()) details("om-expandable") {
                     summary("s-btn") { icon("bookmark"); +t("Listas", "Lists") }
@@ -136,7 +138,7 @@ fun HTML.shelfTitlePage(
             }
         }
         div("s-wrap") {
-            if (current != null && current.stage != Stage.DONE && current.stage != Stage.DROPPED) tonightBox(item, t, now)
+            if (current != null && current.stage != Stage.DONE && current.stage != Stage.DROPPED) tonightBox(item, t, now, pagesPerHour)
             relatedPlaceholder(v.browse.key, work, t)
             div {
                 if (v.loadingOpinions) {
@@ -216,8 +218,8 @@ internal fun FlowContent.fact(label: String, value: String) {
 }
 
 /** “Fits tonight?”: what this title gives in half an hour, an hour or two hours. */
-private fun FlowContent.tonightBox(item: ShelfItem, t: Tx, now: Long) {
-    val plans = listOf(30, 60, 120).mapNotNull { budget -> TonightPlanner.planFor(item, budget, now)?.let { budget to it } }
+private fun FlowContent.tonightBox(item: ShelfItem, t: Tx, now: Long, pagesPerHour: Int) {
+    val plans = listOf(30, 60, 120).mapNotNull { budget -> TonightPlanner.planFor(item, budget, now, pagesPerHour)?.let { budget to it } }
     if (plans.isEmpty()) return
     section("s-box") {
         h2 { +t("¿Cabe esta noche?", "Fits tonight?") }

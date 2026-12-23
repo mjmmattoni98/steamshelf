@@ -86,6 +86,7 @@ fun HTML.gamePage(
     preserveRating: Boolean = false,
     libraryPrefs: LibraryPrefs = LibraryPrefs(),
     log: GameLog = GameLog.EMPTY,
+    revision: Long = 0,
     /** Review filters or an AI summary to show, as a query string. */
     reviewQuery: String = "",
 ) {
@@ -93,7 +94,7 @@ fun HTML.gamePage(
         gameHero(item, tagNames, t)
         div("s-wrap") {
             gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs, embedded = true)
-            gameJournal(item.appId, item.name, log, item.beaten, t)
+            gameJournal(item.appId, item.name, log, item.beaten, revision, t)
             if (item.steamAppId != null) relatedPlaceholder(ShelfItem.ownedKey(item.appId), item.asEntry(tagNames).work, t)
             section("s-section") {
                 attributes["aria-label"] = t("Opiniones", "Reviews")
@@ -393,7 +394,7 @@ private fun HTMLTag.gameTarget() {
     attributes["hx-select"] = "#game"
     attributes["hx-swap"] = "outerHTML"
     // The header sits outside #game; its parts come along so they never disagree with the cards below.
-    attributes["hx-select-oob"] = "#title-cover,#title-head,#game-summary"
+    attributes["hx-select-oob"] = "#title-cover,#title-head,#game-summary,#game-journal-dates"
     attributes["hx-sync"] = "#game:drop"
     attributes["hx-disabled-elt"] = "#game button[type='submit'], #game button[hx-post], dialog button[hx-post]"
 }

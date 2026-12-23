@@ -305,7 +305,7 @@ class ShelfRoutesTest {
         val game = web.get("/games/620").bodyAsText()
         assertTrue(game.indexOf("id=\"game-summary\"") < game.indexOf("id=\"game\""))
         assertEquals(1, Regex("""name="status" value="playing"|value="playing"""").findAll(game).count())
-        assertTrue(game.contains("hx-select-oob=\"#title-cover,#title-head,#game-summary\""))
+        assertTrue(game.contains("hx-select-oob=\"#title-cover,#title-head,#game-summary,#game-journal-dates\""))
     }
 
     @Test
