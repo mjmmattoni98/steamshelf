@@ -58,17 +58,21 @@ object HistoryFiles {
 
     private fun ByteArray.startsWith(vararg magic: Int) = size > magic.size && magic.indices.all { this[it] == magic[it].toByte() }
 
-    /** Compressed files can hide enormous ones. */
-    private fun InputStream.limited(limit: Long = MAX_UNPACKED): ByteArray {
-        val out = ByteArrayOutputStream()
+    /** Compressed files can hide enormous ones. Gives [take] each piece, and returns how many bytes there were. */
+    private fun InputStream.unpack(limit: Long, take: (ByteArray, Int) -> Unit = { _, _ -> }): Long {
         val buffer = ByteArray(16 * 1024)
+        var size = 0L
         while (true) {
             val read = read(buffer)
-            if (read < 0) return out.toByteArray()
-            out.write(buffer, 0, read)
-            require(out.size() <= limit) { "The file is too large." }
+            if (read < 0) return size
+            size += read
+            require(size <= limit) { "The file is too large." }
+            take(buffer, read)
         }
     }
+
+    private fun InputStream.limited(limit: Long = MAX_UNPACKED): ByteArray =
+        ByteArrayOutputStream().also { out -> unpack(limit) { bytes, count -> out.write(bytes, 0, count) } }.toByteArray()
 
     private fun unzip(bytes: ByteArray): Map<String, Table> {
         val tables = mutableMapOf<String, Table>()
@@ -78,8 +82,12 @@ object HistoryFiles {
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     // Folders hold lists, likes and what was deleted.
-                    val name = entry.name.takeIf { !entry.isDirectory && '/' !in it } ?: continue
-                    if (name !in LETTERBOXD_FILES) continue
+                    val name = entry.name.takeIf { !entry.isDirectory && it in LETTERBOXD_FILES }
+                    if (name == null) {
+                        // Moving on unpacks what is skipped, so that counts too.
+                        left -= zip.unpack(left)
+                        continue
+                    }
                     val content = zip.limited(left)
                     left -= content.size
                     tables[name] = Table(content.decodeToString().removePrefix("\uFEFF"))
@@ -144,7 +152,7 @@ object HistoryFiles {
         class Film(val title: String, val year: Int?) {
             var seen = false
             var rating: Double? = null
-            val dates = sortedSetOf<Long>()
+            val dates = mutableListOf<Long>()
             val reviews = linkedSetOf<String>()
         }
         val films = LinkedHashMap<Pair<String, Int?>, Film>()
@@ -155,29 +163,57 @@ object HistoryFiles {
             if (name == "watchlist.csv") continue
             film.seen = true
             // The day it was logged isn't the day it was watched, so only the diary gives dates.
-            row["Watched Date"]?.date()?.let { film.dates += it }
+            // Two viewings on one day are two diary rows; a review repeats the row it belongs to.
+            row["Watched Date"]?.date()?.let { if (name == "diary.csv" || it !in film.dates) film.dates += it }
             row["Rating"]?.toDoubleOrNull()?.takeIf { it in 0.5..5.0 }?.let { film.rating = it * 2 }
             row["Review"]?.clean(MAX_NOTES)?.takeIf { it.isNotBlank() }?.let { film.reviews += it }
         }
         return films.values.map { film ->
             HistoryRow(0, Kind.MOVIE, film.title, film.year, stage = if (film.seen) Stage.DONE else Stage.PENDING, rating = film.rating,
-                finished = film.dates.lastOrNull(), runs = film.dates.toList().dropLast(1).takeLast(MAX_RUNS).map { Run(finished = it) },
+                finished = film.dates.maxOrNull(), runs = film.dates.sorted().dropLast(1).takeLast(MAX_RUNS).map { Run(finished = it) },
                 notes = film.reviews.joinToString("\n\n").take(MAX_NOTES))
         }
     }
 
     // ---- MyAnimeList ----
 
-    private val ANIME = Regex("<anime>(.*?)</anime>", RegexOption.DOT_MATCHES_ALL)
-    private val FIELD = Regex("<(\\w+)>\\s*(?:<!\\[CDATA\\[(.*?)]]>|([^<]*))\\s*</\\1>", RegexOption.DOT_MATCHES_ALL)
+    private const val CDATA = "<![CDATA["
+
+    /** Each `<anime>` record. One that never ends is the last: looking for its end again and again would take forever. */
+    private fun animeRecords(text: String): Sequence<String> = sequence {
+        var at = text.indexOf("<anime>")
+        while (at >= 0) {
+            val end = text.indexOf("</anime>", at)
+            if (end < 0) break
+            yield(text.substring(at + "<anime>".length, end))
+            at = text.indexOf("<anime>", end)
+        }
+    }
+
+    private fun fields(record: String): Map<String, String> {
+        val fields = HashMap<String, String>()
+        var at = record.indexOf('<')
+        while (at >= 0) {
+            val close = record.indexOf('>', at)
+            if (close < 0) break
+            val name = record.substring(at + 1, close)
+            val end = record.indexOf("</$name>", close)
+            if (name.length > 40 || end < 0) break
+            val value = record.substring(close + 1, end).trim()
+            fields[name] = if (value.startsWith(CDATA)) value.removePrefix(CDATA).removeSuffix("]]>").trim() else value.unescaped()
+            at = record.indexOf('<', end + name.length + 3)
+        }
+        return fields
+    }
+
     private val ENTITY = Regex("&(?:#(\\d{1,7})|#x([0-9a-fA-F]{1,6})|(\\w+));")
 
     /** The file is flat, so its few tags are read as text rather than with an XML parser, which could follow references. */
     private fun myAnimeList(text: String): List<HistoryRow> {
         require("<myanimelist>" in text) { "That isn't an export from Goodreads, Letterboxd or MyAnimeList." }
         require("<anime>" in text || "<manga>" !in text) { "That is a manga list. Export your anime list instead." }
-        return ANIME.findAll(text).mapNotNull { match ->
-            val row = FIELD.findAll(match.groupValues[1]).associate { it.groupValues[1] to (it.groupValues[2].ifEmpty { it.groupValues[3].unescaped() }).trim() }
+        return animeRecords(text).take(MAX_ROWS + 1).mapNotNull { record ->
+            val row = fields(record)
             val title = row["series_title"].orEmpty().take(300).ifEmpty { return@mapNotNull null }
             val stage = when (row["my_status"].orEmpty().lowercase()) {
                 "completed", "2" -> Stage.DONE

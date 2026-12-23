@@ -188,4 +188,12 @@ class CatalogKeeperTest {
                 " next=" + saga?.let { CatalogKeeper.nextOf(it, 2026) { w -> Stage.DONE.takeIf { w.key == work.key } } }?.work?.title)
         }
     }
+
+    @Test fun aFailedAnswerDoesNotEraseWhatWasKnown() = runBlocking {
+        val known = Work("kitsu-5", Kind.ANIME, "Anime", total = 12, ongoing = true, next = NextEpisode(1, 6, now + 1000))
+        val source = sources { url -> if (url.host == "graphql.anilist.co") throw IOException("down")
+            else """{"data":{"id":"5","attributes":{"status":"current","episodeCount":12,"episodeLength":24}},"included":[{"attributes":{"externalSite":"myanimelist/anime","externalId":"77"}}]}""" }
+        assertEquals(known.next, source.length(known)!!.next)
+        assertEquals(5, source.length(known)!!.available)
+    }
 }

@@ -31,6 +31,7 @@ class OfflineEditsTest {
     private var now = 1_800_000_000_000L
     private var down = false
     private var loseAnswers = false
+    private var listEndpoint: suspend (String) -> GameList = { error("unexpected") }
     private lateinit var home: LibraryRepository
     private lateinit var phoneSettings: SettingsStore
     private val account = Account("76561198000000001", "local-key", "Me", null, null)
@@ -70,11 +71,12 @@ class OfflineEditsTest {
                         val change = testJson.decodeFromString(Change.serializer(), body)
                         jsonResponse(testJson.encodeToString(Shelf.serializer(), home.changeShelfWithResult(change.upgraded(home.shelf.value)).shelf))
                     } catch (e: IllegalArgumentException) { MockResponse(code = 422, body = e.message.orEmpty()) }
+                    "/lists/" in target -> jsonResponse(testJson.encodeToString(GameList.serializer(), listEndpoint(request.method!!)))
                     target.endsWith("/status") -> {
-                        home.setPlayStatus(620, testJson.decodeFromString(PlayStatusUpdate.serializer(), body).status); MockResponse(code = 204)
+                        testJson.decodeFromString(PlayStatusUpdate.serializer(), body).let { home.setPlayStatus(620, it.status, it.at) }; MockResponse(code = 204)
                     }
                     target.endsWith("/rating") -> {
-                        home.setRating(620, testJson.decodeFromString(RatingUpdate.serializer(), body).rating); MockResponse(code = 204)
+                        testJson.decodeFromString(RatingUpdate.serializer(), body).let { home.setRating(620, it.rating, it.at) }; MockResponse(code = 204)
                     }
                     else -> MockResponse(code = 404)
                 }
@@ -208,5 +210,116 @@ class OfflineEditsTest {
         assertEquals(GameLog(started = now, runs = listOf(Run(null, first))), home.shelf.value.gameLogs.getValue("owned-620"))
         home.setPlayStatus(620, PlayStatus.HIDDEN)
         assertEquals("hiding isn't progress", 2, home.shelf.value.history.size)
+    }
+
+    @Test fun `a newer status or rating isn't overtaken by one that waited`() = runTest {
+        val phone = pair()
+        down = true
+        phone.setRating(620, 5.0)
+        phone.setPlayStatus(620, PlayStatus.DROPPED)
+        down = false
+        phone.setRating(620, 9.0)
+        phone.setPlayStatus(620, PlayStatus.FINISHED)
+        assertTrue(phone.sendPendingEdits())
+        assertEquals(PlayStatus.FINISHED to 9.0, home.item(620)!!.let { it.status to it.rating })
+    }
+
+    @Test fun `a game finished offline keeps its day`() = runTest {
+        val phone = pair()
+        down = true
+        phone.setPlayStatus(620, PlayStatus.FINISHED)
+        val finished = now
+        now += 26 * 3_600_000
+        down = false
+        phone.sendPendingEdits()
+        assertEquals(finished, home.shelf.value.gameLogs.getValue("owned-620").finished)
+        assertEquals(finished, home.shelf.value.history.first().date)
+    }
+
+    @Test fun `correcting only a book's pages offline reaches the server`() = runTest {
+        val phone = pair()
+        phone.save(Entry(book, Stage.ACTIVE, 10))
+        down = true
+        phone.save(phone.shelf.value.entries.getValue(book.key).let { it.copy(work = it.work.copy(total = 300, ownLength = true)) })
+        down = false
+        assertTrue(phone.sendPendingEdits())
+        assertEquals(300, home.shelf.value.entries.getValue(book.key).work.total)
+    }
+
+    @Test fun `an undo made offline arrives, and one made too late is refused`() = runTest {
+        val phone = pair()
+        phone.save(Entry(book, Stage.ACTIVE, 10))
+        val before = phone.shelf.value.entries.getValue(book.key)
+        down = true
+        phone.save(before.read(40))
+        phone.changeShelf(Change(Operation.UNDO, book.key, before, revision = phone.shelf.value.entryRevisions.getValue(book.key)))
+        down = false
+        assertTrue(phone.sendPendingEdits())
+        assertEquals(10, home.shelf.value.entries.getValue(book.key).progress)
+        assertEquals(1, home.shelf.value.history.size)
+        phone.save(before.read(40))
+        val revision = phone.shelf.value.entryRevisions.getValue(book.key)
+        home.save(home.shelf.value.entries.getValue(book.key).copy(notes = "From the web"))
+        assertTrue(runCatching { phone.changeShelf(Change(Operation.UNDO, book.key, before, revision = revision)) }.isFailure)
+        assertEquals("From the web", home.shelf.value.entries.getValue(book.key).notes)
+    }
+
+    @Test fun `edits waiting for one server aren't sent to another`() = runTest {
+        val phone = pair()
+        down = true
+        phone.save(Entry(book, Stage.ACTIVE, 10))
+        down = false
+        phone.connectToServer(web.url("/").toString().replace("localhost", "127.0.0.1").let { if ("127.0.0.1" in it && it == web.url("/").toString()) it.replace("127.0.0.1", "localhost") else it }, "token")
+        assertTrue("held for the owner", phone.pendingEdits.value.single().conflict != null)
+        assertTrue(home.shelf.value.entries.isEmpty())
+        phone.resolveConflict(phone.pendingEdits.value.single().id, mine = true)
+        assertEquals(10, home.shelf.value.entries.getValue(book.key).progress)
+    }
+
+    @Test fun `a game added online can be taken off the list offline`() = runTest {
+        val phone = pair()
+        phone.changeShelf(Change(Operation.CREATE, name = "Pronto", revision = phone.shelf.value.revision))
+        val list = phone.shelf.value.lists.single().id
+        listEndpoint = { method -> if (method == "PUT") home.addGameToList(list, 620) else home.removeGameFromList(list, 620) }
+        phone.addGameToList(list, 620)
+        down = true
+        phone.removeGameFromList(list, 620)
+        assertEquals(1, phone.pendingEdits.value.size)
+        down = false
+        phone.sendPendingEdits()
+        assertTrue(home.shelf.value.lists.single().keys.isEmpty())
+    }
+
+    @Test fun `replacing brings back exactly the backup, hand-made matches and other platforms included`() = runTest {
+        pair()
+        home.importLibrary(LibrarySource.GOG, "Celeste\t30")
+        home.setNoHltbMatch(620)
+        val backup = home.backup()
+        home.importLibrary(LibrarySource.GOG, "Celeste\t30\nInside\t5")
+        home.importLibrary(LibrarySource.EPIC_GAMES, "Control")
+        assertTrue(home.restore(backup, replace = true))
+        assertEquals(setOf("Portal 2", "Celeste"), home.currentItems().map { it.name }.toSet())
+        assertTrue(home.item(620)!!.hltb!!.manual)
+    }
+
+    @Test fun `a second tap on play again changes nothing`() = runTest {
+        pair()
+        home.setPlayStatus(620, PlayStatus.FINISHED)
+        home.replayGame(620)
+        home.replayGame(620)
+        assertEquals(1, home.shelf.value.gameLogs.getValue("owned-620").runs.size)
+    }
+
+    @Test fun `a bought game joins its saved entry but a family game leaves it alone`() = runTest {
+        val dir = tmp.root.resolve("family").also { it.mkdirs() }
+        dir.resolve("games.json").writeText("""[{"appId":620,"name":"Portal 2"},{"appId":400,"name":"Portal","familyShared":true}]""")
+        fun entry(id: Int, name: String) = Entry(Work("steam-$id", Kind.GAME, name, steamId = id), notes = "Note $id")
+        dir.resolve("media.json").writeText(testJson.encodeToString(Shelf.serializer(), Shelf(listOf(entry(620, "Portal 2"), entry(400, "Portal")).associateBy { it.work.key })))
+        val repo = repository(settings("family").also { it.saveAccount(account) }, "family", api = false)
+        val shelf = withContext(Dispatchers.Default) { withTimeout(10_000) { repo.shelf.first { "steam-620" !in it.entries && it.gameLogs.isNotEmpty() } } }
+        assertEquals("Note 620", shelf.gameLogs.getValue("owned-620").notes)
+        assertEquals("Note 400", shelf.entries.getValue("steam-400").notes)
+        val index = dev.steamshelf.shelf.ShelfIndex.build(repo.currentItems(), emptyMap(), shelf)
+        assertNotNull("still reachable", index["steam-400"])
     }
 }

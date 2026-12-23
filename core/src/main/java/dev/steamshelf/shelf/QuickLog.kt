@@ -35,6 +35,9 @@ fun Entry.logged(step: LogStep, now: Long): Entry = when (step.action) {
     LogAction.AGAIN -> again(now)
 }
 
+/** Where a title stands, for telling whether a button still means what it said when it was drawn. */
+val ShelfItem.logState: String get() = entry?.let { "${it.stage}:${it.season}:${it.progress}:${it.runs.size}" } ?: "${game?.status}:${runs.size}"
+
 /** The tap that moves a title on from where it is: its next episode, or finishing it. Books ask for the page instead. */
 val ShelfItem.nextStep: LogStep? get() = when {
     stage == Stage.DONE || stage == Stage.DROPPED -> null

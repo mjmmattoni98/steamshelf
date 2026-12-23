@@ -93,7 +93,8 @@ class TrackingTest {
         assertEquals("the edit keeps the newer length", listOf(9, 10), saved.work.seasons)
         assertEquals(4, saved.progress)
         val own = Shelf().save(Entry(book.copy(total = 111, ownLength = true)))
-        assertSame(own, own.withCatalog(mapOf(book.key to book.copy(checked = 9))))
+        assertEquals("a typed length stays", 111, own.withCatalog(mapOf(book.key to book.copy(checked = 9))).entries.getValue(book.key).work.total)
+        assertSame("nothing new", refreshed, refreshed.withCatalog(mapOf(show.key to show.copy(checked = 50))))
     }
 
     @Test fun oldHistoryGivesFinishDatesOnce() {
@@ -206,5 +207,63 @@ class TrackingTest {
         assertNull("nothing finished yet", next())
         assertNull("already reading it", next(1 to Stage.DONE, 2 to Stage.ACTIVE))
         assertNull("not published yet", next(1 to Stage.DONE, 2 to Stage.DONE))
+    }
+
+    @Test fun undoOnlyTakesBackWhatIsStillThere() {
+        val before = Entry(show, Stage.ACTIVE, 3, rating = 8.0)
+        val shelf = Shelf().save(before)
+        val saved = shelf.entries.getValue(show.key)
+        val logged = shelf.save(saved.advance(), 200)
+        val undo = Change(Operation.UNDO, show.key, saved, revision = logged.entryRevisions.getValue(show.key))
+        val undone = logged.apply(undo, emptySet(), 300)
+        assertEquals(saved, undone.entries.getValue(show.key))
+        assertEquals("the history forgets it", shelf.history, undone.history)
+        val noted = logged.save(logged.entries.getValue(show.key).copy(notes = "New"), 250)
+        assertThrows(IllegalArgumentException::class.java) { noted.apply(undo, emptySet(), 300) }
+        assertEquals("another title doesn't matter", saved, logged.save(Entry(film), 250).apply(undo, emptySet(), 300).entries.getValue(show.key))
+    }
+
+    @Test fun datesFromTwoPlacesNeverContradictEachOther() {
+        val shelf = Shelf().save(Entry(book, Stage.DONE, 272, started = at("2026-05-01"), finished = at("2026-05-02")))
+            .let { it.save(it.entries.getValue(book.key).copy(finished = null), at("2026-05-03")) }
+        val merged = shelf.importing(listOf(Entry(book, Stage.DONE, 272, finished = at("2025-06-01"), rating = 7.0)), 1).entries.getValue(book.key)
+        merged.validate()
+        assertEquals(at("2026-05-01") to null, merged.started to merged.finished)
+        assertEquals(7.0, merged.rating!!, .0)
+        val wish = Entry(Work("steam-620", Kind.GAME, "Portal 2", steamId = 620), Stage.DONE, finished = at("2020-01-01"))
+        val adopted = Shelf(mapOf("steam-620" to wish), gameLogs = mapOf("owned-620" to GameLog(started = at("2026-01-01")))).adopting(mapOf("steam-620" to "owned-620"))
+        adopted.gameLogs.getValue("owned-620").validate()
+    }
+
+    @Test fun aTypedLengthStaysWhileTheCatalogStillSaysWhatAirs() {
+        val typed = show.withDetails { mapOf("minutes" to "45", "total" to "9, 10")[it] }
+        assertEquals(listOf(45, true, false), listOf(typed.minutes, typed.ownMinutes, typed.ownLength))
+        val entry = Entry(typed.copy(checked = 1, ongoing = true), Stage.ACTIVE, 9, season = 2)
+        assertNotNull("still asked for", entry.lengthDueAt())
+        val found = show.copy(minutes = 50, seasons = listOf(9, 10, 1), total = 20, ongoing = true, next = NextEpisode(3, 2, 99), checked = 5)
+        val updated = Shelf(mapOf(show.key to entry)).withCatalog(mapOf(show.key to found)).entries.getValue(show.key).work
+        assertEquals(listOf(45, listOf(9, 10, 1), found.next), listOf(updated.minutes, updated.seasons, updated.next))
+        val episodes = show.withDetails { mapOf("minutes" to "50", "total" to "9")[it] }.withCatalogOf(found)
+        assertEquals("typed episodes stay too", listOf(9) to found.next, episodes.seasons to episodes.next)
+        val pages = book.withDetails { if (it == "total") "300" else null }
+        assertNull(Entry(pages).lengthDueAt())
+        val reset = pages.withDetails { if (it == "reset") "1" else null }
+        assertEquals("the catalog is asked again", 0L, Entry(reset).lengthDueAt())
+        val shelf = Shelf().save(Entry(pages.copy(checked = 9)))
+        assertNull("and saving that sticks", shelf.save(Entry(reset)).entries.getValue(book.key).work.total)
+    }
+
+    @Test fun smallThings() {
+        assertEquals("a season without episodes is skipped", 3 to 1,
+            Entry(show.copy(seasons = listOf(10, 0, 8)), Stage.ACTIVE, 10).advance().let { it.season to it.progress })
+        assertEquals("a plan is logged whole", 200, Entry(Work("kitsu-1", Kind.ANIME, "Long", total = 200, minutes = 24)).advance(200).progress)
+        val full = Entry(film, Stage.DONE, finished = 1, runs = List(MAX_RUNS) { Run(finished = it.toLong()) })
+        val shelf = Shelf(mapOf(film.key to full), entryRevisions = mapOf(film.key to 0))
+        assertEquals("the 52nd viewing is history too", 1, shelf.save(full.again(500), 500).history.size)
+        val remake = film.copy(key = "wiki-2", year = 1984)
+        val rated = Shelf().save(Entry(film, Stage.DONE, rating = 9.0), at("2026-05-01")).save(Entry(remake, Stage.DONE, rating = 5.0), at("2026-05-02"))
+        assertEquals("two films called Dune", 2, Discovery(rated, emptyList(), emptyMap()).summary().monthly.single().count)
+        val history = Shelf(history = listOf(Activity("Game", Kind.GAME, "x", 1, key = "owned--3"), Activity("Gone", Kind.GAME, "x", 2, key = "owned--4")))
+        assertEquals(listOf("", "owned--9"), Shelf().merge(history) { if (it == "owned--3") "owned--9" else null }.history.map { it.key })
     }
 }

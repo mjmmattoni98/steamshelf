@@ -247,8 +247,8 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                         rating = p["rating"].orEmpty(),
                         notes = p["notes"].orEmpty(),
                         percent = p["percent"] == "1",
-                        started = p["started"].orEmpty(),
-                        finished = p["finished"].orEmpty(),
+                        started = p["started"],
+                        finished = p["finished"],
                     )
                     return@post call.respondHtmlPage(HttpStatusCode.UnprocessableEntity) {
                         shelfTitlePage(view, layout, c.clock(), draft = draft, formError = e.message ?: "Check your input and try again.")

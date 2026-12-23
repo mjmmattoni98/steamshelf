@@ -3,6 +3,7 @@ package dev.steamshelf.media
 import dev.steamshelf.model.GameItem
 import dev.steamshelf.model.GameList
 import dev.steamshelf.model.GameRating
+import dev.steamshelf.model.PlayStatus
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -90,16 +91,21 @@ data class Run(val started: Long? = null, val finished: Long? = null)
 private val LIST_ID_REGEX = Regex("[A-Za-z0-9-]{1,64}")
 val PACE_RANGE = 5..500
 
+/** Fills a missing date from the other pair, unless the two then contradict each other. */
+private fun joinDates(started: Long?, finished: Long?, otherStarted: Long?, otherFinished: Long?): Pair<Long?, Long?> {
+    val from = started ?: otherStarted
+    val to = finished ?: otherFinished
+    return if (from != null && to != null && from > to) started to finished else from to to
+}
+
 /** Fills the gaps of a saved title with what an import knows; what the owner already has stays. */
 private fun Entry.filledFrom(other: Entry): Entry {
     val untouched = stage == Stage.PENDING && progress == 0
     val base = if (untouched && other.stage != Stage.PENDING)
         copy(stage = other.stage, progress = other.progress, season = other.season, percent = other.percent) else this
-    val sameEnd = base.stage == other.stage
-    val from = base.started ?: other.started.takeIf { sameEnd }
-    val to = base.finished ?: other.finished.takeIf { sameEnd }
+    val (from, to) = if (base.stage == other.stage) joinDates(base.started, base.finished, other.started, other.finished) else base.started to base.finished
     return base.copy(rating = rating ?: other.rating, notes = notes.ifBlank { other.notes },
-        started = from.takeIf { it == null || to == null || it <= to } ?: base.started, finished = to, runs = runs.ifEmpty { other.runs })
+        started = from, finished = to, runs = runs.ifEmpty { other.runs })
 }
 
 /** Keys have a provider namespace. A book and its adaptations never share a tracking record. */
@@ -120,6 +126,8 @@ data class Work(
     val checked: Long = 0,
     /** The owner typed the length: the catalog must not replace it. */
     val ownLength: Boolean = false,
+    /** Only the minutes are the owner's: which episodes exist still comes from the catalog. */
+    val ownMinutes: Boolean = false,
 ) {
     /** Episodes, or pages, that can be watched or read today. */
     val available: Int? get() = when {
@@ -130,7 +138,12 @@ data class Work(
 
     /** This title with the length and episodes [other] knows. */
     fun withLengthOf(other: Work): Work = copy(minutes = other.minutes, total = other.total, seasons = other.seasons,
-        ongoing = other.ongoing, next = other.next, checked = other.checked, ownLength = other.ownLength)
+        ongoing = other.ongoing, next = other.next, checked = other.checked, ownLength = other.ownLength, ownMinutes = other.ownMinutes)
+
+    /** What the catalog says in [found], except for the lengths the owner typed. What airs next is always the catalog's. */
+    fun withCatalogOf(found: Work): Work = copy(ongoing = found.ongoing, next = found.next, checked = found.checked,
+        minutes = if (ownLength || ownMinutes) minutes else found.minutes,
+        total = if (ownLength) total else found.total, seasons = if (ownLength) seasons else found.seasons)
 
     val gameId: Int? get() = key.takeIf { it.startsWith("owned-") }?.removePrefix("owned-")?.toIntOrNull()
     val imdbReviews: String? get() = imdb?.let { "https://www.imdb.com/title/$it/reviews/" }
@@ -218,7 +231,8 @@ data class Entry(
         val length = work.seasons.getOrNull(season - 1)
         return when {
             length == null || progress < length -> season to progress + 1
-            season < work.seasons.size -> season + 1 to 1
+            // Catalogs leave gaps: a season without episodes is skipped.
+            work.seasons.drop(season).any { it > 0 } -> season + 1 + work.seasons.drop(season).indexOfFirst { it > 0 } to 1
             !work.ongoing -> null
             work.next?.season == season + 1 -> season + 1 to 1
             else -> season to progress + 1
@@ -247,7 +261,7 @@ data class Entry(
     }
 
     /** Up to [count] episodes on, stopping at the end. */
-    fun advance(count: Int): Entry = (1..count.coerceIn(1, 100)).fold(this) { entry, _ -> if (entry.canAdvance) entry.advance() else entry }
+    fun advance(count: Int): Entry = (1..count.coerceIn(1, 10_000)).fold(this) { entry, _ -> if (entry.canAdvance) entry.advance() else entry }
 
     /** [pages] further into a book; its last page finishes it. */
     fun read(pages: Int): Entry {
@@ -309,7 +323,9 @@ data class Entry(
     /** What the catalog found out about [before] since this copy was read isn't lost by saving the copy. */
     internal fun keepingLength(before: Entry?): Entry {
         val known = before?.work ?: return this
-        return if (!work.ownLength && !known.ownLength && known.checked > work.checked) copy(work = work.withLengthOf(known)) else this
+        // Different flags mean the owner has just typed a length or gone back to the catalog's.
+        val sameOwner = work.ownLength == known.ownLength && work.ownMinutes == known.ownMinutes
+        return if (sameOwner && known.checked > work.checked) copy(work = work.withCatalogOf(known)) else this
     }
 
     val summary: String get() = summary(MediaLocale.ES)
@@ -431,6 +447,11 @@ enum class Operation {
     PACE,
     /** Stops suggesting [Change.key] as the next of its saga. */
     DISMISS,
+    /**
+     * Takes back the last thing logged about [Change.key]: it is again as in [Change.entry], or [Change.game] and
+     * [Change.status], and the history forgets it. Refused when the title has changed since [Change.revision].
+     */
+    UNDO,
 }
 
 /** What this version writes in [Change.schema]. */
@@ -457,6 +478,7 @@ data class Change(
     val op: Operation, val key: String = "", val entry: Entry? = null, val list: String = "",
     val name: String = "", val revision: Long,
     val game: GameLog? = null, val view: SavedView? = null, val value: Int? = null,
+    val status: PlayStatus? = null,
     /** When it was made, if that wasn't now: a phone sends what it kept while it was offline. */
     val at: Long? = null,
     /** 0 in what older apps send. They drop the fields they don't know, see [upgraded]. */
@@ -529,7 +551,7 @@ data class Shelf(
         }
         when (change.op) {
             Operation.VIEW, Operation.VIEW_DELETE, Operation.PACE, Operation.DISMISS -> Unit
-            Operation.SAVE, Operation.REMOVE, Operation.GAME -> {
+            Operation.SAVE, Operation.REMOVE, Operation.GAME, Operation.UNDO -> {
                 val lastMod = entryRevisions[change.key] ?: 0L
                 require(lastMod <= change.revision) { "This title was updated elsewhere. Refresh before saving." }
             }
@@ -563,7 +585,7 @@ data class Shelf(
                 // Editing notes, dates or the length isn't progress.
                 val progressed = before == null || before.stage != entry.stage || before.progress != entry.progress ||
                     before.season != entry.season || before.percent != entry.percent || before.rating != entry.rating ||
-                    before.runs.size != entry.runs.size
+                    before.runs != entry.runs
                 copy(
                     entries = entries + (key to entry),
                     history = if (progressed) (listOf(Activity.of(entry, now)) + history).take(MAX_HISTORY) else history,
@@ -596,6 +618,18 @@ data class Shelf(
                 require(key in games) { "Game not found." }
                 copy(
                     gameLogs = if (log.isEmpty) gameLogs - key else gameLogs + (key to log),
+                    entryRevisions = entryRevisions + (key to nextRev),
+                )
+            }
+            Operation.UNDO -> {
+                val entry = change.entry?.also { it.validate() }
+                require(if (entry == null) key in games else entry.work.key == key && key in entries) { "Title not found." }
+                val log = (change.game ?: GameLog.EMPTY).also { it.validate() }
+                val last = history.indexOfFirst { it.key == key }
+                copy(
+                    entries = if (entry == null) entries else entries + (key to entry.keepingLength(entries[key])),
+                    gameLogs = if (entry != null) gameLogs else if (log.isEmpty) gameLogs - key else gameLogs + (key to log),
+                    history = history.filterIndexed { i, _ -> i != last },
                     entryRevisions = entryRevisions + (key to nextRev),
                 )
             }
@@ -683,7 +717,9 @@ data class Shelf(
             revision = nextRev,
             entryRevisions = entryRevisions + (other.entries.keys - entries.keys).associateWith { nextRev },
             listRevisions = listRevisions + merged.associate { it.id to nextRev },
-            history = (history + other.history).distinct().sortedByDescending { it.date }.take(MAX_HISTORY),
+            // An imported game can have another ID here; without one, the event keeps its text and loses its link.
+            history = (history + other.history.map { if (it.key.startsWith("owned-")) it.copy(key = remap(it.key).orEmpty()) else it })
+                .distinct().sortedByDescending { it.date }.take(MAX_HISTORY),
             gameLogs = other.gameLogs.entries.mapNotNull { (key, log) ->
                 log.validate()
                 remap(key)?.let { it to log }
@@ -700,8 +736,8 @@ data class Shelf(
      */
     fun withCatalog(works: Map<String, Work>, upNext: List<UpNext> = this.upNext): Shelf {
         val updated = works.mapNotNull { (key, work) ->
-            val entry = entries[key]?.takeIf { !it.work.ownLength && it.work.kind == work.kind } ?: return@mapNotNull null
-            key to entry.copy(work = entry.work.withLengthOf(work.copy(ownLength = false)))
+            val entry = entries[key]?.takeIf { it.work.kind == work.kind } ?: return@mapNotNull null
+            key to entry.copy(work = entry.work.withCatalogOf(work))
         }.toMap().filter { (key, entry) -> entry != entries[key] }
         if (updated.isEmpty() && upNext == this.upNext) return this
         return copy(entries = entries + updated, upNext = upNext, revision = revision + 1,
@@ -759,8 +795,9 @@ data class Shelf(
         for ((key, owned) in moves) {
             val entry = entries[key] ?: continue
             val log = logs[owned] ?: GameLog.EMPTY
+            val (started, finished) = joinDates(log.started, log.finished, entry.started, entry.finished)
             val merged = GameLog(listOf(log.notes, entry.notes).filter { it.isNotBlank() }.distinct().joinToString("\n\n").take(MAX_NOTES),
-                log.started ?: entry.started, log.finished ?: entry.finished, log.runs.ifEmpty { entry.runs })
+                started, finished, log.runs.ifEmpty { entry.runs })
             if (!merged.isEmpty) logs[owned] = merged
         }
         val touched = lists.filter { list -> list.keys.any { it in moves } }.map { it.id }

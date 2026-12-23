@@ -348,9 +348,7 @@ class Discovery internal constructor(
     } else {
         LinkedHashMap<String, Entry>(((ownedGameEntries.size + shelf.entries.size) * 4) / 3 + 1).apply {
             putAll(ownedGameEntries)
-            val owned = ownedGameEntries.values.mapNotNullTo(HashSet()) { it.work.steamId }
-            // A game saved from the store and owned since is already there.
-            shelf.entries.forEach { (key, entry) -> if (entry.work.kind != Kind.GAME || entry.work.steamId !in owned) put(key, entry) }
+            putAll(shelf.entries)
         }
     }
     val savedCount: Int get() = shelf.entries.size
@@ -594,7 +592,7 @@ class Discovery internal constructor(
         }
         // A rated series writes its rating down with every episode: each title counts once a month, with its last rating.
         val monthly = shelf.history.filter { it.rating != null }.groupBy { day(it.date).take(7) }
-            .mapValues { (_, events) -> events.sortedByDescending { it.date }.distinctBy { it.kind to it.title } }
+            .mapValues { (_, events) -> events.sortedByDescending { it.date }.distinctBy { it.key.ifEmpty { "${it.kind} ${it.title}" } } }
             .map { (month, events) -> MonthRating(month, events.mapNotNull { it.rating }.average(), events.size) }
             .sortedBy { it.month }.takeLast(12)
         val stagesMap = Stage.entries.associateWith { stageCountArr[it.ordinal] }

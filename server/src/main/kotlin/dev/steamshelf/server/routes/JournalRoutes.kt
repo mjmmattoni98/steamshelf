@@ -2,6 +2,7 @@ package dev.steamshelf.server.routes
 
 import dev.steamshelf.data.Backup
 import dev.steamshelf.data.LibraryCsv
+import dev.steamshelf.data.MAX_BACKUP_BYTES
 import dev.steamshelf.media.*
 import dev.steamshelf.model.PlayStatus
 import dev.steamshelf.server.ServerContainer
@@ -20,6 +21,7 @@ import dev.steamshelf.server.views.shelf.postedDate
 import dev.steamshelf.shelf.LogAction
 import dev.steamshelf.shelf.LogStep
 import dev.steamshelf.shelf.ViewState
+import dev.steamshelf.shelf.logState
 import dev.steamshelf.shelf.logged
 import dev.steamshelf.shelf.savedView
 import io.ktor.http.ContentDisposition
@@ -46,30 +48,19 @@ import kotlinx.io.readByteArray
 import java.time.LocalDate
 import java.util.UUID
 
-/** What a one-tap log replaced, kept a while so it can be taken back. */
+/** How to take back a one-tap log, kept a while. */
 class UndoLog(private val clock: () -> Long) {
-    private class Step(val expires: Long, val key: String, val entry: Entry?, val log: GameLog?, val status: PlayStatus?)
+    private class Step(val expires: Long, val change: Change)
     private val steps = LinkedHashMap<String, Step>()
 
-    @Synchronized fun remember(key: String, entry: Entry?, log: GameLog?, status: PlayStatus?): String {
+    @Synchronized fun remember(change: Change): String {
         val id = UUID.randomUUID().toString()
-        steps[id] = Step(clock() + 10 * 60_000, key, entry, log, status)
+        steps[id] = Step(clock() + 10 * 60_000, change)
         while (steps.size > 50) steps.remove(steps.keys.first())
         return id
     }
 
-    @Synchronized private fun take(id: String): Step? {
-        val step = steps[id]?.takeIf { it.expires > clock() } ?: return null
-        // An older state of the same title must not come back later.
-        steps.values.removeAll { it.key == step.key }
-        return step
-    }
-
-    suspend fun undo(id: String, container: ServerContainer): Boolean {
-        val step = take(id) ?: return false
-        container.repository.putBack(step.key, step.entry, step.log, step.status)
-        return true
-    }
+    @Synchronized fun take(id: String): Change? = steps.remove(id)?.takeIf { it.expires > clock() }?.change
 }
 
 /** The one file of a multipart form and its other fields; null when the file is over [limit]. */
@@ -90,6 +81,9 @@ private suspend fun ApplicationCall.receiveUpload(limit: Long): Pair<ByteArray, 
     }
     return if (tooLarge) null else file to fields
 }
+
+/** The shelf's revision when the form was drawn. Without it, an old tab would overwrite newer edits. */
+private fun io.ktor.http.Parameters.revision(): Long = requireNotNull(this["revision"]?.toLongOrNull()) { "Refresh the page before saving." }
 
 private fun ApplicationCall.isHtmx() = request.header("HX-Request") == "true"
 
@@ -119,7 +113,12 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
         val step = LogStep(action, p["count"]?.trim()?.toIntOrNull()?.takeIf { it in 0..100_000 } ?: return@post call.respond(HttpStatusCode.BadRequest))
         val shelf = repository.shelf.value
         val appId = item.ownedAppId()
-        val undo = container.undo.remember(key, shelf.entries[key], shelf.gameLogs[key], item.game?.status)
+        // The card may be older than the title: a second tab, or the phone. Then it is shown again instead of logged.
+        if (p["at"] != null && p["at"] != item.logState) {
+            if (!call.isHtmx()) return@post call.respondRedirect(call.backTo(ShelfPaths.title(key)))
+            call.response.header("HX-Trigger", hxTrigger(toast = t("${item.title} ha cambiado. Compruébalo y vuelve a tocar.", "${item.title} has changed. Check it, then tap again.")))
+            return@post call.respondHtmlFragment(loggedFragment(item, plan = p["view"] == "plan", t, saved = false))
+        }
         try {
             when {
                 appId == null -> {
@@ -137,6 +136,8 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
             return@post call.respondHtmlFragment("")
         }
         val updated = container.shelf.item(key) ?: item
+        val undo = container.undo.remember(Change(Operation.UNDO, key, shelf.entries[key], game = shelf.gameLogs[key], status = item.game?.status,
+            revision = repository.shelf.value.entryRevisions[key] ?: repository.shelf.value.revision))
         if (!call.isHtmx()) return@post call.respondRedirect(call.backTo(ShelfPaths.title(key)))
         val message = t("Guardado: ", "Saved: ") + updated.title + if (updated.stage == Stage.DONE) t(", terminado", ", finished") else ""
         call.response.header("HX-Trigger", hxTrigger(toast = message, undo = undo, undoLabel = t("Deshacer", "Undo")))
@@ -145,7 +146,14 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
 
     post("/log/undo") {
         val id = call.receiveParameters()["id"].orEmpty()
-        call.respond(if (container.undo.undo(id, container)) HttpStatusCode.NoContent else HttpStatusCode.Gone)
+        val change = container.undo.take(id) ?: return@post call.respond(HttpStatusCode.Gone)
+        try {
+            repository.changeShelf(change)
+            call.respond(HttpStatusCode.NoContent)
+        } catch (_: IllegalArgumentException) {
+            // It has changed since: undoing would lose that.
+            call.respond(HttpStatusCode.Gone)
+        }
     }
 
     post("/titles/{key}/details") {
@@ -156,7 +164,7 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
         try {
             val work = entry.work.withDetails { p[it] }
             val progress = if (work.kind == Kind.ANIME && work.total != null) entry.progress.coerceAtMost(work.total!!) else entry.progress
-            repository.changeShelf(Change(Operation.SAVE, key, entry.copy(work = work, progress = progress), revision = shelf.revision))
+            repository.changeShelf(Change(Operation.SAVE, key, entry.copy(work = work, progress = progress), revision = p.revision()))
         } catch (e: IllegalArgumentException) {
             return@post call.invalid(e.message, ShelfPaths.title(key))
         }
@@ -170,7 +178,7 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
         val key = "owned-$appId"
         val before = shelf.gameLogs[key] ?: GameLog.EMPTY
         try {
-            repository.changeShelf(Change(Operation.GAME, key, revision = shelf.revision, game = before.copy(
+            repository.changeShelf(Change(Operation.GAME, key, revision = p.revision(), game = before.copy(
                 notes = p["notes"].orEmpty().trim(), started = postedDate(p["started"], before.started), finished = postedDate(p["finished"], before.finished))))
         } catch (e: IllegalArgumentException) {
             return@post call.invalid(e.message, "/games/$appId")
@@ -247,7 +255,7 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
 
     post("/settings/restore") {
         val t = Tx(call.chrome().locale)
-        val (file, fields) = call.receiveUpload(MAX_BACKUP) ?: return@post call.invalid(t("El archivo es demasiado grande.", "The file is too large."), "/settings#data")
+        val (file, fields) = call.receiveUpload(MAX_BACKUP_BYTES) ?: return@post call.invalid(t("El archivo es demasiado grande.", "The file is too large."), "/settings#data")
         val backup = runCatching { container.json.decodeFromString(Backup.serializer(), file.decodeToString()) }.getOrNull()?.takeIf { it.app == "OmniShelf" }
             ?: return@post call.invalid(t("Ese archivo no es una copia de OmniShelf.", "That file isn't an OmniShelf backup."), "/settings#data")
         val done = try {
@@ -299,4 +307,3 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
     }
 }
 
-internal const val MAX_BACKUP = 16 * 1024 * 1024L

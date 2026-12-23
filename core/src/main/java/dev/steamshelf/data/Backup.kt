@@ -11,6 +11,9 @@ import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.ZoneId
 
+/** Room for a full library: 5,000 titles with their descriptions and notes. */
+const val MAX_BACKUP_BYTES = 48 * 1024 * 1024L
+
 /** A copy of what the owner has made. It holds private notes, but no account, token or key. */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable

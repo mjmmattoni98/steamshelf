@@ -84,7 +84,7 @@ fun HTML.shelfLibraryPage(page: ShelfPage, chrome: PageChrome, sync: SyncStatus,
 }
 
 /** htmx answer for /library: the results plus out-of-band counts (and the drawer when a chip changed it). */
-fun shelfLibraryFragment(page: ShelfPage, chrome: PageChrome, sync: SyncStatus, swap: ShelfSwap, tagNames: Map<Int, String>): String =
+fun shelfLibraryFragment(page: ShelfPage, chrome: PageChrome, sync: SyncStatus, swap: ShelfSwap, tagNames: Map<Int, String>, views: List<SavedView>, index: ShelfIndex): String =
     renderFragment {
         val t = Tx(chrome.locale)
         div {
@@ -93,6 +93,7 @@ fun shelfLibraryFragment(page: ShelfPage, chrome: PageChrome, sync: SyncStatus, 
             kindCounts(page, t, swap)
             filterCount(page, t, swap)
             showCount(page, t, swap)
+            viewChips(page, views, index, t, oob = true)
             if (swap.filtersChanged) drawerBody(page, t, swap, tagNames)
         }
     }

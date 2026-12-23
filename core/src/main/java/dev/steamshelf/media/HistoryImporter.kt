@@ -55,6 +55,8 @@ class HistoryImporter(
     val job: StateFlow<ImportJob?> = _job.asStateFlow()
     private val lock = Mutex()
     private var work: Job? = null
+    /** Counts what was thrown away, so a file still being read then doesn't come back as a new import. */
+    @Volatile private var discarded = 0
 
     suspend fun restore() = lock.withLock {
         if (_job.value != null) return@withLock
@@ -65,8 +67,10 @@ class HistoryImporter(
 
     /** Reads [bytes] and starts looking its titles up, in place of any import before it. */
     suspend fun start(bytes: ByteArray): ImportJob {
+        val before = discarded
         val (source, rows) = withContext(Dispatchers.Default) { HistoryFiles.parse(bytes) }
         return lock.withLock {
+            require(discarded == before) { "The import was cancelled." }
             work?.cancelAndJoin()
             val job = ImportJob(UUID.randomUUID().toString(), source, ImportPhase.MATCHING, rows.map { ImportItem(it) })
             set(job)
@@ -82,6 +86,7 @@ class HistoryImporter(
     }
 
     suspend fun discard() = lock.withLock {
+        discarded++
         work?.cancelAndJoin()
         _job.value = null
         store.remove(FILE)

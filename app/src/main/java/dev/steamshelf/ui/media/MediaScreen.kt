@@ -6,6 +6,7 @@ import dev.steamshelf.ui.common.airsText
 import dev.steamshelf.ui.common.DateField
 import dev.steamshelf.shelf.logged
 import dev.steamshelf.shelf.ShelfItem
+import dev.steamshelf.shelf.DEFAULT_PAGES_PER_HOUR
 import dev.steamshelf.shelf.LogStep
 import dev.steamshelf.shelf.LogAction
 import androidx.activity.compose.BackHandler
@@ -639,7 +640,8 @@ private fun Details(
             var show by rememberSaveable(work.key) { mutableStateOf(current == null) }
             val res = LocalResources.current
             if (current != null) {
-                val item = remember(current) { ShelfItem.of(current) }
+                val pace = v.shelf.pagesPerHour ?: DEFAULT_PAGES_PER_HOUR
+                val item = remember(current, pace) { ShelfItem.of(current, pace) }
                 timesText(res, current.started, current.finished, current.runs)?.let { Caption(it) }
                 work.next?.takeIf { it.airs >= System.currentTimeMillis() }?.let { Caption(stringResource(R.string.episode_next, airsText(res, it, work.kind))) }
                 val steps = when {

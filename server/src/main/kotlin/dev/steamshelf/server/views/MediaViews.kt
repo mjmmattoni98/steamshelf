@@ -21,8 +21,9 @@ data class TrackingDraft(
     val rating: String,
     val notes: String,
     val percent: Boolean,
-    val started: String = "",
-    val finished: String = "",
+    /** Null when the form had no such field, which isn't the same as an emptied one. */
+    val started: String? = null,
+    val finished: String? = null,
 )
 
 private fun FlowContent.hidden(key: String, data: Any) = input(InputType.hidden, name = key) { value = data.toString() }
@@ -219,7 +220,7 @@ private fun FlowContent.trackingForm(v: View, w: Work, current: Entry?, locale: 
             draft?.rating ?: current?.rating?.toString().orEmpty(),
             listOf("" to (if (es) "Sin nota" else "Unrated")) + GameRating.VALUES.map { it.toString() to GameRating.format(it) },
         )
-        fun draftDate(text: String?, saved: Long?) = if (draft == null) saved else runCatching { postedDate(text, saved) }.getOrNull()
+        fun draftDate(text: String?, saved: Long?) = if (text == null) saved else runCatching { postedDate(text, saved) }.getOrNull()
         dateFields(draftDate(draft?.started, current?.started), draftDate(draft?.finished, current?.finished), w.kind, Tx(locale))
         label("om-field om-expand") {
             span { +(if (es) "Notas privadas" else "Private notes") }

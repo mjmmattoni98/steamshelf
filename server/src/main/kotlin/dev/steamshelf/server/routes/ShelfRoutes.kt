@@ -172,7 +172,7 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         if (partial) {
             if (call.request.header("X-SteamShelf-Refresh") == null) call.response.header("HX-Push-Url", ShelfParams.url(page.view))
             call.response.header(HttpHeaders.Vary, "HX-Request")
-            call.respondHtmlFragment(shelfLibraryFragment(page, call.chrome(), sync, swap, tagNames))
+            call.respondHtmlFragment(shelfLibraryFragment(page, call.chrome(), sync, swap, tagNames, container.repository.shelf.value.views, service.index()))
         } else {
             val layout = call.chrome()
             val index = service.index()

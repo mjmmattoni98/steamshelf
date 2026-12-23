@@ -498,3 +498,4 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .toast-action { min-height: 32px; padding: 0 10px; border: 1px solid currentColor; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 @media (forced-colors: active) { .s-col-stack > span { border: 1px solid CanvasText; } }
 .s-next { margin: 0; }
+.s-view-chips { display: contents; }

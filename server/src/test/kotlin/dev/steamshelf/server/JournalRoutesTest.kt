@@ -101,7 +101,7 @@ class JournalRoutesTest {
     @Test fun `games log, keep notes and dates, and can be played again`() = app { web ->
         web.form("/log", "key" to "owned-620", "do" to "FINISH", "count" to "1", htmx = true)
         assertEquals(PlayStatus.FINISHED, container.repository.item(620)!!.status)
-        web.form("/games/620/journal", "notes" to "PROTON_LOG=1 %command%", "started" to "2026-01-02", "finished" to "2026-02-03")
+        web.form("/games/620/journal", "notes" to "PROTON_LOG=1 %command%", "started" to "2026-01-02", "finished" to "2026-02-03", "revision" to "${shelf.revision}")
         val log = shelf.gameLogs.getValue("owned-620")
         assertEquals(LocalDate.parse("2026-02-03").atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli(), log.finished)
         assertTrue(web.get("/library?q=PROTON_LOG").bodyAsText().let { it.contains("Portal 2") && it.contains("In your notes") })
@@ -111,7 +111,7 @@ class JournalRoutesTest {
         web.form("/games/620/again")
         assertEquals(PlayStatus.PLAYING, container.repository.item(620)!!.status)
         assertEquals(1, shelf.gameLogs.getValue("owned-620").runs.size)
-        assertEquals(HttpStatusCode.UnprocessableEntity, web.form("/games/620/journal", "notes" to "", "started" to "2026-05-01", "finished" to "2026-02-03").status)
+        assertEquals(HttpStatusCode.UnprocessableEntity, web.form("/games/620/journal", "notes" to "", "started" to "2026-05-01", "finished" to "2026-02-03", "revision" to "${shelf.revision}").status)
         assertTrue(web.get("/stats").bodyAsText().contains("href=\"/games/620\""))
     }
 
@@ -128,15 +128,15 @@ class JournalRoutesTest {
             "rating" to "9", "notes" to "", "started" to "2026-03-01", "finished" to "2026-03-20", "return" to "title")
         val saved = shelf.entries.getValue(dune.key)
         assertEquals("2026-03-20", saved.finished?.let { dev.steamshelf.server.views.shelf.localDate(it).toString() })
-        web.form("/titles/${dune.key}/details", "total" to "412")
+        web.form("/titles/${dune.key}/details", "total" to "412", "revision" to "${shelf.revision}")
         assertEquals(412 to true, shelf.entries.getValue(dune.key).work.let { it.total to it.ownLength })
         assertEquals("and the dates stay", saved.finished, shelf.entries.getValue(dune.key).finished)
-        web.form("/titles/${severance.key}/details", "minutes" to "45", "total" to "9, 10, 8")
+        web.form("/titles/${severance.key}/details", "minutes" to "45", "total" to "9, 10, 8", "revision" to "${shelf.revision}")
         assertEquals(listOf(9, 10, 8), shelf.entries.getValue(severance.key).work.seasons)
-        assertEquals(HttpStatusCode.UnprocessableEntity, web.form("/titles/${severance.key}/details", "total" to "many").status)
+        assertEquals(HttpStatusCode.UnprocessableEntity, web.form("/titles/${severance.key}/details", "total" to "many", "revision" to "${shelf.revision}").status)
         val mine = Work("manual-00000000-0000-0000-0000-000000000001", Kind.MOVIE, "Home video")
         save(Entry(mine))
-        web.form("/titles/${mine.key}/details", "title" to "Holidays", "by" to "Dad", "year" to "2001", "genres" to "Family, Comedy", "minutes" to "35", "image" to "", "description" to "")
+        web.form("/titles/${mine.key}/details", "title" to "Holidays", "by" to "Dad", "year" to "2001", "genres" to "Family, Comedy", "minutes" to "35", "image" to "", "description" to "", "revision" to "${shelf.revision}")
         assertEquals(listOf("Holidays", "Dad", 2001, 35, 2), shelf.entries.getValue(mine.key).work.let { listOf(it.title, it.by, it.year, it.minutes, it.genres.size) })
         val stats = web.get("/stats?year=2026").bodyAsText()
         assertTrue(stats.contains("Your 2026"))
@@ -270,5 +270,38 @@ class JournalRoutesTest {
         val crossSite = web.submitForm("/log", parameters { append("key", film.key); append("do", "FINISH"); append("count", "1") }) { header(HttpHeaders.Origin, "https://evil.example") }
         assertEquals(HttpStatusCode.Forbidden, crossSite.status)
         assertEquals(Stage.PENDING, shelf.entries.getValue(film.key).stage)
+    }
+
+    @Test fun `old tabs can't overwrite newer edits`() = app { web ->
+        val logged = web.form("/log", "key" to severance.key, "do" to "EPISODES", "count" to "1", "at" to "ACTIVE:1:9:0", htmx = true)
+        save(shelf.entries.getValue(severance.key).copy(notes = "From another tab"))
+        assertEquals(HttpStatusCode.Gone, web.form("/log/undo", "id" to undoId(logged)).status)
+        assertEquals("From another tab", shelf.entries.getValue(severance.key).notes)
+        val stale = web.form("/log", "key" to severance.key, "do" to "EPISODES", "count" to "1", "at" to "ACTIVE:1:9:0", htmx = true)
+        assertEquals("not logged twice", 1, shelf.entries.getValue(severance.key).progress)
+        assertTrue(stale.headers["HX-Trigger"]!!.contains("has changed"))
+        val drawn = shelf.revision.toString()
+        web.form("/games/620/journal", "notes" to "Second tab", "started" to "", "finished" to "", "revision" to drawn)
+        assertEquals(HttpStatusCode.UnprocessableEntity, web.form("/games/620/journal", "notes" to "First tab", "started" to "", "finished" to "", "revision" to drawn).status)
+        assertEquals("Second tab", shelf.gameLogs.getValue("owned-620").notes)
+        web.form("/titles/${dune.key}/details", "total" to "500", "revision" to drawn)
+        assertEquals(HttpStatusCode.UnprocessableEntity, web.form("/titles/${dune.key}/details", "total" to "400", "revision" to drawn).status)
+        assertEquals(500, shelf.entries.getValue(dune.key).work.total)
+    }
+
+    @Test fun `changing a game's status redraws its dates, and the pace reaches the title page`() = app { web ->
+        val answer = web.form("/games/620/status", "status" to "finished", htmx = true).bodyAsText()
+        assertTrue(answer.contains("#game-journal-dates"))
+        val dates = answer.substringAfter("id=\"game-journal-dates\"").substringBefore("<textarea")
+        assertTrue(dates.contains(LocalDate.now().toString()))
+        assertTrue(dates.contains("Play it again"))
+        container.repository.changeShelf(Change(Operation.PACE, value = 80, revision = shelf.revision))
+        assertTrue(web.get("/titles/${dune.key}").bodyAsText().contains("80 pages"))
+        web.form("/views", "name" to "Books", "state" to "category=book")
+        fun selected(html: String) = Regex("<a[^>]*aria-current=\"true\"[^>]*>(?:(?!</a>).)*Books").containsMatchIn(html)
+        assertTrue(selected(web.get("/library?category=book").bodyAsText()))
+        val changed = web.get("/library?category=movie") { header("HX-Request", "true") }.bodyAsText()
+        assertTrue(changed.contains("shelf-view-chips"))
+        assertFalse(selected(changed))
     }
 }
