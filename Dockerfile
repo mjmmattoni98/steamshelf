@@ -17,7 +17,8 @@ COPY gradle gradle
 COPY core core
 COPY server server
 # A modest heap and an in-process Kotlin compiler keep the build within a Raspberry Pi's memory.
-RUN --mount=type=cache,target=/root/.gradle \
+# Locked: Gradle can't share its cache between containers, so a second build waits here instead of failing.
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew --no-daemon --console=plain \
       -Psteamshelf.serverOnly=true \
       -Dorg.gradle.jvmargs="-Xmx1g -Dfile.encoding=UTF-8" \

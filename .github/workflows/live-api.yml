@@ -22,6 +22,14 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+          # Not gradle.properties, which the default includes: the app's version is in there, and every new one would
+          # start from an empty cache.
+          cache-dependency-path: |
+            **/*.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+          # CI saves the cache; this job would leave the Android libraries out of it.
+          cache-read-only: true
 
       # The API clients live in :core, a plain JVM module, so no Android SDK is needed.
       - name: Live API tests

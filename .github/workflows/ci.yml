@@ -15,7 +15,9 @@ env:
   IMAGE: ghcr.io/mjmmattoni98/steamshelf-server
 
 jobs:
+  # A branch in this repository is already tested when it's pushed, so its pull request only needs the jobs for forks.
   build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -27,6 +29,12 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+          # Not gradle.properties, which the default includes: the app's version is in there, and every new one would
+          # start from an empty cache.
+          cache-dependency-path: |
+            **/*.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
 
       - uses: android-actions/setup-android@v4
         with:
@@ -56,6 +64,7 @@ jobs:
 
   # The web server's image, for the Raspberry Pi (arm64) and other Linux machines (amd64), each built natively.
   docker:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +85,14 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+          # Not gradle.properties, which the default includes: the app's version is in there, and every new one would
+          # start from an empty cache.
+          cache-dependency-path: |
+            **/*.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+          # The build job saves the amd64 cache; this one would leave the Android libraries out of it.
+          cache-read-only: ${{ matrix.arch == 'amd64' }}
 
       - name: Build the server image
         run: docker build --build-arg VERSION=${{ github.sha }} -t steamshelf-server .
