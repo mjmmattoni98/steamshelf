@@ -491,6 +491,10 @@ class ServerSyncTest {
     fun `mergeUserOverrides preserves existing server custom titles and manual Steam matches while adding missing ones`() = runTest {
         settings.saveAccount(Account("76561198000000001", "0123456789ABCDEF0123456789ABCDEF", "PiUser", null, null))
         settings.setLastLibrarySync(now)
+        // The import looks its games up; a server without answers would keep each request waiting for its timeout.
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse(code = 404)
+        }
         cacheDir.mkdirs()
         cacheDir.resolve("games.json").writeText(
             testJson.encodeToString(ListSerializer(OwnedGame.serializer()), listOf(OwnedGame(10, "Hollow Knight"))),
