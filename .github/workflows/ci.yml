@@ -94,13 +94,8 @@ jobs:
           # The build job saves the amd64 cache; this one would leave the Android libraries out of it.
           cache-read-only: ${{ matrix.arch == 'amd64' }}
 
-      # What the smoke test runs on the JVM compiles meanwhile, instead of after the image.
       - name: Build the server image
-        run: |
-          ./gradlew --console=plain -q -Psteamshelf.serverOnly=true :server:testClasses >"$RUNNER_TEMP/fixture.log" 2>&1 &
-          fixture=$!
-          docker build --build-arg VERSION=${{ github.sha }} --build-arg NATIVE_THREADS="$(nproc)" -t steamshelf-server .
-          wait "$fixture" || { cat "$RUNNER_TEMP/fixture.log"; exit 1; }
+        run: docker build --build-arg VERSION=${{ github.sha }} -t steamshelf-server .
 
       - name: Smoke test
         run: |

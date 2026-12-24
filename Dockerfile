@@ -27,10 +27,9 @@ RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
       :server:installDist
 
 FROM ghcr.io/graalvm/native-image-community:25 AS native-build
-ARG NATIVE_THREADS=2
 WORKDIR /build
 COPY --from=build /src/server/build/install/steamshelf-server/lib lib
-# NATIVE_THREADS and -J-Xmx keep the image build within a Raspberry Pi's memory (it takes several minutes there).
+# --parallelism and -J-Xmx keep the image build within a Raspberry Pi's memory (it takes several minutes there).
 # Only the build machine's locale is included by default; without es, formatting any number or month in Spanish
 # throws UnsupportedFeatureError at run time.
 # The heap cap matches the JVM image's -Xmx; pass -Xmx… as the container's command to change it.
@@ -42,7 +41,7 @@ RUN native-image \
       -R:MaxHeapSize=128m \
       -H:IncludeLocales=en,es \
       -J-Xmx3g \
-      --parallelism=${NATIVE_THREADS} \
+      --parallelism=2 \
       dev.steamshelf.server.MainKt
 
 FROM ubuntu:noble AS base
