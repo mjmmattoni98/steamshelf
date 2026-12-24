@@ -288,8 +288,11 @@ class LibraryRepositoryTest {
 
         assertTrue(backend.storeRequests.isEmpty())
         assertTrue(backend.protonRequests.isEmpty())
-        assertTrue("searched ${backend.hltbSearches.size} games again", backend.hltbSearches.size <= 25)
-        assertTrue(repository.items.first().all { it.hltb!!.fetchedAt > requestedAt })
+        // Distinct, because the search that was under way when the sync stopped can still arrive after clearRequests().
+        val searched = backend.hltbSearches.distinct().size
+        assertTrue("searched $searched games again", searched <= 25)
+        val stale = repository.items.first().filter { it.hltb!!.fetchedAt <= requestedAt }.map { it.name }
+        assertEquals("not refreshed; searched ${backend.hltbSearches}", emptyList<String>(), stale)
     }
 
     @Test
