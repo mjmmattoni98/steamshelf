@@ -22,7 +22,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
@@ -193,17 +196,22 @@ class JournalRoutesTest {
     }
 
     @Test fun `an uploaded history is reviewed before it is saved`() = app { web ->
+        // Wikipedia knows no such film. Without an answer the importer retries for 24 seconds and pauses instead.
+        val backend = steam.dispatcher
+        steam.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                if (request.url.encodedPath == "/w/api.php") MockResponse(body = "{}") else backend.dispatch(request)
+        }
         assertEquals(HttpStatusCode.UnprocessableEntity, web.upload("/settings/import", "x.csv", "hello".toByteArray()).status)
         val csv = "Date,Name,Year,Letterboxd URI,Rating\n1,Unknown film,2001,u,4\n"
         assertEquals("/settings/import", web.upload("/settings/import", "ratings.csv", csv.toByteArray()).headers[HttpHeaders.Location])
-        withTimeout(60_000) { container.importer.job.first { it!!.phase != ImportPhase.MATCHING } }
+        val job = withTimeout(10_000) { container.importer.job.first { it!!.phase != ImportPhase.MATCHING }!! }
+        assertEquals(ImportPhase.REVIEW, job.phase)
         val page = web.get("/settings/import").bodyAsText()
         assertEquals("nothing saved yet", 3, shelf.entries.size)
-        if (container.importer.job.value!!.phase == ImportPhase.REVIEW) {
-            assertTrue(page.contains("Unknown film"))
-            web.form("/settings/import/apply", "id" to container.importer.job.value!!.id, "missing" to "1")
-            assertEquals(8.0, shelf.entries.values.single { it.work.title == "Unknown film" }.rating!!, .0)
-        } else assertTrue(page.contains("Continue"))
+        assertTrue(page.contains("Unknown film"))
+        web.form("/settings/import/apply", "id" to job.id, "missing" to "1")
+        assertEquals(8.0, shelf.entries.values.single { it.work.title == "Unknown film" }.rating!!, .0)
         web.form("/settings/import/discard")
         assertNull(container.importer.job.value)
     }
