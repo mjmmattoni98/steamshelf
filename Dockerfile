@@ -17,7 +17,8 @@ COPY gradle gradle
 COPY core core
 COPY server server
 # A modest heap and an in-process Kotlin compiler keep the build within a Raspberry Pi's memory.
-RUN --mount=type=cache,target=/root/.gradle \
+# Locked: Gradle can't share its cache between containers, so a second build waits here instead of failing.
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew --no-daemon --console=plain \
       -Psteamshelf.serverOnly=true \
       -Dorg.gradle.jvmargs="-Xmx1g -Dfile.encoding=UTF-8" \
@@ -26,9 +27,10 @@ RUN --mount=type=cache,target=/root/.gradle \
       :server:installDist
 
 FROM ghcr.io/graalvm/native-image-community:25 AS native-build
+ARG NATIVE_THREADS=2
 WORKDIR /build
 COPY --from=build /src/server/build/install/steamshelf-server/lib lib
-# --parallelism and -J-Xmx keep the image build within a Raspberry Pi's memory (it takes several minutes there).
+# NATIVE_THREADS and -J-Xmx keep the image build within a Raspberry Pi's memory (it takes several minutes there).
 # Only the build machine's locale is included by default; without es, formatting any number or month in Spanish
 # throws UnsupportedFeatureError at run time.
 # The heap cap matches the JVM image's -Xmx; pass -Xmx… as the container's command to change it.
@@ -40,7 +42,7 @@ RUN native-image \
       -R:MaxHeapSize=128m \
       -H:IncludeLocales=en,es \
       -J-Xmx3g \
-      --parallelism=2 \
+      --parallelism=${NATIVE_THREADS} \
       dev.steamshelf.server.MainKt
 
 FROM ubuntu:noble AS base
