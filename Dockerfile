@@ -37,6 +37,7 @@ FROM ghcr.io/graalvm/native-image-community:25@sha256:0d936f32bb8acb5bc60c41b33e
 WORKDIR /build
 COPY --from=build /src/server/build/install/steamshelf-server/lib lib
 # --parallelism and -J-Xmx keep the image build within a Raspberry Pi's memory (it takes several minutes there).
+# CI's ARM runners need more heap after the extra server code; 6g still fits those machines.
 # Only the build machine's locale is included by default; without es, formatting any number or month in Spanish
 # throws UnsupportedFeatureError at run time.
 # The heap cap matches the JVM image's -Xmx; pass -Xmx… as the container's command to change it.
@@ -47,7 +48,7 @@ RUN native-image \
       --enable-url-protocols=http,https \
       -R:MaxHeapSize=128m \
       -H:IncludeLocales=en,es \
-      -J-Xmx3g \
+      -J-Xmx6g \
       --parallelism=2 \
       dev.steamshelf.server.MainKt
 
