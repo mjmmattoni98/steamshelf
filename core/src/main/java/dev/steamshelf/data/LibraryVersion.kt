@@ -35,6 +35,7 @@ internal fun LibrarySnapshot.contentEtag(): String {
         tagNames = tagNames.toSortedMap(),
         customTitles = customTitles.toSortedMap(),
         ratings = ratings.toSortedMap(),
+        artworkOverrides = artworkOverrides.toSortedMap(),
         lastLibrarySync = 0,
     )
     val digest = MessageDigest.getInstance("SHA-256")

@@ -37,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -48,12 +49,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.steamshelf.R
+import dev.steamshelf.SteamShelfApp
 import dev.steamshelf.media.*
 import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.SyncStatus
 import dev.steamshelf.ui.common.ArtworkImage
 import dev.steamshelf.ui.common.labelRes
 import dev.steamshelf.ui.common.message
+import kotlinx.coroutines.launch
 
 private val gap = Arrangement.spacedBy(10.dp)
 private const val INITIAL_REVIEWS_CAP = 20
@@ -915,24 +918,74 @@ private fun LazyListScope.opinions(
         key = { idx, r -> "rev-$idx-${r.source}-${r.author}-${r.date}-${r.text.hashCode()}" },
     ) { _, r ->
         val links = LocalUriHandler.current
+        val context = LocalContext.current
+        val container = (context.applicationContext as? SteamShelfApp)?.container
+        val scope = rememberCoroutineScope()
         var expanded by remember { mutableStateOf(false) }
+        var translating by remember(r.stableReviewId()) { mutableStateOf(false) }
+        var translation by remember(r.stableReviewId()) { mutableStateOf<String?>(null) }
+        var showingTranslation by remember(r.stableReviewId()) { mutableStateOf(false) }
+        var translateError by remember(r.stableReviewId()) { mutableStateOf<String?>(null) }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = gap) {
                 val spoilerSuffix = if (r.spoiler) " · ${stringResource(R.string.media_spoiler_tag)}" else ""
                 Caption(r.label(locale) + spoilerSuffix)
+                val shownText = if (showingTranslation && !translation.isNullOrBlank()) translation!! else r.text
                 Text(
-                    r.text,
+                    shownText,
                     maxLines = if (expanded) Int.MAX_VALUE else 7,
                     overflow = TextOverflow.Ellipsis,
                 )
+                translateError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Row {
-                    if (r.text.length > 200 || r.text.count { it == '\n' } >= 6) {
+                    if (shownText.length > 200 || shownText.count { it == '\n' } >= 6) {
                         TextButton({ expanded = !expanded }) {
                             Text(stringResource(if (expanded) R.string.media_show_less else R.string.media_read_more))
                         }
                     }
                     TextButton({ runCatching { links.openUri(r.link) } }) {
                         Text(stringResource(R.string.media_original))
+                    }
+                    if (container != null) {
+                        TextButton(
+                            enabled = !translating,
+                            onClick = {
+                                if (translation != null) {
+                                    showingTranslation = !showingTranslation
+                                    return@TextButton
+                                }
+                                translating = true
+                                translateError = null
+                                scope.launch {
+                                    try {
+                                        val result = container.translateReviewFor(v.detail?.work?.key ?: v.browse.key, r, locale)
+                                        if (result.status == ReviewTranslateStatus.OK && result.text.isNotBlank()) {
+                                            translation = result.text
+                                            showingTranslation = true
+                                        } else {
+                                            translateError = result.error ?: result.status.name
+                                        }
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        translateError = e.message
+                                    } finally {
+                                        translating = false
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    when {
+                                        translating -> R.string.pf_translating
+                                        showingTranslation -> R.string.pf_show_original
+                                        translation != null -> R.string.pf_show_translation
+                                        else -> R.string.pf_translate
+                                    },
+                                ),
+                            )
+                        }
                     }
                 }
             }

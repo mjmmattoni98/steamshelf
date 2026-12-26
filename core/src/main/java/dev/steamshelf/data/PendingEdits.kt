@@ -3,7 +3,9 @@ package dev.steamshelf.data
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.server.ServerApiException
 import dev.steamshelf.media.Change
+import dev.steamshelf.media.ArtworkOverrideEdit
 import dev.steamshelf.media.Operation
+import dev.steamshelf.media.SESSION_OPERATIONS
 import dev.steamshelf.media.Shelf
 import dev.steamshelf.model.PlayStatus
 import kotlinx.serialization.Serializable
@@ -19,6 +21,9 @@ data class PendingEdit(
     val id: String = UUID.randomUUID().toString(), val at: Long, val base: Long, val title: String,
     val change: Change? = null, val appId: Int? = null, val status: Status? = null, val rating: Rating? = null,
     val conflict: String? = null,
+    val artwork: ArtworkOverrideEdit? = null,
+    /** Local ArtworkStore upload URL whose bytes are uploaded before applying [artwork]. */
+    val artworkUploadLocalUrl: String? = null,
 ) {
     // Wrapped, because null is a value of its own: automatic, or unrated.
     @Serializable data class Status(val value: PlayStatus?)
@@ -26,9 +31,14 @@ data class PendingEdit(
 
     /** What it changes; a second edit to the same thing follows the first. */
     val target: String get() = when {
+        artwork != null -> "artwork:${artwork.appId}"
         appId != null -> UnifiedLists.ownedKey(appId)
         change == null -> ""
         change.op in setOf(Operation.SAVE, Operation.REMOVE, Operation.GAME, Operation.UNDO) -> change.key
+        change.op in SESSION_OPERATIONS -> change.sessionId.ifBlank { change.key }.ifBlank { change.opId }
+        change.op == Operation.SOUVENIR_SAVE || change.op == Operation.SOUVENIR_DELETE ->
+            change.souvenir?.id?.ifBlank { null } ?: change.key.ifBlank { change.opId }
+        change.op == Operation.RESOLVE_CONFLICT -> change.conflictId.ifBlank { change.key }
         else -> change.list
     }
 }
@@ -59,6 +69,12 @@ internal fun Shelf.has(change: Change): Boolean {
         Operation.RENAME -> list?.name == change.name
         Operation.DISMISS -> change.key in dismissed
         Operation.PACE -> pagesPerHour == change.value
+        Operation.RESOLVE_CONFLICT -> conflicts.none { it.id == change.conflictId }
+        Operation.SOUVENIR_SAVE -> change.souvenir?.let { s -> souvenirs.any { it.id == s.id && it.updatedAt >= s.updatedAt } } == true
+        Operation.SOUVENIR_DELETE -> {
+            val id = change.souvenir?.id?.takeIf { it.isNotBlank() } ?: change.key
+            souvenirs.none { it.id == id }
+        }
         else -> false
     }
 }

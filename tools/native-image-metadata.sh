@@ -12,8 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
 OUT=server/src/main/resources/META-INF/native-image/dev.steamshelf/steamshelf-server
-GRAAL_IMAGE=ghcr.io/graalvm/native-image-community:25
-JDK_IMAGE=eclipse-temurin:17-jdk-noble
+GRAAL_IMAGE=ghcr.io/graalvm/native-image-community:25@sha256:0d936f32bb8acb5bc60c41b33e05f064d7a6aaf36b726538296c54949bd4a3c0
+JDK_IMAGE=eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4
 GRADLE_HOME_VOLUME=steamshelf-gradle-home
 PORT=${STEAMSHELF_METADATA_PORT:-18080}  # override when 18080 is taken
 AGENT_CONTAINER=steamshelf-metadata-agent
@@ -22,7 +22,7 @@ work=$(mktemp -d)
 cleanup() {
     docker rm -f "$AGENT_CONTAINER" >/dev/null 2>&1 || true
     # The Gradle containers run as root and write into the checkout's build folders: hand them back.
-    docker run --rm -v "$REPO":/src alpine chown -R "$(id -u):$(id -g)" /src >/dev/null 2>&1 || true
+    docker run --rm -v "$REPO":/src alpine:3@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e chown -R "$(id -u):$(id -g)" /src >/dev/null 2>&1 || true
     docker run --rm -v "$work":/work alpine rm -rf /work/graal /work/agent /work/dev-data >/dev/null 2>&1 || true
     rm -rf "$work"
 }

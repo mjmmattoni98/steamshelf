@@ -91,6 +91,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrati
     val libraryError by viewModel.libraryError.collectAsStateWithLifecycle()
     val familyCount by viewModel.familyGameCount.collectAsStateWithLifecycle()
     val familyBusy by viewModel.familyBusy.collectAsStateWithLifecycle()
+    val steamGridDbKey by viewModel.steamGridDbApiKey.collectAsStateWithLifecycle()
+    val agentTokens by viewModel.agentTokens.collectAsStateWithLifecycle()
+    val newAgentSecret by viewModel.newAgentSecret.collectAsStateWithLifecycle()
     var signingInFamily by rememberSaveable { mutableStateOf(false) }
     var confirmRemoveFamily by rememberSaveable { mutableStateOf(false) }
     var confirmClearCache by rememberSaveable { mutableStateOf(false) }
@@ -101,6 +104,14 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrati
     var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var editingSource by rememberSaveable { mutableStateOf<LibrarySource?>(null) }
+    var sgdbDraft by rememberSaveable { mutableStateOf("") }
+    var agentLabel by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(serverConnection) {
+        if (serverConnection != null) viewModel.refreshAgentTokens()
+    }
+    LaunchedEffect(steamGridDbKey) {
+        if (sgdbDraft.isEmpty()) sgdbDraft = steamGridDbKey
+    }
 
     val res = LocalResources.current
     LaunchedEffect(message) {
@@ -334,6 +345,64 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onIntegrati
             }
 
             data()
+
+            if (serverConnection == null) {
+                SectionCard(stringResource(R.string.pf_sgdb_key_local)) {
+                    Text(
+                        stringResource(R.string.pf_sgdb_key_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = sgdbDraft,
+                        onValueChange = { sgdbDraft = it.take(512) },
+                        label = { Text(stringResource(R.string.pf_sgdb_key_local)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(onClick = { viewModel.saveSteamGridDbKey(sgdbDraft) }) {
+                        Text(stringResource(R.string.pf_sgdb_key_save))
+                    }
+                }
+            } else {
+                SectionCard(stringResource(R.string.pf_agent_tokens)) {
+                    Text(
+                        stringResource(R.string.pf_agent_tokens_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = agentLabel,
+                        onValueChange = { agentLabel = it.take(60) },
+                        label = { Text(stringResource(R.string.pf_agent_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(onClick = { viewModel.createAgentToken(agentLabel) }) {
+                        Text(stringResource(R.string.pf_agent_create))
+                    }
+                    newAgentSecret?.let { secret ->
+                        Text(stringResource(R.string.pf_agent_secret_once, secret), fontFamily = FontFamily.Monospace)
+                        TextButton(onClick = viewModel::agentSecretShown) { Text(stringResource(R.string.close)) }
+                    }
+                    agentTokens.forEach { token ->
+                        SettingRow(
+                            title = token.label,
+                            subtitle = if (token.lastUsedAt > 0) {
+                                android.text.format.DateUtils.getRelativeTimeSpanString(token.lastUsedAt).toString()
+                            } else {
+                                stringResource(R.string.pf_agent_never_used)
+                            },
+                            trailing = {
+                                TextButton(onClick = { viewModel.revokeAgentToken(token.id) }) {
+                                    Text(stringResource(R.string.pf_agent_revoke), color = MaterialTheme.colorScheme.error)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
 
             SectionCard(stringResource(R.string.settings_appearance)) {
                 Text(

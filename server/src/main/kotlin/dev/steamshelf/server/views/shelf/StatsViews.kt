@@ -9,6 +9,7 @@ import dev.steamshelf.server.Format
 import dev.steamshelf.server.library.ShelfParams
 import dev.steamshelf.server.library.ShelfView
 import dev.steamshelf.server.views.PageChrome
+import dev.steamshelf.server.views.statsPersonalExtras
 import dev.steamshelf.server.views.emptyState
 import dev.steamshelf.shelf.ShelfFilter
 import dev.steamshelf.shelf.ShelfStats
@@ -43,13 +44,14 @@ private fun stageClass(stage: Stage) = when (stage) {
 }
 
 fun HTML.statsPage(summary: StatsSummary, totals: ShelfStats, history: List<Activity>, chrome: PageChrome, now: Long,
-    diary: Diary, year: Year?, allDiary: Boolean, known: Set<String>) {
+    diary: Diary, year: Year?, allDiary: Boolean, known: Set<String>, personalStats: dev.steamshelf.server.views.StatsPersonalModel? = null) {
     shelfPage(Tx(chrome.locale)("Estadísticas", "Stats"), chrome, ShelfNav.STATS, "page-stats") { t ->
         div("s-wrap") {
             h1("s-display") {
                 attributes["style"] = "margin:0;font-size:clamp(36px,5vw,52px);line-height:1"
                 +t("Tus estanterías en números", "Your shelves in numbers")
             }
+            if (personalStats != null) statsPersonalExtras(personalStats, t)
             if (summary.total == 0) {
                 emptyState(t("Aún no hay estadísticas", "No stats yet"), t("Guarda títulos o sincroniza tus juegos para ver aquí tu progreso.", "Save titles or sync your games to see your progress here."))
                 return@div

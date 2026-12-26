@@ -82,6 +82,22 @@ class HistoryImportTest {
         }
     }
 
+    @Test fun retroArchPlaylistKeepsTitlesAndPlatformsWithoutRomPaths() {
+        val playlist = """
+            {"version":"1.5","items":[
+              {"path":"/roms/snes/EarthBound.sfc","label":"EarthBound","db_name":"Nintendo - Super Nintendo Entertainment System.lpl"},
+              {"path":"/roms/snes/EarthBound (Disc 2).sfc","label":"EarthBound (Disc 2)","db_name":"Nintendo - Super Nintendo Entertainment System.lpl"}
+            ]}
+        """.trimIndent()
+        val (source, rows) = HistoryFiles.parse(playlist.toByteArray())
+        assertEquals(HistorySource.RETROARCH, source)
+        assertEquals(1, rows.size)
+        assertEquals("EarthBound", rows.single().title)
+        assertEquals("Super Nintendo", rows.single().platform)
+        assertTrue(rows.single().externalIds.values.none { it.contains("/roms") })
+        assertFalse(rows.single().notes.contains("/roms"))
+    }
+
     @Test fun otherFilesAreRefusedWithAReason() {
         for (bad in listOf("", "hello", "a,b\n1,2", "<html></html>", "<myanimelist><manga></manga></myanimelist>", "Date,Name,Year,Letterboxd URI\n")) {
             assertThrows(bad, IllegalArgumentException::class.java) { HistoryFiles.parse(bad.toByteArray()) }

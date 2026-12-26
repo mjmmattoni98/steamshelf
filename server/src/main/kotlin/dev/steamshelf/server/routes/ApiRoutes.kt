@@ -13,6 +13,14 @@ import dev.steamshelf.data.server.HltbAction
 import dev.steamshelf.data.server.HltbResponse
 import dev.steamshelf.data.server.HltbUpdate
 import dev.steamshelf.data.server.LibrarySnapshot
+import dev.steamshelf.data.server.LIBRARY_STALE_HEADER
+import dev.steamshelf.data.server.LIBRARY_STALE_REASON_HEADER
+import dev.steamshelf.data.BackupBundle
+import dev.steamshelf.media.ImageQuotaExceededException
+import dev.steamshelf.media.SESSION_OPERATIONS
+import dev.steamshelf.media.Operation
+import dev.steamshelf.media.CHANGE_SCHEMA
+import io.ktor.http.HttpHeaders
 import dev.steamshelf.data.server.MoveGameRequest
 import dev.steamshelf.data.server.PlayStatusUpdate
 import dev.steamshelf.data.server.PlaytimeUpdate
@@ -59,6 +67,7 @@ fun Route.apiRoutes(container: ServerContainer) {
     val json = container.json
 
     route("/api/v1") {
+        featureApiRoutes(container)
         get("/integrations") {
             call.respondJson(json, IntegrationState.serializer(), container.integrations.status())
         }
@@ -86,6 +95,12 @@ fun Route.apiRoutes(container: ServerContainer) {
             try {
                 val result = repository.changeShelfWithResult(change)
                 if (call.request.headers[MEDIA_DELTA_HEADER] == "1" &&
+                    change.schema < CHANGE_SCHEMA &&
+                    change.op !in SESSION_OPERATIONS &&
+                    change.op != Operation.RESOLVE_CONFLICT &&
+                    change.op != Operation.SOUVENIR_SAVE &&
+                    change.op != Operation.SOUVENIR_DELETE &&
+                    result.shelf.conflicts.isEmpty() &&
                     result.beforeRevision == change.revision &&
                     result.shelf.revision == change.revision + 1
                 ) {
@@ -117,6 +132,8 @@ fun Route.apiRoutes(container: ServerContainer) {
 
         get("/library") {
             val library = repository.versionedSnapshot() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable)
+            call.response.header(LIBRARY_STALE_HEADER, if (library.snapshot.libraryStale) "1" else "0")
+            library.snapshot.libraryStaleReason?.let { call.response.header(LIBRARY_STALE_REASON_HEADER, it) }
             call.response.header("ETag", library.etag)
             call.response.header(LAST_SYNC_HEADER, library.snapshot.lastLibrarySync.toString())
             if (call.request.headers["If-None-Match"] == library.etag) {
@@ -303,7 +320,32 @@ fun Route.apiRoutes(container: ServerContainer) {
             call.respondJson(json, LibrarySnapshot.serializer(), snapshot)
         }
 
-        get("/backup") { call.respondJson(json, Backup.serializer(), repository.backup()) }
+        get("/backup") {
+            if (call.request.queryParameters["includeImages"] == "true") {
+                val zipBytes = BackupBundle.pack(
+                    repository.backup(), json, container.imageBlobs, container.artwork,
+                    container.artworkOverrides.overrides.value.values,
+                )
+                call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"omnishelf-backup.zip\"")
+                call.response.header(HttpHeaders.ContentType, "application/zip")
+                call.response.header("X-Content-Type-Options", "nosniff")
+                call.respond(zipBytes)
+            } else {
+                call.respondJson(json, Backup.serializer(), repository.backup())
+            }
+        }
+
+        post("/backup/restore") {
+            val bytes = receiveRaw(call, BackupBundle.MAX_ARCHIVE_BYTES) ?: return@post
+            try {
+                val done = restoreBackupBytes(container, bytes, call.request.queryParameters["replace"] == "true")
+                call.respond(if (done) HttpStatusCode.NoContent else HttpStatusCode.ServiceUnavailable)
+            } catch (e: IllegalArgumentException) {
+                call.respondText(e.message.orEmpty(), status = HttpStatusCode.UnprocessableEntity)
+            } catch (e: ImageQuotaExceededException) {
+                call.respondText("Not enough image storage quota for this backup.", status = HttpStatusCode(507, "Insufficient Storage"))
+            }
+        }
 
         post("/backup") {
             val backup = call.receiveJson(json, Backup.serializer(), MAX_BACKUP_BYTES) ?: return@post

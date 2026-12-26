@@ -14,8 +14,10 @@ services:
       target: ${STEAMSHELF_BUILD_TARGET:-native}
       args:
         VERSION: ${STEAMSHELF_VERSION:-dev}
+        GIT_COMMIT: ${STEAMSHELF_GIT_COMMIT:-unknown}
     # Each commit on main is also tagged with its full hash: set STEAMSHELF_IMAGE_TAG in .env to go back to one.
-    image: ghcr.io/mjmmattoni98/steamshelf-server:${STEAMSHELF_IMAGE_TAG:-latest}
+    # For an immutable, signature-verified deployment set STEAMSHELF_IMAGE_REF=ghcr.io/…@sha256:… in .env.
+    image: ${STEAMSHELF_IMAGE_REF:-ghcr.io/mjmmattoni98/steamshelf-server:${STEAMSHELF_IMAGE_TAG:-latest}}
     container_name: steamshelf
     restart: unless-stopped
     ports:
@@ -43,6 +45,10 @@ services:
       STEAMSHELF_TRUST_PROXY: ${STEAMSHELF_TRUST_PROXY:-true}
       # Only needed if the address can't be worked out from requests (e.g. another proxy in front):
       STEAMSHELF_PUBLIC_URL: ${STEAMSHELF_PUBLIC_URL:-}
+      OMNISHELF_STEAMGRIDDB_KEY: ${OMNISHELF_STEAMGRIDDB_KEY:-}
+      # Display only (which image tag/ref the operator asked for); the immutable commit is baked into the binary.
+      STEAMSHELF_IMAGE_TAG: ${STEAMSHELF_IMAGE_TAG:-latest}
+      STEAMSHELF_IMAGE_REF: ${STEAMSHELF_IMAGE_REF:-}
     # The native image needs about 50 MB; the limit leaves room for the JVM image as well.
     mem_limit: 384m
     logging:

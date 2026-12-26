@@ -287,6 +287,17 @@ fun ShelfCard(
                 .aspectRatio(2f / 3f),
         ) {
             ShelfCover(item, Modifier.matchParentSize())
+            item.game?.logoUrl?.let { logo ->
+                ArtworkImage(
+                    logo,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(8.dp)
+                        .fillMaxWidth()
+                        .height(36.dp),
+                )
+            }
             val badge = when {
                 item.hidden -> stringResource(R.string.status_hidden)
                 item.rating != null -> "★ ${GameRating.format(item.rating!!)}"

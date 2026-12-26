@@ -9,6 +9,7 @@ internal suspend fun Sources.matchHistory(rows: List<HistoryRow>): List<HistoryM
     Kind.BOOK -> matchBooks(rows)
     Kind.MOVIE -> rows.map { matchFilm(it) }
     Kind.ANIME -> matchAnime(rows)
+    Kind.GAME -> matchGames(rows)
     else -> rows.map { HistoryMatch() }
 }
 
@@ -74,4 +75,58 @@ private suspend fun Sources.matchAnime(rows: List<HistoryRow>): List<HistoryMatc
         it.obj("attributes").num("externalId") to anime[it.obj("relationships").obj("item").obj("data").str("id")]
     }
     return rows.map { row -> (row.malId?.let { byMal[it] })?.let { animeWork(it) }.let { HistoryMatch(it, it != null) } }
+}
+
+/** Matches game rows against IGDB/Wikidata, with Steam store metadata as an optional overlay — never a requirement. */
+private suspend fun Sources.matchGames(rows: List<HistoryRow>): List<HistoryMatch> = rows.map { row ->
+    val platform = row.platform.ifBlank { row.platforms.firstOrNull().orEmpty() }
+    val knownSteamId = row.externalIds["steam"]?.toIntOrNull()?.takeIf { it > 0 }
+    var steamOverlay: Work? = null
+    if (knownSteamId != null) {
+        steamOverlay = try {
+            steam.getStoreGames(listOf(knownSteamId), storeCountry(), clock(), "english").firstOrNull()?.asWork()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val candidates = try {
+        nonSteam.searchWithFallback(row.title, platform, limit = 4)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyList()
+    }
+    val wanted = dev.steamshelf.model.GameIdentity.normalizePart(row.title)
+    val ranked = candidates.map { candidate ->
+        val titleMatch = dev.steamshelf.model.GameIdentity.normalizePart(candidate.title) == wanted
+        val platformOk = platform.isBlank() || candidate.platforms.isEmpty() || gamePlatformMatches(platform, candidate.platforms)
+        val yearOk = row.year == null || candidate.year == null || kotlin.math.abs(row.year - candidate.year) <= 1
+        Triple(candidate, titleMatch, platformOk to yearOk)
+    }.sortedWith(
+        compareByDescending<Triple<Work, Boolean, Pair<Boolean, Boolean>>> { it.second }
+            .thenByDescending { it.third.first }
+            .thenByDescending { it.third.second },
+    )
+    val best = ranked.firstOrNull()
+    val base = steamOverlay ?: best?.first
+    if (base == null) return@map HistoryMatch()
+    val merged = base.copy(
+        steamId = base.steamId ?: knownSteamId,
+        platforms = (base.platforms + row.platforms + listOfNotNull(platform.takeIf { it.isNotBlank() })).distinct().take(16),
+        externalIds = (row.externalIds + base.externalIds).entries.filter { (k, v) ->
+            k.matches(Regex("[a-z0-9_]{1,24}")) && v.isNotBlank() && v.length <= 100
+        }.take(16).associate { it.key to it.value },
+        gameUuid = base.gameUuid.ifBlank { row.gameUuid }.ifBlank {
+            dev.steamshelf.model.GameIdentity.canonicalUuid("game", base.title, platform, row.externalIds)
+        },
+        addedAt = base.addedAt ?: row.addedAt,
+    )
+    val sure = when {
+        steamOverlay != null && knownSteamId != null -> true
+        best != null -> best.second && best.third.first && best.third.second
+        else -> false
+    }
+    HistoryMatch(merged.takeIf { runCatching { it.validate() }.isSuccess }, sure)
 }

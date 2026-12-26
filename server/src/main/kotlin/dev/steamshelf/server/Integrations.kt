@@ -75,11 +75,14 @@ class Integrations(
     private val base = config.sources
     private val cipher = IntegrationCipher(File(config.dataDir, "integrations.key"))
     private val lock = Mutex()
+    private val reviewTranslator = ReviewTranslator(http, Json { ignoreUnknownKeys = true })
     private val checker = http.newBuilder().cache(null).followRedirects(false).callTimeout(12, TimeUnit.SECONDS).build()
+    private val environmentSgdb = config.steamGridDbKey.trim()
     private val environment = buildSet {
         if (base.tmdb.isNotBlank()) add(Integration.TMDB)
         if (base.trakt.isNotBlank()) add(Integration.TRAKT)
         if (base.hardcover.isNotBlank()) add(Integration.HARDCOVER)
+        if (environmentSgdb.isNotBlank()) add(Integration.STEAMGRIDDB)
     }
     private val empty = SavedIntegrations("", 0, emptyMap(), emptySet())
     private var saved = empty
@@ -108,6 +111,7 @@ class Integrations(
         // Swap the whole provider set. An in-flight lookup can only populate its old cache.
         current = Sources(http, config, clock, catalog, storeCountry, storeLanguage)
         saved = data
+        reviewTranslator.clearCache()
     }
 
     override suspend fun lookup(input: Lookup) = current.lookup(input)
@@ -116,10 +120,25 @@ class Integrations(
     override suspend fun saga(work: Work) = current.saga(work)
     override suspend fun match(rows: List<HistoryRow>) = current.match(rows)
 
+    /** Explicit one-review translation; keys never leave the server and cache stays memory-only. */
+    suspend fun translateOneReview(
+        reviewId: String, text: String, source: String, target: MediaLocale, locale: MediaLocale,
+    ): ReviewTranslation {
+        val snapshot = lock.withLock {
+            Triple(current.aiRuntimeConfig(), saved.summaries + base.aiSources, saved.keys.containsKey(Integration.OPENROUTER))
+        }
+        return reviewTranslator.translate(reviewId, text, source, target, snapshot.first, snapshot.second, locale)
+    }
+
     private fun state() = IntegrationState(saved.revision, saved.keys.keys, environment, saved.summaries,
         base.aiUrl.isNotBlank() && base.aiModel.isNotBlank(), unreadable)
 
     suspend fun status() = lock.withLock { state() }
+
+    /** Effective SteamGridDB key (UI-saved wins over environment); sent only to SteamGridDB by the artwork service. */
+    suspend fun steamGridDbKey(): String? = lock.withLock {
+        saved.keys[Integration.STEAMGRIDDB]?.takeIf { it.isNotBlank() } ?: environmentSgdb.takeIf { it.isNotBlank() }
+    }
 
     suspend fun clear() = lock.withLock {
         withContext(NonCancellable) {
@@ -175,6 +194,8 @@ class Integrations(
             Integration.HARDCOVER -> request.url("https://api.hardcover.app/v1/graphql").header("Authorization", "Bearer $key")
                 .header("User-Agent", "OmniShelf/1.8 (https://github.com/mjmmattoni98/steamshelf)")
                 .post("""{"query":"{ me { id } }"}""".toRequestBody("application/json".toMediaType()))
+            Integration.STEAMGRIDDB -> request.url("https://www.steamgriddb.com/api/v2/grids/steam/1245620")
+                .header("Authorization", "Bearer $key")
         }
         try {
             checker.newCall(request.build()).await().use { response ->
@@ -196,6 +217,7 @@ class Integrations(
                             else -> false
                         }
                     }
+                    Integration.STEAMGRIDDB -> (json as? JsonObject)?.get("success") == JsonPrimitive(true)
                 }
                 if (!valid) throw IOException()
             }

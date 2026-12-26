@@ -55,6 +55,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
         // Filters and AI summaries of the reviews come back to this page as parameters, for the part that loads them.
         val reviews = call.request.queryParameters.entries().filter { it.key in REVIEW_PARAMETERS }
             .flatMap { (name, values) -> values.map { name to it } }.formUrlEncode()
+        val personalModel = buildGamePersonalModel(container, fresh, call.request.queryParameters, chromeValue.locale)
         call.respondHtmlPage {
             gamePage(
                 fresh,
@@ -69,6 +70,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 log = log,
                 revision = repository.shelf.value.revision,
                 reviewQuery = reviews,
+                personalExtras = personalModel,
             )
         }
     }
@@ -103,6 +105,7 @@ fun Route.gameRoutes(container: ServerContainer, chrome: suspend ApplicationCall
                 else -> return@post call.respond(HttpStatusCode.BadRequest)
             }
             repository.setPlayStatus(item.appId, status)
+            if (status == PlayStatus.FINISHED) container.setFinishPrompt("owned-${item.appId}", item.name)
             respondGame(item)
         }
 

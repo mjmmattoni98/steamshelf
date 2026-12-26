@@ -16,6 +16,29 @@ import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.data.steam.SteamAchievementsApi
+import dev.steamshelf.data.SyncPrefs
+import dev.steamshelf.data.achievements.AchievementTracker
+import dev.steamshelf.data.achievements.LocalAchievementSource
+import dev.steamshelf.data.achievements.RemoteAchievementSource
+import dev.steamshelf.data.achievements.AchievementSource
+import dev.steamshelf.media.ArtworkOverrideManager
+import dev.steamshelf.media.ImageBlobStore
+import dev.steamshelf.media.NonSteamCatalog
+import dev.steamshelf.media.storeInfoFor
+import dev.steamshelf.media.SteamGridDbApi
+import dev.steamshelf.media.ReviewTranslator
+import dev.steamshelf.media.SgdbAsset
+import dev.steamshelf.media.SgdbAssetType
+import dev.steamshelf.media.Review
+import dev.steamshelf.media.ReviewTranslation
+import dev.steamshelf.media.ReviewTranslateStatus
+import dev.steamshelf.media.MediaLocale
+import dev.steamshelf.media.ReviewTranslateRequest
+import dev.steamshelf.media.stableReviewId
+import dev.steamshelf.data.steam.SteamLanguage
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import dev.steamshelf.sync.WorkManagerSyncLauncher
 import dev.steamshelf.ui.shelf.ShelfSource
 import dev.steamshelf.ui.shelf.ShelfViewStore
@@ -76,6 +99,39 @@ class AppContainer(context: Context) {
     val artwork = ArtworkStore(File(libraryDir, "artwork"), httpClient, appScope) { reference ->
         settings.serverConnection.first()?.let { serverApi.artworkRequest(it, reference) }
     }
+    val artworkOverrides = ArtworkOverrideManager(artwork, CacheStore(libraryDir, json))
+    val imageBlobs = ImageBlobStore(File(libraryDir, "souvenirs"))
+    val syncPrefsState = settings.syncPrefs.stateIn(appScope, SharingStarted.Eagerly, SyncPrefs())
+    private val nonSteamCatalog = NonSteamCatalog(httpClient)
+
+    init {
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { artworkOverrides.load() }
+    }
+
+    suspend fun achievementGames(): List<dev.steamshelf.model.OwnedGame> = repository.currentItems().map { item ->
+        val sid = item.steamAppId
+        if (sid != null && sid > 0) item.game.copy(externalIds = item.game.externalIds + mapOf("steam" to sid.toString()))
+        else item.game
+    }
+
+    private val achievementTracker = AchievementTracker(
+        SteamAchievementsApi(httpClient, json),
+        CacheStore(libraryDir, json),
+        appScope,
+        apiKey = { settings.account.first()?.apiKey.orEmpty() },
+        steamId = { settings.account.first()?.steamId.orEmpty() },
+        language = { SteamLanguage.forLocale(Locale.getDefault()) },
+        milestonesEnabled = { syncPrefsState.value.achievementMilestones },
+    )
+
+    private val localAchievements: AchievementSource = LocalAchievementSource(
+        achievementTracker, games = { achievementGames() }, autoEnabled = { syncPrefsState.value.autoAchievements },
+    )
+    private val remoteAchievements: AchievementSource = RemoteAchievementSource(
+        connection = { settings.serverConnection.first() }, api = serverApi, cache = CacheStore(libraryDir, json),
+    )
+
+    fun achievementSource(linked: Boolean): AchievementSource = if (linked) remoteAchievements else localAchievements
 
     val repository = LibraryRepository(
         steam = steamApi,
@@ -89,7 +145,41 @@ class AppContainer(context: Context) {
         serverApi = serverApi,
         onEditWaiting = { PendingEditsWorker.schedule(context.applicationContext) },
         installId = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString(),
+        nonSteamStoreProvider = { game ->
+            nonSteamCatalog.storeInfoFor(game, SteamLanguage.forLocale(Locale.getDefault()))
+        },
+        artworkOverridesManager = artworkOverrides,
+        imageBlobs = imageBlobs,
+        onLibrarySynced = {
+            if (settings.serverConnection.first() == null && syncPrefsState.value.autoAchievements) {
+                achievementTracker.sync(achievementGames())
+            }
+        },
     )
+    val steamGridDb = SteamGridDbApi(httpClient, json)
+    val reviewTranslator = ReviewTranslator(httpClient, json)
+
+    suspend fun searchSteamGridDbFor(appId: Int, type: SgdbAssetType): List<SgdbAsset> {
+        val server = settings.serverConnection.first()
+        if (server != null) return serverApi.searchSteamGridDb(server, appId, type)
+        val key = settings.steamGridDbKeyNow()
+        require(key.isNotBlank()) { "SteamGridDB API key is not configured on this device." }
+        return steamGridDb.search(key, appId, type)
+    }
+
+    suspend fun translateReviewFor(workKey: String, review: Review, target: MediaLocale): ReviewTranslation {
+        val server = settings.serverConnection.first()
+        if (server != null) {
+            val response = serverApi.translateReview(server, ReviewTranslateRequest(workKey, review.stableReviewId(), target.name.lowercase()))
+            val status = runCatching { ReviewTranslateStatus.valueOf(response.status) }.getOrDefault(ReviewTranslateStatus.FAILED)
+            return ReviewTranslation(status, response.text, response.fromCache, error = response.error)
+        }
+        return reviewTranslator.translate(
+            review.stableReviewId(), review.text, review.source, target,
+            sources.aiRuntimeConfig(), emptySet(), target,
+        )
+    }
+
     private val sources = Sources(
         httpClient,
         catalog = repository.catalog,

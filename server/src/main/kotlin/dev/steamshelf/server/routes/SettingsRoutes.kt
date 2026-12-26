@@ -29,6 +29,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.principal
 import io.ktor.server.request.header
+import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receiveParameters
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -105,6 +106,7 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
         familyError: String? = null,
     ) {
         if (toast != null) call.response.header("HX-Trigger", hxTrigger(toast = toast))
+        val flash = if (call.request.httpMethod.value == "GET") container.takeOneTimeAgentToken() else null
         val model = SettingsModel(
             account = settings.account.first() ?: call.owner().account,
             syncPrefs = settings.syncPrefs.first(),
@@ -122,6 +124,13 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
             familyError = familyError,
             pagesPerHour = repository.shelf.value.pagesPerHour,
             importing = container.importer.job.value?.phase?.let { it != dev.steamshelf.media.ImportPhase.DONE } == true,
+            agentTokens = container.serverSettings.listAgentTokens(),
+            newAgentToken = flash?.second,
+            newAgentTokenLabel = flash?.first,
+            buildCommit = BuildInfo.commit,
+            imageTag = BuildInfo.imageTag,
+            imageRef = BuildInfo.imageRef,
+            libraryStale = repository.libraryStale.value,
         )
         val chromeValue = call.chrome()
         val failed = keyError != null || familyError != null
@@ -216,9 +225,15 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
     post("/settings/sources") {
         val form = call.receiveParameters()
         // Missing means the switch is off (unchecked boxes aren't submitted). Changes start the fetches they need.
-        settings.setAutoProtonDb(form["protondb"] != null)
-        settings.setAutoHltb(form["hltb"] != null)
-        settings.setIncludeFreeGames(form["free_games"] != null)
+        if (form["achievements_form"] == "1") {
+            settings.setAutoAchievements(form["auto_achievements"] != null)
+            val thresholds = setOf(25, 50, 75, 100).filter { form["ms_$it"] != null }.toSet()
+            settings.setAchievementMilestones(thresholds)
+        } else {
+            settings.setAutoProtonDb(form["protondb"] != null)
+            settings.setAutoHltb(form["hltb"] != null)
+            settings.setIncludeFreeGames(form["free_games"] != null)
+        }
         respondSettings()
     }
 
@@ -266,6 +281,8 @@ fun Route.settingsRoutes(container: ServerContainer, chrome: suspend Application
         container.integrations.clear()
         container.media.invalidateProviderStatus()
         container.serverSettings.revokeApiToken()
+        container.serverSettings.revokeAllAgentTokens()
+        container.achievements.clear()
         container.serverSettings.invalidateSessions(container.clock())
         call.sessions.clear<WebSession>()
         call.response.header("HX-Redirect", "/login")

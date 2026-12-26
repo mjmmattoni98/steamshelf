@@ -776,3 +776,61 @@
   window.addEventListener('pageshow', connect);
   connect();
 })();
+
+// Local-only annual recap PNG export: rasterizes the already-rendered inline SVG in browser memory.
+document.addEventListener('click', function (event) {
+    const button = event.target && event.target.closest ? event.target.closest('#recap-download-png') : null;
+    if (!button) return;
+    event.preventDefault();
+    const wrap = document.getElementById('recap-svg-wrap');
+    const svg = wrap && wrap.querySelector('svg');
+    if (!svg) return;
+    const year = button.getAttribute('data-year') || 'recap';
+    const previousLabel = button.textContent;
+    button.setAttribute('aria-busy', 'true');
+    button.textContent = button.textContent + '…';
+    try {
+        const clone = svg.cloneNode(true);
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        const markup = new XMLSerializer().serializeToString(clone);
+        const svgBlob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(svgBlob);
+        const img = new Image();
+        img.onload = function () {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = 1200;
+                canvas.height = 1500;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, 1200, 1500);
+                canvas.toBlob(function (blob) {
+                    URL.revokeObjectURL(url);
+                    button.removeAttribute('aria-busy');
+                    button.textContent = previousLabel;
+                    if (!blob) return;
+                    const pngUrl = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = pngUrl;
+                    link.download = 'omnishelf-recap-' + year + '.png';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(function () { URL.revokeObjectURL(pngUrl); }, 10000);
+                }, 'image/png');
+            } catch (err) {
+                URL.revokeObjectURL(url);
+                button.removeAttribute('aria-busy');
+                button.textContent = previousLabel;
+            }
+        };
+        img.onerror = function () {
+            URL.revokeObjectURL(url);
+            button.removeAttribute('aria-busy');
+            button.textContent = previousLabel;
+        };
+        img.src = url;
+    } catch (err) {
+        button.removeAttribute('aria-busy');
+        button.textContent = previousLabel;
+    }
+});

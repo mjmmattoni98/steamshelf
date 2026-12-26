@@ -3,6 +3,10 @@ package dev.steamshelf.server
 import dev.steamshelf.media.Artwork
 import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.server.routes.apiRoutes
+import dev.steamshelf.server.routes.featureApiRoutes
+import dev.steamshelf.server.routes.agentSessionRoutes
+import dev.steamshelf.server.routes.personalFeatureRoutes
+import dev.steamshelf.server.routes.personalExtraRoutes
 import dev.steamshelf.server.routes.mediaRoutes
 import dev.steamshelf.server.routes.gameRoutes
 import dev.steamshelf.server.routes.journalRoutes
@@ -51,11 +55,25 @@ import java.util.Properties
 import java.util.zip.CRC32
 
 object BuildInfo {
-    val version: String by lazy {
-        val props = Properties()
-        BuildInfo::class.java.classLoader.getResourceAsStream("steamshelf-build.properties")?.use(props::load)
-        props.getProperty("version") ?: "dev"
+    private val props: Properties by lazy {
+        Properties().also { p ->
+            BuildInfo::class.java.classLoader.getResourceAsStream("steamshelf-build.properties")?.use(p::load)
+        }
     }
+
+    val version: String by lazy { props.getProperty("version") ?: "dev" }
+
+    /** Exact source commit baked at build time (full SHA in CI, "unknown" only for ad-hoc local builds). */
+    val commit: String by lazy {
+        props.getProperty("commit")?.takeIf { it.isNotBlank() && it != "unknown" }
+            ?: System.getenv("STEAMSHELF_GIT_COMMIT")?.takeIf { it.isNotBlank() }
+            ?: "unknown"
+    }
+
+    val shortCommit: String get() = if (commit == "unknown") commit else commit.take(12)
+
+    val imageTag: String get() = System.getenv("STEAMSHELF_IMAGE_TAG")?.takeIf { it.isNotBlank() } ?: "latest"
+    val imageRef: String get() = System.getenv("STEAMSHELF_IMAGE_REF").orEmpty()
 
     /** Changes whenever the CSS or JS does, so browsers can cache them for a year (`?v=` in their URLs). */
     val assetVersion: String by lazy {
@@ -146,12 +164,19 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
 
         authenticate(SETUP_AUTH) { setupRoutes(container, chrome) }
 
+        authenticate(AGENT_AUTH) {
+            agentSessionRoutes(container)
+        }
+
         authenticate(API_AUTH) {
+            get("/api/v1/meta") { call.respondServerBuildInfo() }
             get("/api/v1/artwork/{reference}") { call.artwork(container) }
             apiRoutes(container)
         }
 
         authenticate(OWNER_AUTH) {
+            personalFeatureRoutes(container, chrome)
+            personalExtraRoutes(container, chrome)
             get("/artwork/{reference}") { call.artwork(container) }
             mediaRoutes(container, chrome)
             shelfRoutes(container, chrome)
@@ -166,10 +191,25 @@ fun Application.steamShelf(container: ServerContainer, sessionKey: ByteArray) {
     }
 }
 
+private suspend fun ApplicationCall.respondServerBuildInfo() {
+    val json = kotlinx.serialization.json.Json.encodeToString(
+        ServerBuildInfo.serializer(),
+        ServerBuildInfo(
+            version = BuildInfo.version,
+            commit = BuildInfo.commit,
+            imageTag = BuildInfo.imageTag,
+            imageRef = BuildInfo.imageRef,
+            assetVersion = BuildInfo.assetVersion,
+        ),
+    )
+    respondText(json, ContentType.Application.Json)
+}
+
 private suspend fun ApplicationCall.artwork(container: ServerContainer) {
-    val url = Artwork.parse(parameters["reference"].orEmpty()) ?: return respond(HttpStatusCode.BadRequest)
+    val reference = parameters["reference"].orEmpty()
+    val url = Artwork.decodeReference(reference) ?: return respond(HttpStatusCode.BadRequest)
     container.repository.awaitLoaded()
-    var file = container.artwork.get(url)
+    var file = container.artwork.getByReference(reference)
     if (file == null) {
         response.header("Cache-Control", "no-store")
         return respond(HttpStatusCode.BadGateway)
@@ -180,14 +220,14 @@ private suspend fun ApplicationCall.artwork(container: ServerContainer) {
         respondFile(file)
     } catch (_: java.io.FileNotFoundException) {
         // Guard against a narrow TOCTOU window if trim() evicted a transient file just before respondFile.
-        file = container.artwork.get(url)
+        file = container.artwork.getByReference(reference)
         if (file == null) {
             response.header("Cache-Control", "no-store")
             return respond(HttpStatusCode.BadGateway)
         }
         respondFile(file)
     } catch (_: java.nio.file.NoSuchFileException) {
-        file = container.artwork.get(url)
+        file = container.artwork.getByReference(reference)
         if (file == null) {
             response.header("Cache-Control", "no-store")
             return respond(HttpStatusCode.BadGateway)
@@ -223,12 +263,28 @@ fun ApplicationCall.uiLocale(): MediaLocale {
 /** The top bar shows the account and sync status only to the signed-in owner. */
 private suspend fun ApplicationCall.pageChrome(container: ServerContainer): PageChrome {
     val owner = principal<Owner>()
+    val validPrompts = if (owner == null) emptyList() else buildList {
+        val shelf = container.repository.shelf.value
+        for ((key, title) in container.activeFinishPrompts()) {
+            val keep = if (key.startsWith("owned-")) {
+                val appId = key.removePrefix("owned-").toIntOrNull()
+                val item = appId?.let { container.repository.item(it) }
+                item != null && item.status != dev.steamshelf.model.PlayStatus.HIDDEN
+            } else {
+                shelf.entries[key]?.stage == dev.steamshelf.media.Stage.DONE
+            }
+            if (keep) add(key to title) else container.dismissFinishPrompt(key)
+        }
+    }
     return PageChrome(
         account = owner?.let { container.settings.account.first() ?: it.account },
         sync = if (owner != null) container.repository.sync.value else null,
         assetVersion = BuildInfo.assetVersion,
         locale = uiLocale(),
         persistenceWarning = if (owner != null) container.repository.persistenceWarning.value else null,
+        libraryStale = owner != null && container.repository.libraryStale.value,
+        finishPromptShelf = if (owner != null) container.repository.shelf.value else null,
+        finishPrompts = validPrompts,
     )
 }
 

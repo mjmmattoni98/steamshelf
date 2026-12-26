@@ -51,6 +51,9 @@ data class PageChrome(
     val assetVersion: String,
     val locale: MediaLocale = MediaLocale.EN,
     val persistenceWarning: String? = null,
+    val libraryStale: Boolean = false,
+    val finishPromptShelf: dev.steamshelf.media.Shelf? = null,
+    val finishPrompts: List<Pair<String, String>> = emptyList(),
 )
 
 /** A whole page; [title] goes before " · OmniShelf" in the browser tab. */

@@ -19,6 +19,14 @@ data class OwnedGame(
     val playtimeKnown: Boolean = true,
     /** A Steam game lent by another member of the user's Steam Family rather than owned. */
     val familyShared: Boolean = false,
+    /** Offline minutes Steam hasn't synced yet, in minutes; already included in [playtimeForever] when returned together. */
+    val playtimeDisconnected: Int = 0,
+    /** Stable canonical identity independent of Steam or a legacy synthetic negative appId. */
+    val gameUuid: String = "",
+    /** Provider IDs other than the local migration handle, for example `igdb` or `gog`. */
+    val externalIds: Map<String, String> = emptyMap(),
+    val platforms: List<String> = emptyList(),
+    val addedAt: Long? = null,
 )
 
 /** Hours and minutes the user can enter for an imported (non-Steam) game. */
@@ -88,6 +96,10 @@ data class StoreInfo(
     val steamAppId: Int? = null,
     /** True when the user picked or rejected this Steam match by hand; never overwritten automatically. */
     val manual: Boolean = false,
+    /** True when metadata came from IGDB/Wikidata for a non-Steam title rather than the Steam store. */
+    val fromNonSteamCatalog: Boolean = false,
+    /** Catalog identifiers such as IGDB or Wikidata QID for non-Steam metadata. */
+    val externalIds: Map<String, String> = emptyMap(),
 )
 
 enum class DeckCompat(val code: Int) {

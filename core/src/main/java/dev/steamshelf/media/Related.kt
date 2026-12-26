@@ -35,8 +35,8 @@ fun Related.heading(locale: MediaLocale): String {
     }
 }
 
-/** Works added by hand and games Steam doesn't know have nothing to be matched by. */
-val Work.canHaveRelated: Boolean get() = !key.startsWith("manual-") && (kind != Kind.GAME || steamId != null)
+/** Non-game works added by hand have no catalog id; games always try IGDB/Wikidata (and Steam overlay when linked). */
+val Work.canHaveRelated: Boolean get() = kind == Kind.GAME || !key.startsWith("manual-")
 
 private const val MAX_SAGA = 40
 private const val MAX_OTHERS = 12
@@ -77,6 +77,7 @@ internal suspend fun Sources.related(work: Work, preferred: String): Results {
     val found = when {
         work.kind == Kind.BOOK -> relatedBooks(work, language)
         work.kind == Kind.ANIME -> relatedAnime(work)
+        work.kind == Kind.GAME && work.steamId == null -> nonSteamRelated(work, language)
         work.kind == Kind.GAME -> relatedGames(work, language)
         work.key.startsWith("tmdb") && config.tmdb.isBlank() -> Results()
         work.key.startsWith("tmdbmovie-") -> relatedTmdbFilms(work, language)
@@ -106,6 +107,8 @@ internal suspend fun Sources.closestSaga(work: Work, language: String): Related?
     val saga = when {
         work.kind == Kind.ANIME -> animeSaga(work)
         work.kind == Kind.BOOK -> sagasOf(work).take(2).firstNotNullOfOrNull { bookSaga(it, emptyList(), language, work.key) }
+        work.kind == Kind.GAME && work.steamId == null -> nonSteamRelated(work, language).related
+            .firstOrNull { it.relation == Relation.SAGA }
         work.kind == Kind.GAME -> sagasOf(work).take(2).firstNotNullOfOrNull { gameSaga(it, language) }
         work.key.startsWith("tmdb") && config.tmdb.isBlank() -> null
         work.key.startsWith("tmdbmovie-") -> tmdbGet("movie/${work.key.substringAfter('-')}").obj("belongs_to_collection").num("id")

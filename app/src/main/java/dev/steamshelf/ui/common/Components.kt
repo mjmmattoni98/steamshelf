@@ -74,7 +74,7 @@ fun ArtworkImage(
     val app = LocalContext.current.applicationContext as? SteamShelfApp
     val failed by rememberUpdatedState(onError)
     key(url) {
-        val source = remember { url.toHttpUrlOrNull()?.takeIf(Artwork::accepts) }
+        val source = remember(url) { url.toHttpUrlOrNull()?.takeIf(Artwork::isAllowedUrl) }
         var model by remember { mutableStateOf<Any?>(if (source == null || app == null) url else null) }
         if (source != null && app != null) LaunchedEffect(app) {
             val file = app.container.artwork.get(source)

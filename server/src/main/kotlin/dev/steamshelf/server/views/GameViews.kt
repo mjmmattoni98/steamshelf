@@ -59,6 +59,7 @@ import kotlinx.html.h1
 import kotlinx.html.h2
 import kotlinx.html.header
 import kotlinx.html.id
+import kotlinx.html.img
 import kotlinx.html.input
 import kotlinx.html.label
 import kotlinx.html.li
@@ -89,13 +90,15 @@ fun HTML.gamePage(
     revision: Long = 0,
     /** Review filters or an AI summary to show, as a query string. */
     reviewQuery: String = "",
+    personalExtras: GamePersonalModel? = null,
 ) {
     shelfPage(item.name, chrome, ShelfNav.LIBRARY, "page-game") { t ->
         gameHero(item, tagNames, t)
         div("s-wrap") {
             gameContent(item, tagNames, lists, knownAppIds, loading, now, preserveRating, libraryPrefs, embedded = true)
             gameJournal(item.appId, item.name, log, item.beaten, revision, t)
-            if (item.steamAppId != null) relatedPlaceholder(ShelfItem.ownedKey(item.appId), item.asEntry(tagNames).work, t)
+            if (personalExtras != null) gamePersonalExtras(personalExtras, t)
+            relatedPlaceholder(ShelfItem.ownedKey(item.appId), item.asEntry(tagNames).work, t)
             section("s-section") {
                 attributes["aria-label"] = t("Opiniones", "Reviews")
                 div {
@@ -265,6 +268,9 @@ private fun FlowContent.gameHeader(item: GameItem) {
             }
         }
         steamImage(item.headerUrls, "header-art", alt = item.name, lazy = false, fetchPriority = "high")
+        item.logoUrl?.let { logo ->
+            img(src = artworkUrl(logo), alt = "", classes = "game-logo") { attributes["loading"] = "eager" }
+        }
         div("game-title") {
             h1 { +item.name }
             if (item.customTitle != null) {

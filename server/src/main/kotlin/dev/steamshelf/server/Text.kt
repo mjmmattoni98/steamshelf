@@ -31,110 +31,112 @@ import kotlin.math.roundToInt
 
 // The web app's text, in English like the app's res/values/strings.xml (the model stays free of UI text).
 
+// Shared label strings come from i18n/shared_strings.json, which also generates Android strings.xml.
+
 val SyncPhase.label: String
     get() = when (this) {
-        SyncPhase.LIBRARY -> "Loading your library"
-        SyncPhase.STORE -> "Fetching store details"
-        SyncPhase.PROTONDB -> "Fetching ProtonDB ratings"
-        SyncPhase.HLTB -> "Fetching HowLongToBeat times"
+        SyncPhase.LIBRARY -> dev.steamshelf.i18n.SharedStrings.en("sync_phase_library")
+        SyncPhase.STORE -> dev.steamshelf.i18n.SharedStrings.en("sync_phase_store")
+        SyncPhase.PROTONDB -> dev.steamshelf.i18n.SharedStrings.en("sync_phase_protondb")
+        SyncPhase.HLTB -> dev.steamshelf.i18n.SharedStrings.en("sync_phase_hltb")
     }
 
 val PlayStatus.label: String
     get() = when (this) {
-        PlayStatus.PLAYING -> "Playing"
-        PlayStatus.FINISHED -> "Finished"
-        PlayStatus.DROPPED -> "Dropped"
-        PlayStatus.HIDDEN -> "Hidden"
+        PlayStatus.PLAYING -> dev.steamshelf.i18n.SharedStrings.en("status_playing")
+        PlayStatus.FINISHED -> dev.steamshelf.i18n.SharedStrings.en("status_finished")
+        PlayStatus.DROPPED -> dev.steamshelf.i18n.SharedStrings.en("status_dropped")
+        PlayStatus.HIDDEN -> dev.steamshelf.i18n.SharedStrings.en("status_hidden")
     }
 
 val DeckCompat.label: String
     get() = when (this) {
-        DeckCompat.UNKNOWN -> "Unknown"
-        DeckCompat.UNSUPPORTED -> "Unsupported"
-        DeckCompat.PLAYABLE -> "Playable"
-        DeckCompat.VERIFIED -> "Verified"
+        DeckCompat.UNKNOWN -> dev.steamshelf.i18n.SharedStrings.en("deck_unknown")
+        DeckCompat.UNSUPPORTED -> dev.steamshelf.i18n.SharedStrings.en("deck_unsupported")
+        DeckCompat.PLAYABLE -> dev.steamshelf.i18n.SharedStrings.en("deck_playable")
+        DeckCompat.VERIFIED -> dev.steamshelf.i18n.SharedStrings.en("deck_verified")
     }
 
 val ProtonTier.label: String
     get() = when (this) {
-        ProtonTier.PLATINUM -> "Platinum"
-        ProtonTier.GOLD -> "Gold"
-        ProtonTier.SILVER -> "Silver"
-        ProtonTier.BRONZE -> "Bronze"
-        ProtonTier.BORKED -> "Borked"
-        ProtonTier.PENDING -> "Pending"
+        ProtonTier.PLATINUM -> dev.steamshelf.i18n.SharedStrings.en("tier_platinum")
+        ProtonTier.GOLD -> dev.steamshelf.i18n.SharedStrings.en("tier_gold")
+        ProtonTier.SILVER -> dev.steamshelf.i18n.SharedStrings.en("tier_silver")
+        ProtonTier.BRONZE -> dev.steamshelf.i18n.SharedStrings.en("tier_bronze")
+        ProtonTier.BORKED -> dev.steamshelf.i18n.SharedStrings.en("tier_borked")
+        ProtonTier.PENDING -> dev.steamshelf.i18n.SharedStrings.en("tier_pending")
     }
 
 val PlayStateFilter.label: String
     get() = when (this) {
-        PlayStateFilter.UNPLAYED -> "Never played"
-        PlayStateFilter.TRIED -> "Played < 2 h"
-        PlayStateFilter.IN_PROGRESS -> "Started, not beaten"
-        PlayStateFilter.PLAYING -> "Playing"
-        PlayStateFilter.BEATEN -> "Past main story"
-        PlayStateFilter.FINISHED -> "Finished"
-        PlayStateFilter.RECENT -> "Played last 2 weeks"
-        PlayStateFilter.DROPPED -> "Dropped"
+        PlayStateFilter.UNPLAYED -> dev.steamshelf.i18n.SharedStrings.en("play_state_unplayed")
+        PlayStateFilter.TRIED -> dev.steamshelf.i18n.SharedStrings.en("play_state_tried")
+        PlayStateFilter.IN_PROGRESS -> dev.steamshelf.i18n.SharedStrings.en("play_state_in_progress")
+        PlayStateFilter.PLAYING -> dev.steamshelf.i18n.SharedStrings.en("status_playing")
+        PlayStateFilter.BEATEN -> dev.steamshelf.i18n.SharedStrings.en("play_state_beaten")
+        PlayStateFilter.FINISHED -> dev.steamshelf.i18n.SharedStrings.en("status_finished")
+        PlayStateFilter.RECENT -> dev.steamshelf.i18n.SharedStrings.en("play_state_recent")
+        PlayStateFilter.DROPPED -> dev.steamshelf.i18n.SharedStrings.en("status_dropped")
     }
 
 val ProtonFilter.label: String
     get() = when (this) {
-        ProtonFilter.NATIVE -> "Native Linux"
-        ProtonFilter.PLATINUM -> "Platinum"
-        ProtonFilter.GOLD -> "Gold"
-        ProtonFilter.SILVER -> "Silver"
-        ProtonFilter.BRONZE -> "Bronze"
-        ProtonFilter.BORKED -> "Borked"
-        ProtonFilter.NO_REPORTS -> "No reports"
+        ProtonFilter.NATIVE -> dev.steamshelf.i18n.SharedStrings.en("proton_filter_native")
+        ProtonFilter.PLATINUM -> dev.steamshelf.i18n.SharedStrings.en("tier_platinum")
+        ProtonFilter.GOLD -> dev.steamshelf.i18n.SharedStrings.en("tier_gold")
+        ProtonFilter.SILVER -> dev.steamshelf.i18n.SharedStrings.en("tier_silver")
+        ProtonFilter.BRONZE -> dev.steamshelf.i18n.SharedStrings.en("tier_bronze")
+        ProtonFilter.BORKED -> dev.steamshelf.i18n.SharedStrings.en("tier_borked")
+        ProtonFilter.NO_REPORTS -> dev.steamshelf.i18n.SharedStrings.en("proton_filter_no_reports")
     }
 
 val DeckFilter.label: String get() = compat.label
 
 val LengthFilter.label: String
     get() = when (this) {
-        LengthFilter.SHORT -> "Under 5 h"
-        LengthFilter.MEDIUM -> "5–15 h"
-        LengthFilter.LONG -> "15–40 h"
-        LengthFilter.VERY_LONG -> "40 h +"
-        LengthFilter.UNKNOWN -> "No HLTB data"
+        LengthFilter.SHORT -> dev.steamshelf.i18n.SharedStrings.en("length_short")
+        LengthFilter.MEDIUM -> dev.steamshelf.i18n.SharedStrings.en("length_medium")
+        LengthFilter.LONG -> dev.steamshelf.i18n.SharedStrings.en("length_long")
+        LengthFilter.VERY_LONG -> dev.steamshelf.i18n.SharedStrings.en("length_very_long")
+        LengthFilter.UNKNOWN -> dev.steamshelf.i18n.SharedStrings.en("length_unknown")
     }
 
 val PlayerModeFilter.label: String
     get() = when (this) {
-        PlayerModeFilter.SINGLE -> "Single-player"
-        PlayerModeFilter.COOP -> "Co-op"
-        PlayerModeFilter.MULTIPLAYER -> "Multiplayer"
-        PlayerModeFilter.SPLIT_SCREEN -> "Local / split screen"
+        PlayerModeFilter.SINGLE -> dev.steamshelf.i18n.SharedStrings.en("players_single")
+        PlayerModeFilter.COOP -> dev.steamshelf.i18n.SharedStrings.en("players_coop")
+        PlayerModeFilter.MULTIPLAYER -> dev.steamshelf.i18n.SharedStrings.en("players_multiplayer")
+        PlayerModeFilter.SPLIT_SCREEN -> dev.steamshelf.i18n.SharedStrings.en("players_split_screen")
     }
 
 val SortField.label: String
     get() = when (this) {
-        SortField.NAME -> "Name"
-        SortField.PLAYTIME -> "Playtime"
-        SortField.LAST_PLAYED -> "Last played"
-        SortField.TIME_TO_BEAT -> "Time to beat"
-        SortField.TIME_LEFT -> "Time left to beat"
-        SortField.PROTONDB -> "ProtonDB rating"
-        SortField.REVIEWS -> "Steam reviews"
-        SortField.USER_RATING -> "Your rating"
-        SortField.RELEASE -> "Release date"
+        SortField.NAME -> dev.steamshelf.i18n.SharedStrings.en("sort_name")
+        SortField.PLAYTIME -> dev.steamshelf.i18n.SharedStrings.en("sort_playtime")
+        SortField.LAST_PLAYED -> dev.steamshelf.i18n.SharedStrings.en("sort_last_played")
+        SortField.TIME_TO_BEAT -> dev.steamshelf.i18n.SharedStrings.en("sort_time_to_beat")
+        SortField.TIME_LEFT -> dev.steamshelf.i18n.SharedStrings.en("sort_time_left")
+        SortField.PROTONDB -> dev.steamshelf.i18n.SharedStrings.en("sort_protondb")
+        SortField.REVIEWS -> dev.steamshelf.i18n.SharedStrings.en("sort_reviews")
+        SortField.USER_RATING -> dev.steamshelf.i18n.SharedStrings.en("sort_user_rating")
+        SortField.RELEASE -> dev.steamshelf.i18n.SharedStrings.en("sort_release")
     }
 
 val UserRatingFilter.label: String
     get() = when (this) {
-        UserRatingFilter.RATED -> "Rated"
-        UserRatingFilter.UNRATED -> "Unrated"
-        UserRatingFilter.AT_LEAST_6 -> "6+"
-        UserRatingFilter.AT_LEAST_7 -> "7+"
-        UserRatingFilter.AT_LEAST_8 -> "8+"
-        UserRatingFilter.AT_LEAST_9 -> "9+"
+        UserRatingFilter.RATED -> dev.steamshelf.i18n.SharedStrings.en("filter_rating_rated")
+        UserRatingFilter.UNRATED -> dev.steamshelf.i18n.SharedStrings.en("filter_rating_unrated")
+        UserRatingFilter.AT_LEAST_6 -> dev.steamshelf.i18n.SharedStrings.en("filter_rating_6")
+        UserRatingFilter.AT_LEAST_7 -> dev.steamshelf.i18n.SharedStrings.en("filter_rating_7")
+        UserRatingFilter.AT_LEAST_8 -> dev.steamshelf.i18n.SharedStrings.en("filter_rating_8")
+        UserRatingFilter.AT_LEAST_9 -> dev.steamshelf.i18n.SharedStrings.en("filter_rating_9")
     }
 
 val RecommendationMode.label: String
     get() = when (this) {
-        RecommendationMode.BACKLOG -> "For you"
-        RecommendationMode.UNPLAYED -> "Never played"
-        RecommendationMode.IN_PROGRESS -> "Continue playing"
+        RecommendationMode.BACKLOG -> dev.steamshelf.i18n.SharedStrings.en("rec_mode_backlog")
+        RecommendationMode.UNPLAYED -> dev.steamshelf.i18n.SharedStrings.en("rec_mode_unplayed")
+        RecommendationMode.IN_PROGRESS -> dev.steamshelf.i18n.SharedStrings.en("rec_mode_in_progress")
     }
 
 fun RecommendationReason.format(): String = when (this) {

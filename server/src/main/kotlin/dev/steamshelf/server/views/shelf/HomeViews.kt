@@ -11,6 +11,7 @@ import dev.steamshelf.server.library.ShelfParams
 import dev.steamshelf.server.library.ShelfView
 import dev.steamshelf.server.library.key
 import dev.steamshelf.server.views.PageChrome
+import dev.steamshelf.server.views.homePersonalBanners
 import dev.steamshelf.server.views.icon
 import dev.steamshelf.server.views.noTextCorrection
 import dev.steamshelf.server.views.renderFragment
@@ -68,11 +69,14 @@ data class HomeModel(
     val revision: Long = 0,
     val upNext: List<UpNext> = emptyList(),
     val upcoming: List<Upcoming> = emptyList(),
+    val conflicts: List<dev.steamshelf.media.FieldConflict> = emptyList(),
+    val activeSessions: List<dev.steamshelf.media.ActiveSession> = emptyList(),
 )
 
 fun HTML.homePage(model: HomeModel, chrome: PageChrome) {
     shelfPage(null, chrome, ShelfNav.HOME, "page-home") { t ->
         div("s-wrap") {
+            homePersonalBanners(model.conflicts, model.activeSessions, if (model.now > 0) model.now else System.currentTimeMillis(), t)
             form(action = ShelfPaths.HOME, method = FormMethod.get) {
                 id = "tonight"
                 attributes["hx-get"] = ShelfPaths.HOME

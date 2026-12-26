@@ -136,6 +136,9 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
             return@post call.respondHtmlFragment("")
         }
         val updated = container.shelf.item(key) ?: item
+        if (action == LogAction.FINISH || (updated.stage == Stage.DONE && item.stage != Stage.DONE)) {
+            container.setFinishPrompt(key, updated.title)
+        }
         val undo = container.undo.remember(Change(Operation.UNDO, key, shelf.entries[key], game = shelf.gameLogs[key], status = item.game?.status,
             revision = repository.shelf.value.entryRevisions[key] ?: repository.shelf.value.revision))
         if (!call.isHtmx()) return@post call.respondRedirect(call.backTo(ShelfPaths.title(key)))
@@ -242,8 +245,19 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
         ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, name).toString())
 
     get("/settings/backup") {
-        call.attach("omnishelf-${LocalDate.now()}.json")
-        call.respondText(container.json.encodeToString(Backup.serializer(), repository.backup()), ContentType.Application.Json)
+        if (call.request.queryParameters["includeImages"] in setOf("1", "true")) {
+            val bytes = dev.steamshelf.data.BackupBundle.pack(
+                repository.backup(), container.json, container.imageBlobs, container.artwork,
+                container.artworkOverrides.overrides.value.values,
+            )
+            call.attach("omnishelf-${LocalDate.now()}.zip")
+            call.response.header(HttpHeaders.ContentType, "application/zip")
+            call.response.header("X-Content-Type-Options", "nosniff")
+            call.respond(bytes)
+        } else {
+            call.attach("omnishelf-${LocalDate.now()}.json")
+            call.respondText(container.json.encodeToString(Backup.serializer(), repository.backup()), ContentType.Application.Json)
+        }
     }
 
     get("/settings/library.csv") {
@@ -255,13 +269,13 @@ fun Route.journalRoutes(container: ServerContainer, chrome: suspend ApplicationC
 
     post("/settings/restore") {
         val t = Tx(call.chrome().locale)
-        val (file, fields) = call.receiveUpload(MAX_BACKUP_BYTES) ?: return@post call.invalid(t("El archivo es demasiado grande.", "The file is too large."), "/settings#data")
-        val backup = runCatching { container.json.decodeFromString(Backup.serializer(), file.decodeToString()) }.getOrNull()?.takeIf { it.app == "OmniShelf" }
-            ?: return@post call.invalid(t("Ese archivo no es una copia de OmniShelf.", "That file isn't an OmniShelf backup."), "/settings#data")
+        val (file, fields) = call.receiveUpload(dev.steamshelf.data.BackupBundle.MAX_ARCHIVE_BYTES) ?: return@post call.invalid(t("El archivo es demasiado grande.", "The file is too large."), "/settings#data")
         val done = try {
-            repository.restore(backup, replace = fields["mode"] == "replace")
+            restoreBackupBytes(container, file, fields["mode"] == "replace")
         } catch (e: IllegalArgumentException) {
             return@post call.invalid(e.message, "/settings#data")
+        } catch (e: ImageQuotaExceededException) {
+            return@post call.invalid(t("No hay espacio suficiente para las imágenes del paquete.", "Not enough storage quota for the package images."), "/settings#data")
         }
         if (!done) return@post call.invalid(t("Espera a que termine la primera sincronización con Steam y vuelve a intentarlo.",
             "Wait for the first Steam sync to finish, then try again."), "/settings#data")

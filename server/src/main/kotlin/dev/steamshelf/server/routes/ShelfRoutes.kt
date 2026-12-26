@@ -93,7 +93,7 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val now = container.clock()
         val plans = withContext(Dispatchers.Default) { TonightPlanner.plan(index, tonight.time, tonight.what, tonight.where, now) }
         val shelf = container.repository.shelf.value
-        if (!full) return HomeModel(index, tonight, plans, emptyList(), emptyList(), ask, emptyList(), Results(), now = now, revision = shelf.revision)
+        if (!full) return HomeModel(index, tonight, plans, emptyList(), emptyList(), ask, emptyList(), Results(), now = now, revision = shelf.revision, conflicts = shelf.conflicts, activeSessions = shelf.activeSessions)
         val locale = chrome().locale
         val t = Tx(locale)
         val view = container.media.page(Browse(section = Section.HOME, query = ask), locale = locale)
@@ -102,7 +102,7 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val mediaPicks = view.groups.lastOrNull()?.picks.orEmpty()
             .mapNotNull { pick -> index[pick.work.key]?.let { ForYou(it, pick.reason.ifBlank { t.progressLine(it) }) } }
         val continuing = index.items.filter { it.stage == Stage.ACTIVE && !it.hidden }.sortedByDescending { it.lastActivity }.take(12)
-        if (ask.isNotBlank()) return HomeModel(index, tonight, plans, continuing, emptyList(), ask, mediaPicks.take(16), results, now, shelf.revision)
+        if (ask.isNotBlank()) return HomeModel(index, tonight, plans, continuing, emptyList(), ask, mediaPicks.take(16), results, now, shelf.revision, conflicts = shelf.conflicts, activeSessions = shelf.activeSessions)
         val games = withContext(Dispatchers.Default) {
             GameRecommender.recommend(
                 container.repository.currentItems(), container.repository.tagNames.value, container.repository.lists.value,
@@ -112,7 +112,7 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val media = mediaPicks.filterNot { it.item.isGame }.take(8)
         val mixed = (0 until maxOf(games.size, media.size)).flatMap { i -> listOfNotNull(media.getOrNull(i), games.getOrNull(i)) }
         return HomeModel(index, tonight, plans, continuing, mixed.distinctBy { it.item.key }.take(16), ask, emptyList(), results,
-            now, shelf.revision, shelf.upNext, index.upcoming(now))
+            now, shelf.revision, shelf.upNext, index.upcoming(now), shelf.conflicts, shelf.activeSessions)
     }
 
     get(ShelfPaths.HOME) {
@@ -225,7 +225,12 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
                 )
             }
         }
-        call.respondHtmlPage { shelfTitlePage(view, layout, container.clock(), filters = filters, showAllReviews = showAll) }
+        call.respondHtmlPage {
+            shelfTitlePage(
+                view, layout, container.clock(), filters = filters, showAllReviews = showAll,
+                translation = container.translationViewData(call.request.queryParameters["translation"]),
+            )
+        }
     }
 
     get("/titles/{key}/related") {
@@ -267,7 +272,8 @@ fun Route.shelfRoutes(container: ServerContainer, chrome: suspend ApplicationCal
         val year = call.request.queryParameters["year"]?.toIntOrNull()?.let { Year.of(it.coerceIn(1900, 3000)) }?.takeIf { it in diary.years }
         call.respondHtmlPage {
             statsPage(view.library.summary(), totals, view.shelf.history, layout, container.clock(), diary, year,
-                allDiary = call.request.queryParameters["all"] == "1", known = index.byKey.keys)
+                allDiary = call.request.queryParameters["all"] == "1", known = index.byKey.keys,
+                personalStats = buildStatsPersonalModel(container))
         }
     }
 

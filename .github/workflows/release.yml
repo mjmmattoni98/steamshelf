@@ -1,0 +1,117 @@
+name: Signed release (APK + agent)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag name for the GitHub Release (for example v1.10.0). Leave blank for build artifacts only.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
+
+      - name: Check release signing secrets (never fall back to the debug key)
+        env:
+          KEYSTORE_B64: ${{ secrets.STEAMSHELF_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.STEAMSHELF_KEYSTORE_PASSWORD }}
+          KEY_ALIAS_VALUE: ${{ secrets.STEAMSHELF_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.STEAMSHELF_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASS" ] || [ -z "$KEY_ALIAS_VALUE" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Missing release signing secrets. Configure STEAMSHELF_RELEASE_KEYSTORE_BASE64, STEAMSHELF_KEYSTORE_PASSWORD, STEAMSHELF_KEY_ALIAS and STEAMSHELF_KEY_PASSWORD."
+            exit 1
+          fi
+          umask 077
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/steamshelf-release.jks"
+          test -s "$RUNNER_TEMP/steamshelf-release.jks"
+
+      - name: Unit tests, signed release APK and session agent
+        env:
+          STEAMSHELF_KEYSTORE: ${{ runner.temp }}/steamshelf-release.jks
+          STEAMSHELF_KEYSTORE_PASSWORD: ${{ secrets.STEAMSHELF_KEYSTORE_PASSWORD }}
+          STEAMSHELF_KEY_ALIAS: ${{ secrets.STEAMSHELF_KEY_ALIAS }}
+          STEAMSHELF_KEY_PASSWORD: ${{ secrets.STEAMSHELF_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon \
+            :core:test :server:test :session-agent:test :app:testReleaseUnitTest \
+            :app:assembleRelease :session-agent:distZip \
+            :app:writeCycloneDxSbom :server:writeCycloneDxSbom -PsbomConfiguration=runtimeClasspath
+
+      - name: Verify APK signature and prepare checksums and SBOMs
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp app/build/outputs/apk/release/app-release.apk "release-assets/omnishelf-${GITHUB_SHA::12}-android.apk"
+          cp session-agent/build/distributions/*.zip release-assets/
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          cert_info=$("$apksigner" verify --verbose --print-certs release-assets/*.apk)
+          echo "$cert_info"
+          if echo "$cert_info" | grep -qi "Android Debug"; then
+            echo "::error::Refusing to publish an APK signed with the debug key."
+            exit 1
+          fi
+          cp app/build/sbom/app-sbom.cdx.json release-assets/omnishelf-android-sbom.cdx.json
+          cp server/build/sbom/server-sbom.cdx.json release-assets/omnishelf-server-sbom.cdx.json
+          (cd release-assets && sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+
+      - name: Attest release artifact provenance
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-checksums: release-assets/SHA256SUMS.txt
+
+      - name: Copy provenance bundle into assets
+        run: cp "${{ steps.provenance.outputs.bundle-path }}" release-assets/provenance-bundle.jsonl
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-release-artifacts
+          path: release-assets/
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "No release tag given; keeping signed files as workflow artifacts."
+            exit 0
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* --generate-notes --title "OmniShelf $RELEASE_TAG"
+          fi

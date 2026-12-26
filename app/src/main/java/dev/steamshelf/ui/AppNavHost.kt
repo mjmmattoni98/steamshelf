@@ -4,6 +4,9 @@ import dev.steamshelf.ui.settings.HistoryImportViewModel
 import dev.steamshelf.ui.settings.HistoryImportScreen
 import dev.steamshelf.ui.settings.DataViewModel
 import dev.steamshelf.ui.settings.DataSections
+import dev.steamshelf.ui.personal.RecapScreen
+import dev.steamshelf.ui.personal.StatsPersonalCard
+import dev.steamshelf.ui.personal.personalHomeItems
 import dev.steamshelf.ui.shelf.pendingSection
 import dev.steamshelf.ui.shelf.homeSections
 import dev.steamshelf.ui.shelf.HomeViewModel
@@ -13,7 +16,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarDuration
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +46,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +103,7 @@ import kotlin.reflect.KClass
 @Serializable data class GameRoute(val appId: Int)
 @Serializable object RecommendationsRoute
 @Serializable object StatsRoute
+@Serializable object RecapRoute
 @Serializable object SettingsRoute
 @Serializable object IntegrationRoute
 @Serializable object ImportRoute
@@ -254,6 +261,7 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     },
                     header = {
                         pendingSection(pending, homeVm::sendPending, homeVm::resolve)
+                        personalHomeItems(homeVm, onOpenTitle = nav::openTitle)
                         tonightSection(
                             tonight = tonight,
                             state = tonightState,
@@ -311,15 +319,18 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     showBack = true,
                     showSectionTabs = false,
                     stats = { view ->
-                        StatsDashboard(
-                            view = view,
-                            index = index,
-                            locale = deviceMediaLocale(),
-                            onOpenTitle = { nav.openTitle(view.openKey(it)) },
-                            onOpenKey = nav::openTitle,
-                            onOpenKind = { kind -> openLibrary { show(ShelfFilter(kinds = setOf(kind))) } },
-                            onOpenTheme = { vm.show(Browse(Section.SEARCH, it, topic = true)) },
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            StatsPersonalCard(onOpenRecap = { nav.navigate(RecapRoute) })
+                            StatsDashboard(
+                                view = view,
+                                index = index,
+                                locale = deviceMediaLocale(),
+                                onOpenTitle = { nav.openTitle(view.openKey(it)) },
+                                onOpenKey = nav::openTitle,
+                                onOpenKind = { kind -> openLibrary { show(ShelfFilter(kinds = setOf(kind))) } },
+                                onOpenTheme = { vm.show(Browse(Section.SEARCH, it, topic = true)) },
+                            )
+                        }
                     },
                 )
             }
@@ -351,6 +362,7 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     onOpinions = { nav.navigate(MediaRoute(ShelfItem.ownedKey(appId))) },
                     onBack = { nav.popBackStack() },
                     onOpenTag = { tagId -> openLibrary { showTag(tagId) } },
+                    onOpenRelated = { key -> nav.openTitle(key) },
                 )
             }
             composable<RecommendationsRoute> {
@@ -377,11 +389,14 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     onLibrary = { openLibrary { show(ShelfFilter()) } },
                 )
             }
+            composable<RecapRoute> {
+                RecapScreen(container = container, onBack = { nav.popBackStack() })
+            }
             composable<SettingsRoute> {
                 SettingsScreen(
                     data = { DataSections(viewModel { DataViewModel(container) }, onImport = { nav.navigate(ImportRoute) }) },
                     onIntegrations = { nav.navigate(IntegrationRoute) },
-                    viewModel = viewModel { SettingsViewModel(container.settings, container.repository, container.steamApi) },
+                    viewModel = viewModel { SettingsViewModel(container.settings, container.repository, container.steamApi, container.serverApi) },
                     onBack = { nav.popBackStack() },
                 )
             }

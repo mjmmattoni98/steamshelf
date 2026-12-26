@@ -598,6 +598,10 @@ img.missing { visibility: hidden; }
   box-shadow: var(--shadow);
   border: 1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent);
 }
+.game-logo {
+  display: block; max-height: 72px; max-width: min(420px, 80%);
+  object-fit: contain; margin: -8px 0 4px;
+}
 .game-title { display: flex; flex-direction: column; gap: 8px; }
 .byline { color: var(--text-muted); }
 

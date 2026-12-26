@@ -242,9 +242,18 @@ class Sources(
     private val catalog: CatalogCache? = null,
     internal val storeCountry: () -> String = { "US" },
     internal val storeLanguage: () -> String = { "english" },
+    nonSteamCatalog: NonSteamCatalog? = null,
 ) : MediaProvider {
     private val http = client.newBuilder().cache(null).followRedirects(false)
         .callTimeout(12, TimeUnit.SECONDS).build()
+    internal val nonSteam: NonSteamCatalog = nonSteamCatalog ?: NonSteamCatalog(
+        http, clock = clock,
+        credentials = {
+            val id = config.twitchId.trim()
+            val secret = config.twitchSecret.trim()
+            if (id.isNotBlank() && secret.isNotBlank()) id to secret else null
+        },
+    )
     internal val steam = SteamApi(http, Json { ignoreUnknownKeys = true; coerceInputValues = true })
     private val opinions = Opinions(this, clock)
     private data class Cached(val expires: Long, val approxChars: Int, val result: Results)
@@ -297,6 +306,11 @@ class Sources(
 
     // Enriched results contain the displayed title, artwork and synopsis as well as opinions.
     private fun Work.cacheKey() = "$key:$steamId:$isbn:$imdb:$language:$title:$image"
+
+    /** Snapshot of the configured AI endpoint for explicit single-review translation (keys stay on server). */
+    fun aiRuntimeConfig(): AiEndpoint? =
+        if (config.aiUrl.isBlank() || config.aiModel.isBlank()) null
+        else AiEndpoint(config.aiUrl, config.aiModel, config.aiKey, config.reasoning.takeIf { it.isNotBlank() })
 
     override fun needsFetch(work: Work): Boolean {
         if (work.key.startsWith("manual-") || work.kind == Kind.GAME && work.steamId == null) return false

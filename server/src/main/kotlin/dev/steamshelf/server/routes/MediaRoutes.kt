@@ -135,7 +135,7 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
             val showAll = p["all"] == "1"
             if (view.detail != null && isOpinionFragment) {
                 call.respondHtmlFragment(renderFragment {
-                    div { opinionPanel(view, filters, locale, showAll) }
+                    div { opinionPanel(view, filters, locale, showAll, translation = c.translationViewData(p["translation"])) }
                     if (p["about"] == "1") lateDescription(requireNotNull(view.detail).work, Tx(locale))
                 })
             } else call.respondRedirect(ShelfPaths.HOME)
@@ -251,7 +251,10 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                         finished = p["finished"],
                     )
                     return@post call.respondHtmlPage(HttpStatusCode.UnprocessableEntity) {
-                        shelfTitlePage(view, layout, c.clock(), draft = draft, formError = e.message ?: "Check your input and try again.")
+                        shelfTitlePage(
+                            view, layout, c.clock(), draft = draft, formError = e.message ?: "Check your input and try again.",
+                            translation = c.translationViewData(call.request.queryParameters["translation"]),
+                        )
                     }
                 }
             }

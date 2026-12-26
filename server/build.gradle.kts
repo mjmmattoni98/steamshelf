@@ -39,22 +39,33 @@ application {
 }
 
 val versionName = providers.gradleProperty("versionName").orElse("dev")
+val gitCommit = providers.gradleProperty("gitCommit")
+    .orElse(providers.environmentVariable("GITHUB_SHA"))
+    .orElse("unknown")
 
-// Lets the server show its version on the settings page.
+// Lets the server show its exact version and commit on the settings page (and in /api/v1/meta).
 val generateBuildInfo by tasks.registering {
     val output = layout.buildDirectory.dir("generated/buildinfo")
     val version = versionName
+    val commit = gitCommit
     inputs.property("version", version)
+    inputs.property("gitCommit", commit)
     outputs.dir(output)
     doLast {
         val file = output.get().file("steamshelf-build.properties").asFile
         file.parentFile.mkdirs()
-        file.writeText("version=${version.get()}\n")
+        val safeCommit = commit.get().replace(Regex("[^A-Za-z0-9._-]"), "").take(80).ifBlank { "unknown" }
+        file.writeText("version=${version.get()}\ncommit=$safeCommit\n")
     }
 }
 
 sourceSets.main {
     resources.srcDir(generateBuildInfo)
+}
+
+sourceSets.test {
+    // Same JSON fixtures are decoded by :core and :server tests so wire formats cannot drift.
+    resources.srcDir("../core/src/test/resources/parity-fixtures")
 }
 
 dependencies {

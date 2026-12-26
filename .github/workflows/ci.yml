@@ -13,18 +13,21 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/mjmmattoni98/steamshelf-server
+  SYFT_IMAGE: ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
 
 jobs:
   # A branch in this repository is already tested when it's pushed, so its pull request only needs the jobs for forks.
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # gradle/gradle-daemon-jvm.properties asks for a JDK 17 to run the build.
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '17'
@@ -36,16 +39,23 @@ jobs:
             gradle/libs.versions.toml
             gradle/wrapper/gradle-wrapper.properties
 
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           packages: 'platform-tools platforms;android-37.0'
 
+      - name: Strings parity check
+        run: python3 tools/sync-strings.py --check
+
       - name: Tests, lint and debug APK
-        run: ./gradlew --no-daemon :core:test :server:test lintDebug assembleDebug
+        run: >-
+          ./gradlew --no-daemon
+          :core:test :server:test :session-agent:test
+          :app:testDebugUnitTest lintDebug assembleDebug
+          :session-agent:distZip :core:writeCycloneDxSbom
 
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: reports
           path: |
@@ -54,13 +64,27 @@ jobs:
             core/build/test-results/
             server/build/reports/
             server/build/test-results/
+            session-agent/build/reports/
+            session-agent/build/test-results/
           if-no-files-found: ignore
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload session agent distribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: session-agent
+          path: session-agent/build/distributions/*.zip
+
+      - name: Upload dependency SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: core-sbom
+          path: core/build/sbom/*.json
 
   # The web server's image, for the Raspberry Pi (arm64) and other Linux machines (amd64), each built natively.
   docker:
@@ -72,15 +96,17 @@ jobs:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Only for the smoke test's sample data; the image builds with its own JDK.
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '17'
@@ -95,7 +121,12 @@ jobs:
           cache-read-only: ${{ matrix.arch == 'amd64' }}
 
       - name: Build the server image
-        run: docker build --build-arg VERSION=${{ github.sha }} -t steamshelf-server .
+        run: docker build --build-arg VERSION=${{ github.sha }} --build-arg GIT_COMMIT=${{ github.sha }} -t steamshelf-server .
+
+      - name: Verify baked revision label
+        run: |
+          revision=$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' steamshelf-server)
+          test "$revision" = "${{ github.sha }}"
 
       - name: Smoke test
         run: |
@@ -123,17 +154,84 @@ jobs:
           done
           exit 1
 
+      - name: Resolve pushed digest and generate SBOM
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: image
+        run: |
+          ref="$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
+          digest=$(docker buildx imagetools inspect "$ref" | awk '/^Digest:/ {print $2; exit}')
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker run --rm "$SYFT_IMAGE" "$IMAGE@$digest" -o cyclonedx-json > "sbom-${{ matrix.arch }}.cdx.json"
+          python3 -m json.tool "sbom-${{ matrix.arch }}.cdx.json" > /dev/null
+
+      - name: Upload image SBOM
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom-${{ matrix.arch }}
+          path: sbom-${{ matrix.arch }}.cdx.json
+          if-no-files-found: error
+
+      - name: Attest per-arch build provenance
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+      - name: Sign and verify per-arch image by digest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          ref="$IMAGE@${{ steps.image.outputs.digest }}"
+          cosign sign --yes "$ref"
+          cosign verify \
+            --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$ref" > /dev/null
+
   # Once every test has passed, on both architectures: what `docker compose pull` downloads.
   publish:
     needs: [build, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
+      contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
-      - name: Publish the server image
+      - name: Publish and pin multi-arch manifest digest
+        id: index
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" \
             "$IMAGE:${{ github.sha }}-amd64" "$IMAGE:${{ github.sha }}-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGE:${{ github.sha }}" | awk '/^Digest:/ {print $2; exit}')
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "### Immutable server image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Sign and verify multi-arch image
+        run: |
+          ref="$IMAGE@${{ steps.index.outputs.digest }}"
+          cosign sign --yes "$ref"
+          cosign verify \
+            --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$ref" > /dev/null
+
+      - name: Attest multi-arch build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true

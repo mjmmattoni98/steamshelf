@@ -10,6 +10,7 @@ import dev.steamshelf.media.Work
 import dev.steamshelf.media.links
 import dev.steamshelf.server.views.PageChrome
 import dev.steamshelf.server.views.TrackingDraft
+import dev.steamshelf.server.views.titleSessionControls
 import dev.steamshelf.server.views.icon
 import dev.steamshelf.server.views.mediaAction
 import dev.steamshelf.server.views.mediaTrackingForm
@@ -53,6 +54,7 @@ fun HTML.shelfTitlePage(
     formError: String? = null,
     filters: Filters = Filters(),
     showAllReviews: Boolean = false,
+    translation: dev.steamshelf.server.views.TranslationViewData? = null,
 ) {
     val pick = requireNotNull(v.detail)
     val work = pick.work
@@ -78,6 +80,15 @@ fun HTML.shelfTitlePage(
             facts(item, current, v, t, chrome)
             item.progress?.takeIf { it > 0f && item.stage == Stage.ACTIVE }?.let { progressBar(it, t("Parte ya hecha", "Share already done")) }
             if (current != null) t.times(current.started, current.finished, current.runs)?.let { p("s-sub") { +it } }
+            if (current != null) {
+                titleSessionControls(
+                    targetKey = work.key,
+                    returnTo = ShelfPaths.title(work.key),
+                    session = v.shelf.activeSessions.firstOrNull { it.targetKey == work.key },
+                    now = now,
+                    t = t,
+                )
+            }
             work.next?.takeIf { it.airs >= now }?.let { p("s-sub") { +t("Próximo episodio: ", "Next episode: "); +t.airs(it, work.kind) } }
             div("s-row s-actions") {
                 if (current?.canAdvance == true) mediaAction(v, Operation.SAVE, work.key) {
@@ -147,7 +158,7 @@ fun HTML.shelfTitlePage(
                     attributes["hx-swap"] = "outerHTML"
                     attributes["aria-live"] = "polite"
                 }
-                opinionPanel(v, filters, chrome.locale, showAllReviews)
+                opinionPanel(v, filters, chrome.locale, showAllReviews, translation = translation)
             }
         }
     }
@@ -183,7 +194,7 @@ internal fun FlowContent.hero(
         div("s-hero-inner") {
             div("s-hero-cover") {
                 id = "title-cover"
-                cover(item, lazy = false, fetchPriority = "high")
+                cover(item, lazy = false, fetchPriority = "high", wide = kind == Kind.GAME)
             }
             div("s-hero-head") {
                 id = "title-head"

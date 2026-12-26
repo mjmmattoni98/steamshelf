@@ -55,9 +55,13 @@ data class Owner(val account: Account)
 /** Signed in through Steam on a server that isn't set up yet; may enter the API key. */
 data class PendingOwner(val steamId: String)
 
+/** Authenticated desktop session agent: valid ONLY for scoped agent endpoints, never for full library/media APIs. */
+data class AgentPrincipal(val tokenId: String)
+
 const val OWNER_AUTH = "owner"
 const val SETUP_AUTH = "setup"
 const val API_AUTH = "api"
+const val AGENT_AUTH = "agent"
 private const val SESSION_COOKIE = "steamshelf_session"
 internal const val OAUTH_STATE_COOKIE = "steamshelf_oauth_state"
 private const val SESSION_MAX_AGE_MS = 90L * 24 * 60 * 60 * 1000
@@ -111,6 +115,14 @@ fun Application.installAuth(container: ServerContainer, sessionKey: ByteArray) {
                 if (!config.allowHttp && !baseUrl(config).startsWith("https://")) return@authenticate null
                 if (!container.serverSettings.verifyApiToken(credential.token)) return@authenticate null
                 container.settings.account.first()?.let(::Owner)
+            }
+        }
+        bearer(AGENT_AUTH) {
+            realm = "OmniShelf session agent"
+            authenticate { credential ->
+                if (!config.allowHttp && !baseUrl(config).startsWith("https://")) return@authenticate null
+                val tokenId = container.serverSettings.agentTokenIdFor(credential.token) ?: return@authenticate null
+                AgentPrincipal(tokenId)
             }
         }
     }
@@ -331,3 +343,6 @@ fun Route.authRoutes(container: ServerContainer, chrome: (ApplicationCall) -> Pa
 }
 
 fun ApplicationCall.owner(): Owner = checkNotNull(principal<Owner>()) { "Route needs authenticate(OWNER_AUTH)" }
+
+fun ApplicationCall.agentPrincipal(): AgentPrincipal =
+    checkNotNull(principal<AgentPrincipal>()) { "Route needs authenticate(AGENT_AUTH)" }

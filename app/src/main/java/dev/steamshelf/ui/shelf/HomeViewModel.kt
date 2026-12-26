@@ -57,6 +57,9 @@ data class HomeState(
 /** Something for the snackbar; [undo] takes the last log back. */
 data class HomeMessage(val id: Long, val text: UiText, val undo: (suspend () -> Unit)? = null)
 
+/** Optional post-finish prompt for a rating and a short private review (never published). */
+data class CompletionPrompt(val id: Long, val key: String, val appId: Int?, val title: String)
+
 /** The parts of Home the web has too, and one-tap logging for its cards. */
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     private val repository = container.repository
@@ -65,6 +68,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _message = MutableStateFlow<HomeMessage?>(null)
     val message: StateFlow<HomeMessage?> = _message.asStateFlow()
+    private val _completionPrompt = MutableStateFlow<CompletionPrompt?>(null)
+    val completionPrompt: StateFlow<CompletionPrompt?> = _completionPrompt.asStateFlow()
     val pending: StateFlow<List<PendingEdit>> = repository.pendingEdits
 
     val state: StateFlow<HomeState> = combine(container.shelfSource.index.filterNotNull(), repository.shelf) { index, shelf ->
@@ -85,8 +90,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val shelf = repository.shelf.value
         val game = item.game
         val undo: suspend () -> Unit
+        var justFinished = false
         if (game != null) {
             val before = game.status
+            justFinished = step.action == LogAction.FINISH && before != PlayStatus.FINISHED
             when (step.action) {
                 LogAction.FINISH -> repository.setPlayStatus(game.appId, PlayStatus.FINISHED)
                 LogAction.AGAIN -> repository.replayGame(game.appId)
@@ -102,18 +109,59 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             }
         } else {
             val before = shelf.entries[item.key] ?: return@mutate
-            save(before.logged(step, System.currentTimeMillis()))
+            val updated = before.logged(step, System.currentTimeMillis())
+            justFinished = updated.stage == Stage.DONE && before.stage != Stage.DONE
+            save(updated)
             val revision = repository.shelf.value.let { it.entryRevisions[item.key] ?: it.revision }
             undo = { repository.changeShelf(Change(Operation.UNDO, item.key, before, revision = revision)) }
         }
-        val finished = container.repository.shelf.value.entries[item.key]?.stage == Stage.DONE || game != null
+        val finished = if (game != null) step.action == LogAction.FINISH
+        else container.repository.shelf.value.entries[item.key]?.stage == Stage.DONE
         show(UiText.Res(if (finished) R.string.log_saved_finished else R.string.log_saved, item.title), undo)
+        if (justFinished) _completionPrompt.value = CompletionPrompt(++nextId, item.key, game?.appId, item.title)
+    }
+
+    fun dismissCompletionPrompt() {
+        _completionPrompt.value = null
+    }
+
+    fun saveCompletionPrompt(rating: Double?, note: String) = mutate {
+        val prompt = _completionPrompt.value ?: return@mutate
+        val cleanRating = rating?.let { dev.steamshelf.model.GameRating.validate(it) }
+        val cleanNote = note.trim().take(dev.steamshelf.media.MAX_NOTES)
+        val shelf = repository.shelf.value
+        if (prompt.appId != null) {
+            if (cleanRating != null) repository.setRating(prompt.appId, cleanRating)
+            if (cleanNote.isNotBlank()) {
+                val existing = repository.shelf.value.gameLogs[prompt.key] ?: dev.steamshelf.media.GameLog.EMPTY
+                val merged = listOf(existing.notes, cleanNote).filter { it.isNotBlank() }.joinToString("\n\n").take(dev.steamshelf.media.MAX_NOTES)
+                repository.changeShelf(
+                    Change(Operation.GAME, prompt.key, game = existing.copy(notes = merged), revision = repository.shelf.value.revision),
+                )
+            }
+        } else {
+            val current = shelf.entries[prompt.key]
+            if (current != null) {
+                val merged = listOf(current.notes, cleanNote).filter { it.isNotBlank() }.joinToString("\n\n").take(dev.steamshelf.media.MAX_NOTES)
+                repository.changeShelf(
+                    Change(
+                        Operation.SAVE, prompt.key,
+                        current.copy(rating = cleanRating ?: current.rating, notes = merged),
+                        revision = shelf.revision,
+                    ),
+                )
+            }
+        }
+        _completionPrompt.value = null
     }
 
     private suspend fun save(entry: Entry) =
         repository.changeShelf(Change(Operation.SAVE, entry.work.key, entry, revision = repository.shelf.value.revision))
 
-    fun undo(message: HomeMessage) = mutate { message.undo?.invoke() }
+    fun undo(message: HomeMessage) {
+        _completionPrompt.value = null
+        mutate { message.undo?.invoke() }
+    }
 
     fun saveNext(next: UpNext) = mutate {
         save(Entry(next.work))

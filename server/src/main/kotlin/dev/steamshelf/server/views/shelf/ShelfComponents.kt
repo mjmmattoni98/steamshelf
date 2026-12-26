@@ -199,6 +199,9 @@ fun FlowContent.cover(
         } else {
             artwork(if (wide) header.orEmpty() else item.images, lazy, fetchPriority)
         }
+        item.game?.logoUrl?.let { logo ->
+            img(src = artworkUrl(logo), alt = "", classes = "s-cover-logo") { attributes["loading"] = if (lazy) "lazy" else "eager" }
+        }
         if (badge != null) span("s-badge") { +badge }
         if (progress) item.progress?.takeIf { it > 0f && item.stage != Stage.DONE }?.let { progressBar(it) }
     }

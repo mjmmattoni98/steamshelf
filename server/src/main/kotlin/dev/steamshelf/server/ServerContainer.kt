@@ -9,8 +9,12 @@ import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.protondb.ProtonDbApi
 import dev.steamshelf.data.steam.SteamApi
+import dev.steamshelf.data.steam.SteamAchievementsApi
+import dev.steamshelf.data.achievements.AchievementTracker
+import dev.steamshelf.data.SyncPrefs
 import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.model.GameItem
+import dev.steamshelf.model.OwnedGame
 import dev.steamshelf.model.LibraryPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +25,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -76,6 +82,42 @@ class ServerContainer(
     val steam = SteamApi(http, json)
     private val libraryDir = File(config.dataDir, "library-cache")
     val artwork = ArtworkStore(File(libraryDir, "artwork"), http, scope, clock = clock)
+    val artworkOverrides = ArtworkOverrideManager(artwork, CacheStore(libraryDir, json), clock)
+    val imageBlobs = ImageBlobStore(File(libraryDir, "souvenirs"))
+    val syncPrefsState = settings.syncPrefs.stateIn(scope, SharingStarted.Eagerly, SyncPrefs())
+    private val nonSteamCatalog = NonSteamCatalog(
+        http,
+        clock = clock,
+        credentials = {
+            val id = config.sources.twitchId.trim()
+            val secret = config.sources.twitchSecret.trim()
+            if (id.isNotBlank() && secret.isNotBlank()) id to secret else null
+        },
+    )
+    val steamGridDb = SteamGridDbApi(http, json, clock = clock)
+    val achievements = AchievementTracker(
+        SteamAchievementsApi(http, json),
+        CacheStore(libraryDir, json),
+        scope,
+        apiKey = { settings.account.first()?.apiKey.orEmpty() },
+        steamId = { settings.account.first()?.steamId.orEmpty() },
+        language = { serverSettings.prefs.value.storeLanguage },
+        milestonesEnabled = { syncPrefsState.value.achievementMilestones },
+        clock = clock,
+    )
+
+    init {
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            artworkOverrides.load()
+            achievements.load()
+        }
+    }
+
+    suspend fun achievementGames(): List<OwnedGame> = repository.currentItems().map { item ->
+        val sid = item.steamAppId
+        if (sid != null && sid > 0) item.game.copy(externalIds = item.game.externalIds + mapOf("steam" to sid.toString()))
+        else item.game
+    }
 
     val repository = LibraryRepository(
         steam = steam,
@@ -88,6 +130,14 @@ class ServerContainer(
         clock = clock,
         storeLanguage = { serverSettings.prefs.value.storeLanguage },
         storeCountry = { serverSettings.prefs.value.storeCountry },
+        nonSteamStoreProvider = { game ->
+            nonSteamCatalog.storeInfoFor(game, serverSettings.prefs.value.storeLanguage, nowMs = clock())
+        },
+        artworkOverridesManager = artworkOverrides,
+        imageBlobs = imageBlobs,
+        onLibrarySynced = {
+            if (syncPrefsState.value.autoAchievements) achievements.sync(achievementGames())
+        },
     )
 
     val integrations = Integrations(
@@ -113,6 +163,58 @@ class ServerContainer(
     val aiResults = AiResults(clock)
 
     val details = GameDetails(repository, scope, clock)
+
+    private val oneTimeLock = Any()
+    private var oneTimeAgentToken: Pair<String, String>? = null
+
+    fun putOneTimeAgentToken(label: String, token: String) = synchronized(oneTimeLock) {
+        oneTimeAgentToken = label to token
+    }
+
+    /** Reads and clears the once-only token so it never travels in URLs or browser history. */
+    fun takeOneTimeAgentToken(): Pair<String, String>? = synchronized(oneTimeLock) {
+        val value = oneTimeAgentToken
+        oneTimeAgentToken = null
+        value
+    }
+
+    data class TranslationFlash(val reviewId: String, val sourceLabel: String, val text: String, val expiresAt: Long)
+
+    private val flashMapLock = Any()
+    private val translationFlash = LinkedHashMap<String, TranslationFlash>()
+    private val finishPrompts = LinkedHashMap<String, Pair<String, Long>>() // targetKey -> title to expiry
+
+    fun putTranslationFlash(reviewId: String, sourceLabel: String, text: String): String = synchronized(flashMapLock) {
+        val now = clock()
+        translationFlash.entries.removeIf { it.value.expiresAt <= now }
+        while (translationFlash.size >= 50) translationFlash.remove(translationFlash.keys.first())
+        val token = java.util.UUID.randomUUID().toString()
+        translationFlash[token] = TranslationFlash(reviewId, sourceLabel, text.take(12_000), now + 10 * 60_000L)
+        token
+    }
+
+    fun peekTranslationFlash(token: String?): TranslationFlash? {
+        if (token.isNullOrBlank()) return null
+        return synchronized(flashMapLock) {
+            val entry = translationFlash[token] ?: return@synchronized null
+            if (entry.expiresAt <= clock()) { translationFlash.remove(token); null } else entry
+        }
+    }
+
+    fun setFinishPrompt(targetKey: String, title: String) = synchronized(flashMapLock) {
+        val now = clock()
+        finishPrompts.entries.removeIf { it.value.second <= now }
+        while (finishPrompts.size >= 10) finishPrompts.remove(finishPrompts.keys.first())
+        finishPrompts[targetKey] = title.take(200) to (now + 15 * 60_000L)
+    }
+
+    fun dismissFinishPrompt(targetKey: String) = synchronized(flashMapLock) { finishPrompts.remove(targetKey) }
+
+    fun activeFinishPrompts(): List<Pair<String, String>> = synchronized(flashMapLock) {
+        val now = clock()
+        finishPrompts.entries.removeIf { it.value.second <= now }
+        finishPrompts.entries.map { (key, pair) -> key to pair.first }
+    }
 
     private val libraryPrefsLock = Any()
     private val prefsPersistLock = Mutex()

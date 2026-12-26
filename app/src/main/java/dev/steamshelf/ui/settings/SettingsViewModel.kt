@@ -8,6 +8,8 @@ import dev.steamshelf.data.LibraryRepository
 import dev.steamshelf.data.SettingsStore
 import dev.steamshelf.data.SyncPrefs
 import dev.steamshelf.data.SyncRequestResult
+import dev.steamshelf.data.server.AgentTokenPublic
+import dev.steamshelf.data.server.ServerApi
 import dev.steamshelf.data.steam.SteamApi
 import dev.steamshelf.model.Account
 import dev.steamshelf.model.LibrarySource
@@ -29,6 +31,7 @@ class SettingsViewModel(
     private val settings: SettingsStore,
     private val repository: LibraryRepository,
     private val steam: SteamApi,
+    private val serverApi: ServerApi,
 ) : ViewModel() {
 
     val account: StateFlow<Account?> = settings.account
@@ -44,6 +47,12 @@ class SettingsViewModel(
 
     val familyGameCount: StateFlow<Int> = repository.familyGameCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val steamGridDbApiKey: StateFlow<String> = settings.steamGridDbApiKey
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+    private val _agentTokens = MutableStateFlow<List<AgentTokenPublic>>(emptyList())
+    val agentTokens: StateFlow<List<AgentTokenPublic>> = _agentTokens.asStateFlow()
+    private val _newAgentSecret = MutableStateFlow<String?>(null)
+    val newAgentSecret: StateFlow<String?> = _newAgentSecret.asStateFlow()
 
     private val _familyBusy = MutableStateFlow(false)
     val familyBusy: StateFlow<Boolean> = _familyBusy.asStateFlow()
@@ -130,6 +139,56 @@ class SettingsViewModel(
     fun setAutoHltb(enabled: Boolean) = viewModelScope.launch { settings.setAutoHltb(enabled) }
     fun setIncludeFreeGames(enabled: Boolean) = viewModelScope.launch { settings.setIncludeFreeGames(enabled) }
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settings.setThemeMode(mode) }
+
+    fun saveSteamGridDbKey(raw: String) = viewModelScope.launch {
+        try {
+            settings.saveSteamGridDbApiKey(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiText.Error(e)
+        }
+    }
+
+    fun refreshAgentTokens() = viewModelScope.launch {
+        val server = settings.serverConnection.first() ?: return@launch
+        try {
+            _agentTokens.value = serverApi.agentTokens(server).tokens
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiText.Error(e)
+        }
+    }
+
+    fun createAgentToken(label: String) = viewModelScope.launch {
+        val server = settings.serverConnection.first() ?: return@launch
+        try {
+            val created = serverApi.createAgentToken(server, label)
+            _newAgentSecret.value = created.secret
+            _agentTokens.value = serverApi.agentTokens(server).tokens
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiText.Error(e)
+        }
+    }
+
+    fun revokeAgentToken(id: String) = viewModelScope.launch {
+        val server = settings.serverConnection.first() ?: return@launch
+        try {
+            serverApi.revokeAgentToken(server, id)
+            _agentTokens.value = serverApi.agentTokens(server).tokens
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _message.value = UiText.Error(e)
+        }
+    }
+
+    fun agentSecretShown() {
+        _newAgentSecret.value = null
+    }
 
     fun refreshEverything() {
         val result = repository.requestSync(force = true)

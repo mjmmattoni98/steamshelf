@@ -1,5 +1,10 @@
 package dev.steamshelf.data
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+import dev.steamshelf.model.GameIdentity.withCanonicalIdentity
+import dev.steamshelf.media.*
+
 import dev.steamshelf.data.hltb.HltbApi
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbMatcher
@@ -139,6 +144,11 @@ class LibraryRepository(
     private val installId: String = "",
     /** Called when an edit had to wait for the server, so the app can send it once there is a connection. */
     private val onEditWaiting: () -> Unit = {},
+    /** Optional IGDB/Wikidata fallback metadata for imported games that have no Steam store match. */
+    private val nonSteamStoreProvider: (suspend (OwnedGame) -> StoreInfo?)? = null,
+    private val artworkOverridesManager: ArtworkOverrideManager? = null,
+    private val imageBlobs: ImageBlobStore? = null,
+    private val onLibrarySynced: suspend (List<OwnedGame>) -> Unit = {},
 ) {
     private val _shelf = MutableStateFlow(Shelf())
     val shelf: StateFlow<Shelf> = _shelf.asStateFlow()
@@ -173,16 +183,23 @@ class LibraryRepository(
         val customTitles: Map<Int, String>,
         val ratings: Map<Int, Double>,
         val shelf: Shelf,
+        val libraryStale: Boolean,
+        val libraryStaleReason: String?,
+        val artworkOverrides: Map<Int, ArtworkOverride>,
     ) {
         fun isSameAs(other: LibraryContent): Boolean = games === other.games && store === other.store &&
             proton === other.proton && hltb === other.hltb && statuses === other.statuses &&
             tagNames === other.tagNames && lists === other.lists && customTitles === other.customTitles &&
-            ratings === other.ratings && shelf === other.shelf
+            ratings === other.ratings && shelf === other.shelf &&
+            libraryStale == other.libraryStale && libraryStaleReason == other.libraryStaleReason &&
+            artworkOverrides === other.artworkOverrides
     }
 
     private fun libraryContent() = LibraryContent(
         games.value, store.value, proton.value, hltbTimes.value, statuses.value,
         _tagNames.value, _lists.value, customTitles.value, ratings.value, _shelf.value,
+        _libraryStale.value, _libraryStaleReason.value,
+        artworkOverridesManager?.overrides?.value.orEmpty(),
     )
 
     private class ServedEtag(
@@ -255,6 +272,40 @@ class LibraryRepository(
         changeShelfWithResult(change)
     }
 
+    /** Server-only ingestion of closed desktop agent intervals, deduplicated by report UUID in one atomic write. */
+    suspend fun ingestAgentSessions(records: List<SessionRecord>): Pair<Int, Int> {
+        awaitLoaded()
+        check(settings.serverConnection.first() == null) { "Agent reports must be ingested by the server." }
+        return remoteSyncLock.withLock {
+            var current = _shelf.value
+            var accepted = 0
+            var duplicates = 0
+            for (record in records) {
+                if (current.sessionHistory.any { it.id == record.id }) {
+                    duplicates++
+                } else {
+                    current = current.withSessionRecord(record)
+                    accepted++
+                }
+            }
+            if (accepted > 0) storeShelf(current)
+            accepted to duplicates
+        }
+    }
+
+    /** Resolves specific field groups of a [FieldConflict] (MINE = this client's conflicting value, SERVER = current server value). */
+    suspend fun resolveShelfConflict(conflictId: String, choices: Map<String, ConflictChoice>) {
+        val conflict = _shelf.value.conflicts.firstOrNull { it.id == conflictId } ?: return
+        val merged = choices.filterKeys { key -> conflict.group == key }
+            .ifEmpty { mapOf(conflict.group to ConflictChoice.MINE) }
+        changeShelf(
+            Change(
+                Operation.RESOLVE_CONFLICT, key = conflict.targetKey, conflictId = conflict.id,
+                resolutions = merged, revision = _shelf.value.revision, at = clock(),
+            ),
+        )
+    }
+
     suspend fun changeShelfWithResult(change: Change): ShelfChangeResult {
         awaitLoaded()
         return remoteSyncLock.withLock {
@@ -263,11 +314,12 @@ class LibraryRepository(
             val at = change.at?.coerceIn(0, now) ?: now
             val connection = settings.serverConnection.first()
             val keys = ownedKeys(change)
+            val withBases = fillBases(change, before)
             val next = when {
                 connection == null -> before.apply(change, keys, at)
                 // Edits are sent in the order they were made: this one waits behind those already waiting.
                 waitingEdits.isNotEmpty() -> {
-                    keepForLater(PendingEdit(change = change, at = now, base = waitingEdits.first().base, title = titleOf(change)), keys)
+                    keepForLater(PendingEdit(change = withBases, at = now, base = waitingEdits.first().base, title = titleOf(change)), keys)
                     val id = _pendingEdits.value.last().id
                     sendWaiting(connection)
                     _pendingEdits.value.firstOrNull { it.id == id && it.conflict != null }?.let {
@@ -276,14 +328,20 @@ class LibraryRepository(
                     _shelf.value
                 }
                 else -> try {
+                    if (change.op == Operation.SOUVENIR_SAVE && change.souvenir != null) {
+                        uploadSouvenirImage(requireNotNull(serverApi), connection, change.souvenir)
+                    }
                     requireNotNull(serverApi).changeShelf(connection, change, before, keys)
                 } catch (e: IOException) {
                     if (!e.isUnreachable()) throw e
-                    keepForLater(PendingEdit(change = change, at = now, base = before.revision, title = titleOf(change)), keys)
+                    keepForLater(PendingEdit(change = withBases, at = now, base = before.revision, title = titleOf(change)), keys)
                     _shelf.value
                 }
             }
             storeShelf(next)
+            if (change.op == Operation.SOUVENIR_DELETE && settings.serverConnection.first() == null) {
+                pruneUnreferencedSouvenirBlobs()
+            }
             if (change.op == Operation.UNDO) UnifiedLists.appIdOf(change.key)?.let { id ->
                 statuses.update { if (change.status == null) it - id else it + (id to change.status) }
             }
@@ -300,7 +358,8 @@ class LibraryRepository(
 
     private suspend fun ownedKeys(change: Change): Set<String> = when (change.op) {
         Operation.ADD -> currentItems().filterNot { it.hidden }.mapTo(hashSetOf()) { UnifiedLists.ownedKey(it.appId) }
-        Operation.GAME, Operation.UNDO -> currentItems().mapTo(hashSetOf()) { UnifiedLists.ownedKey(it.appId) }
+        Operation.GAME, Operation.UNDO, Operation.SESSION_START ->
+            currentItems().mapTo(hashSetOf()) { UnifiedLists.ownedKey(it.appId) }
         else -> emptySet()
     }
 
@@ -334,16 +393,30 @@ class LibraryRepository(
             // Undoing is the exception: it only takes back what is still there.
             val made = requireNotNull(kept.change)
             val next = _shelf.value.apply(if (made.op == Operation.UNDO) made else made.copy(revision = _shelf.value.revision), keys, edit.at)
-            // Only the last state of a title matters, unless a list refers to it in between.
-            val replaced = waitingEdits.lastOrNull()?.takeIf {
-                change.op in STATE_OPERATIONS && it.change?.op == change.op && it.change.key == change.key
-            }
-            setPending(_pendingEdits.value.filterNot { it.id == replaced?.id } + kept)
+            // Only the last desired state of a title matters, but its base snapshot must stay the ORIGINAL
+            // server-ancestor from the first offline edit so three-way merge never mistakes an earlier local
+            // edit for an untouched field.
+            val superseded = if (change.op in STATE_OPERATIONS) {
+                waitingEdits.filter { it.change?.op == change.op && it.change.key == change.key }
+            } else emptyList()
+            val firstBase = superseded.firstOrNull()?.change
+            val mergedKept = if (firstBase != null) {
+                kept.copy(change = made.copy(
+                    baseEntry = firstBase.baseEntry ?: made.baseEntry,
+                    baseGame = firstBase.baseGame ?: made.baseGame,
+                    baseListKeys = firstBase.baseListKeys ?: made.baseListKeys,
+                    baseListName = firstBase.baseListName ?: made.baseListName,
+                ))
+            } else kept
+            setPending(_pendingEdits.value.filterNot { p -> superseded.any { it.id == p.id } } + mergedKept)
             storeShelf(next)
             _lists.value = UnifiedLists.project(next)
         } else {
             setPending(_pendingEdits.value.filterNot {
-                it.conflict == null && it.appId == edit.appId && (edit.status != null && it.status != null || edit.rating != null && it.rating != null)
+                it.conflict == null && it.appId == edit.appId && (
+                    (edit.status != null && it.status != null) || (edit.rating != null && it.rating != null) ||
+                        (edit.artwork != null && it.artwork != null)
+                )
             } + kept)
         }
         onEditWaiting()
@@ -395,12 +468,42 @@ class LibraryRepository(
         if (appId != null) {
             edit.status?.let { api.setPlayStatus(connection, appId, it.value, edit.at) }
             edit.rating?.let { api.setRating(connection, appId, it.value, edit.at) }
+            edit.artwork?.let { art ->
+                val localUpload = edit.artworkUploadLocalUrl
+                val snapshot = if (localUpload != null) {
+                    val url = localUpload.toHttpUrlOrNull() ?: throw IOException("Invalid local artwork upload reference")
+                    val file = artwork?.get(url) ?: throw IOException("Local artwork upload file missing")
+                    val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                    api.uploadArtwork(connection, art.appId, slotForEdit(art), bytes)
+                } else if (art.isResetAll()) {
+                    api.clearArtwork(connection, art.appId)
+                } else {
+                    api.updateArtwork(connection, art.copy(at = art.at ?: edit.at))
+                }
+                artworkOverridesManager?.mergeFromServer(snapshot, mergeLocalMissing = true)
+                lastRemotePull = 0L
+            }
             return api.getShelf(connection, server)
         }
         val change = requireNotNull(edit.change)
-        // The answer to an earlier attempt may have been lost on the way.
-        if (server.has(change)) return server
-        return api.changeShelf(connection, change.copy(revision = revision, at = edit.at), server, ownedKeys(change))
+        // The answer to an earlier attempt may have been lost on the way (for non-concurrent ops).
+        if (change.schema < CHANGE_SCHEMA && server.has(change)) return server
+        if (change.op == Operation.SOUVENIR_SAVE && change.souvenir != null) {
+            uploadSouvenirImage(api, connection, change.souvenir)
+        }
+        val concurrencyOps = setOf(
+            Operation.SAVE, Operation.GAME, Operation.ADD, Operation.UNLINK,
+            Operation.RENAME, Operation.UP, Operation.DOWN,
+        )
+        val replay = if (change.op in concurrencyOps) {
+            fillBases(change, server).copy(
+                revision = if (change.op in setOf(Operation.ADD, Operation.UNLINK, Operation.RENAME, Operation.UP, Operation.DOWN))
+                    minOf(change.revision, server.revision) else revision,
+                at = edit.at,
+                schema = CHANGE_SCHEMA,
+            )
+        } else change.copy(revision = revision, at = edit.at)
+        return api.changeShelf(connection, replay, server, ownedKeys(replay))
     }
 
     /** Decides an edit in conflict: [mine] sends it over the server's version, otherwise it is forgotten. */
@@ -495,8 +598,181 @@ class LibraryRepository(
         storeShelf(_shelf.value.withGameEvent(UnifiedLists.ownedKey(after.appId), after.name, was, now, after.rating, at))
     }
 
+    // region artwork overrides, private souvenirs and sync replay helpers
+
+    suspend fun setArtworkSlot(appId: Int, slot: ArtworkSlot, url: String?, gameUuid: String = "") {
+        val edit = ArtworkOverrideEdit(
+            appId = appId,
+            cover = if (slot == ArtworkSlot.COVER) url else null,
+            hero = if (slot == ArtworkSlot.HERO) url else null,
+            logo = if (slot == ArtworkSlot.LOGO) url else null,
+            clearCover = slot == ArtworkSlot.COVER && url == null,
+            clearHero = slot == ArtworkSlot.HERO && url == null,
+            clearLogo = slot == ArtworkSlot.LOGO && url == null,
+            gameUuid = gameUuid,
+        )
+        applyArtworkOverrideInternal(edit, null, null, resetAll = false)
+    }
+
+    suspend fun uploadArtworkSlot(appId: Int, slot: ArtworkSlot, bytes: ByteArray, gameUuid: String = "") {
+        applyArtworkOverrideInternal(ArtworkOverrideEdit(appId = appId, gameUuid = gameUuid), bytes, slot, resetAll = false)
+    }
+
+    suspend fun clearArtworkOverride(appId: Int) {
+        applyArtworkOverrideInternal(ArtworkOverrideEdit(appId = appId), null, null, resetAll = true)
+    }
+
+    private suspend fun applyArtworkOverrideInternal(
+        edit: ArtworkOverrideEdit, uploadBytes: ByteArray?, uploadSlot: ArtworkSlot?, resetAll: Boolean,
+    ) {
+        awaitLoaded()
+        require(edit.appId != 0) { "Invalid game id for artwork." }
+        val manager = artworkOverridesManager ?: throw IllegalStateException("Artwork overrides are unavailable.")
+        val localEdit = edit.copy(at = edit.at ?: clock())
+        if (uploadBytes != null && uploadSlot != null) {
+            manager.uploadAndApply(edit.appId, uploadBytes, uploadSlot, force = true, gameUuid = edit.gameUuid)
+        } else if (resetAll || localEdit.isResetAll()) {
+            manager.clearOverride(edit.appId)
+        } else {
+            manager.applyEdit(localEdit, force = true)
+        }
+
+        val connection = settings.serverConnection.first() ?: return
+        val api = serverApi ?: throw IllegalStateException("ServerApi is required when connected to a server")
+        val currentLocalSlotUrl = when (uploadSlot ?: slotForEdit(localEdit)) {
+            ArtworkSlot.COVER -> manager.overrideFor(edit.appId)?.coverUrl
+            ArtworkSlot.HERO -> manager.overrideFor(edit.appId)?.heroUrl
+            ArtworkSlot.LOGO -> manager.overrideFor(edit.appId)?.logoUrl
+        }
+        val pending = PendingEdit(
+            at = localEdit.at ?: clock(),
+            base = _shelf.value.revision,
+            title = currentItems().firstOrNull { it.appId == edit.appId }?.name ?: "Artwork",
+            appId = edit.appId,
+            artwork = localEdit.copy(cover = null, hero = null, logo = null).let { baseEdit ->
+                // Preserve slot target values while sending only the edited slot.
+                baseEdit.copy(
+                    cover = localEdit.cover, hero = localEdit.hero, logo = localEdit.logo,
+                    clearCover = localEdit.clearCover, clearHero = localEdit.clearHero, clearLogo = localEdit.clearLogo,
+                )
+            },
+            artworkUploadLocalUrl = if (uploadBytes != null) currentLocalSlotUrl else null,
+        )
+        remoteSyncLock.withLock {
+            if (waitingEdits.isNotEmpty()) {
+                keepForLater(pending)
+                sendWaiting(connection)
+            } else {
+                try {
+                    val snapshot = if (uploadBytes != null && uploadSlot != null) {
+                        api.uploadArtwork(connection, edit.appId, uploadSlot, uploadBytes)
+                    } else if (resetAll || localEdit.isResetAll()) {
+                        api.clearArtwork(connection, edit.appId)
+                    } else {
+                        api.updateArtwork(connection, localEdit)
+                    }
+                    manager.mergeFromServer(snapshot, mergeLocalMissing = true)
+                } catch (e: IOException) {
+                    if (!e.isUnreachable()) throw e
+                    keepForLater(pending)
+                }
+            }
+        }
+    }
+
+    suspend fun attachSouvenir(souvenir: Souvenir, imageBytes: ByteArray) {
+        val blobs = imageBlobs ?: throw IllegalStateException("Souvenir storage is unavailable.")
+        souvenir.validate()
+        blobs.saveWithId(souvenir.imageId, imageBytes)
+        changeShelf(
+            Change(Operation.SOUVENIR_SAVE, souvenir = souvenir, revision = _shelf.value.revision, at = clock()),
+        )
+    }
+
+    suspend fun deleteSouvenir(id: String) {
+        val existing = _shelf.value.souvenirs.firstOrNull { it.id == id } ?: return
+        changeShelf(Change(Operation.SOUVENIR_DELETE, key = id, revision = _shelf.value.revision))
+        if (settings.serverConnection.first() == null) {
+            pruneUnreferencedSouvenirBlobs()
+        } else {
+            imageBlobs?.let { blobs ->
+                val stillUsed = _shelf.value.souvenirs.any { it.imageId == existing.imageId }
+                if (!stillUsed) blobs.delete(existing.imageId)
+            }
+        }
+    }
+
+    /** Fetches a souvenir image (local first, then own server) into local [ImageBlobStore] for offline display. */
+    suspend fun souvenirImageFile(imageId: String): java.io.File? {
+        val blobs = imageBlobs ?: return null
+        blobs.fileFor(imageId)?.let { return it }
+        val connection = settings.serverConnection.first() ?: return null
+        val api = serverApi ?: return null
+        val bytes = api.getSouvenirImage(connection, imageId) ?: return null
+        blobs.saveWithId(imageId, bytes)
+        return blobs.fileFor(imageId)
+    }
+
+    private suspend fun uploadSouvenirImage(api: ServerApi, connection: ServerConnection, souvenir: Souvenir) {
+        val blobs = imageBlobs ?: throw IOException("Local souvenir image store unavailable.")
+        val file = blobs.fileFor(souvenir.imageId) ?: throw IOException("Local souvenir image missing.")
+        val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+        api.putSouvenirImage(connection, souvenir.imageId, bytes)
+    }
+
+    private suspend fun pruneUnreferencedSouvenirBlobs() {
+        val blobs = imageBlobs ?: return
+        val referenced = _shelf.value.souvenirs.mapTo(HashSet()) { it.imageId }
+        for (id in blobs.ids()) if (id !in referenced) blobs.delete(id)
+    }
+
+    private suspend fun artworkOverrideClearInternal() {
+        artworkOverridesManager?.clearAll()
+    }
+
+    private fun fillBases(change: Change, base: Shelf): Change = change.copy(
+        baseEntry = change.baseEntry ?: base.entries[change.key],
+        baseGame = change.baseGame ?: base.gameLogs[change.key],
+        baseListKeys = change.baseListKeys ?: base.lists.firstOrNull { it.id == change.list }?.keys,
+        baseListName = change.baseListName ?: base.lists.firstOrNull { it.id == change.list }?.name,
+    )
+
+    private fun slotForEdit(edit: ArtworkOverrideEdit): ArtworkSlot = when {
+        edit.cover != null || edit.clearCover -> ArtworkSlot.COVER
+        edit.hero != null || edit.clearHero -> ArtworkSlot.HERO
+        else -> ArtworkSlot.LOGO
+    }
+
+    // endregion
+
     /** Everything the owner has made, without account, keys or anything a sync brings back. */
     suspend fun backup(): Backup = Backup(exported = clock(), data = exportUserOverrides(everything = true))
+
+    /** JSON backup plus private souvenir and uploaded artwork images. */
+    suspend fun backupArchive(json: kotlinx.serialization.json.Json): ByteArray {
+        val blobs = imageBlobs ?: throw IllegalStateException("Souvenir storage is unavailable.")
+        val store = artwork ?: throw IllegalStateException("Artwork storage is unavailable.")
+        val overrides = artworkOverridesManager?.overrides?.value?.values.orEmpty()
+        return BackupBundle.pack(backup(), json, blobs, store, overrides)
+    }
+
+    /** Restores a JSON or ZIP backup on this device. Linked phones restore on the server instead. */
+    suspend fun restoreBytes(bytes: ByteArray, replace: Boolean, json: kotlinx.serialization.json.Json): Boolean {
+        if (BackupBundle.isZip(bytes)) {
+            val unpacked = BackupBundle.unpack(bytes, json)
+            val blobs = imageBlobs ?: throw IllegalStateException("Souvenir storage is unavailable.")
+            val store = artwork ?: throw IllegalStateException("Artwork storage is unavailable.")
+            val adjusted = BackupBundle.restoreImages(unpacked, blobs, store)
+            return restore(adjusted, replace)
+        }
+        val backup = try {
+            json.decodeFromString(Backup.serializer(), bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: Exception) {
+            throw IllegalArgumentException("That file isn't an OmniShelf backup.")
+        }
+        require(backup.app == "OmniShelf") { "That file isn't an OmniShelf backup." }
+        return restore(backup, replace)
+    }
 
     /**
      * Puts a backup back. Merging keeps what is here when both have something; [replace] empties the library first, with a
@@ -521,10 +797,12 @@ class LibraryRepository(
                 hltbTimes.update { current -> current.filterValues { !it.manual } }
                 synchronized(enrichmentLock) { store.value = store.value.filterValues { !it.manual } }
                 settings.replaceImportedLibraries(LibrarySource.importable.associateWith { emptyList() })
+                artworkOverridesManager?.let { m -> m.clearAll() }
             }
         }
         val merged = mergeUserOverrides(backup.data)
         flush()
+        if (settings.serverConnection.first() == null) pruneUnreferencedSouvenirBlobs()
         return merged
     }
 
@@ -558,11 +836,15 @@ class LibraryRepository(
     private val _tagNames = MutableStateFlow<Map<Int, String>>(emptyMap())
     private val tagLanguage = MutableStateFlow<String?>(null)
     private val _sync = MutableStateFlow(SyncStatus())
+    private val _libraryStale = MutableStateFlow(false)
+    private val _libraryStaleReason = MutableStateFlow<String?>(null)
     private val _loaded = MutableStateFlow(false)
 
     val lists: StateFlow<List<GameList>> = _lists.asStateFlow()
     val tagNames: StateFlow<Map<Int, String>> = _tagNames.asStateFlow()
     val sync: StateFlow<SyncStatus> = _sync.asStateFlow()
+    val libraryStale: StateFlow<Boolean> = _libraryStale.asStateFlow()
+    val libraryStaleReason: StateFlow<String?> = _libraryStaleReason.asStateFlow()
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     /** How many Steam Family games are in the library (also when they come from a connected server). */
@@ -587,8 +869,14 @@ class LibraryRepository(
 
     private val userOverrides = combine(statuses, customTitles, ratings) { st, ct, rt -> Triple(st, ct, rt) }
 
-    private val itemSnapshots: Flow<ItemsSnapshot> = combine(gameSources, store, proton, hltbTimes, userOverrides) { (steamGames, imported, hasServer), s, p, h, (st, ct, rt) ->
-        assembleItems(steamGames, imported, hasServer, s, p, h, st, ct, rt)
+    private val artOverridesFlow: Flow<Map<Int, ArtworkOverride>> = artworkOverridesManager?.overrides ?: MutableStateFlow(emptyMap())
+    private val overridesAndArt = combine(userOverrides, artOverridesFlow) { triple, art -> triple to art }
+
+    private val itemSnapshots: Flow<ItemsSnapshot> = combine(gameSources, store, proton, hltbTimes, overridesAndArt) { gameSrc, s, p, h, combined ->
+        val st = combined.first.first
+        val ct = combined.first.second
+        val rt = combined.first.third
+        assembleItems(gameSrc.first, gameSrc.second, gameSrc.third, s, p, h, st, ct, rt, combined.second)
     }
 
     val items: Flow<List<GameItem>> = itemSnapshots.map { it.items }
@@ -614,7 +902,8 @@ class LibraryRepository(
     private suspend fun currentSnapshot(): ItemsSnapshot {
         val hasServer = settings.serverConnection.first() != null
         val imported = if (hasServer) emptyList() else settings.importedGames.first()
-        return assembleItems(games.value, imported, hasServer, store.value, proton.value, hltbTimes.value, statuses.value, customTitles.value, ratings.value)
+        val art = artworkOverridesManager?.overrides?.value.orEmpty()
+        return assembleItems(games.value, imported, hasServer, store.value, proton.value, hltbTimes.value, statuses.value, customTitles.value, ratings.value, art)
     }
 
     private fun assembleItems(
@@ -627,12 +916,13 @@ class LibraryRepository(
         st: Map<Int, PlayStatus>,
         ct: Map<Int, String>,
         rt: Map<Int, Double>,
+        art: Map<Int, ArtworkOverride>,
     ): ItemsSnapshot {
         val cached = itemsCache
-        if (cached.matches(steamGames, imported, hasServer, s, p, h, st, ct, rt)) return cached
+        if (cached.matches(steamGames, imported, hasServer, s, p, h, st, ct, rt, art)) return cached
         return synchronized(itemsCacheLock) {
             val current = itemsCache
-            if (current.matches(steamGames, imported, hasServer, s, p, h, st, ct, rt)) return current
+            if (current.matches(steamGames, imported, hasServer, s, p, h, st, ct, rt, art)) return current
             val prevById = current.byId
             val capacity = steamGames.size + if (hasServer) 0 else imported.size
             val built = ArrayList<GameItem>(capacity)
@@ -645,6 +935,7 @@ class LibraryRepository(
                 val ps = st[id]
                 val title = ct[id]
                 val rating = rt[id]
+                val artForGame = art[id]
                 val existing = prevById[id]
                 val item = if (existing != null &&
                     existing.game == game &&
@@ -653,18 +944,19 @@ class LibraryRepository(
                     existing.hltb === hi &&
                     existing.status == ps &&
                     existing.customTitle == title &&
-                    existing.rating == rating
+                    existing.rating == rating &&
+                    existing.artwork === artForGame
                 ) {
                     existing
                 } else {
-                    GameItem(game, si, pi, hi, ps, title, rating)
+                    GameItem(game, si, pi, hi, ps, title, rating, artForGame)
                 }
                 built += item
                 byId[id] = item
             }
             steamGames.forEach(::addGame)
             if (!hasServer) imported.forEach(::addGame)
-            ItemsSnapshot(steamGames, imported, hasServer, s, p, h, st, ct, rt, built, byId).also { itemsCache = it }
+            ItemsSnapshot(steamGames, imported, hasServer, s, p, h, st, ct, rt, art, built, byId).also { itemsCache = it }
         }
     }
 
@@ -678,6 +970,7 @@ class LibraryRepository(
         val statuses: Map<Int, PlayStatus>,
         val customTitles: Map<Int, String>,
         val ratings: Map<Int, Double>,
+        val artwork: Map<Int, ArtworkOverride>,
         val items: List<GameItem>,
         val byId: Map<Int, GameItem>,
     ) {
@@ -691,6 +984,7 @@ class LibraryRepository(
             statuses: Map<Int, PlayStatus>,
             customTitles: Map<Int, String>,
             ratings: Map<Int, Double>,
+            artwork: Map<Int, ArtworkOverride>,
         ): Boolean = this.steamGames === steamGames &&
             this.hasServer == hasServer &&
             (hasServer || this.importedGames === importedGames) &&
@@ -699,12 +993,13 @@ class LibraryRepository(
             this.hltb === hltb &&
             this.statuses === statuses &&
             this.customTitles === customTitles &&
-            this.ratings === ratings
+            this.ratings === ratings &&
+            this.artwork === artwork
 
         companion object {
             val EMPTY = ItemsSnapshot(
                 emptyList(), emptyList(), false,
-                emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(),
+                emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(),
                 emptyList(), emptyMap(),
             )
         }
@@ -1017,19 +1312,40 @@ class LibraryRepository(
         val imported = settings.importedGames.first()
         setPhase(SyncPhase.LIBRARY, 0, 0)
         val owned = try {
-            val fresh = steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames)
-            withFamily(fresh, familyGames.value).also { merged ->
-                games.value = merged
-                // Persist the owned-games cache before recording lastLibrarySync so a power loss
-                // can't leave a positive sync timestamp with an empty library on restart.
-                flush()
-                settings.setLastLibrarySync(clock())
+            val rawFresh = steam.getOwnedGames(account.apiKey, account.steamId, prefs.includeFreeGames)
+                .map { it.withCanonicalIdentity() }
+            val freshOwned = rawFresh.filter { it.source.isSteam && !it.familyShared }
+            val previousSteam = games.value.filter { it.source.isSteam && !it.familyShared }
+            val drop = previousSteam.size - freshOwned.size
+            val freeToggled = prefs.includeFreeGames != prefs.lastSyncedIncludeFree
+            val implausibleDrop = previousSteam.isNotEmpty() &&
+                (freshOwned.isEmpty() || (!freeToggled && drop > maxOf(20, previousSteam.size / 5)))
+            if (implausibleDrop) {
+                val reason = LibraryRepositoryReason.IMPLAUSIBLE_DROP.name
+                settings.recordLibraryStale(reason, prefs.includeFreeGames)
+                _libraryStale.value = true
+                _libraryStaleReason.value = reason
+                val problem = IllegalStateException(
+                    "Steam returned an implausible library shrink (${freshOwned.size} vs ${previousSteam.size}); kept last complete library.",
+                )
+                problems += SyncProblem.LibraryNotRefreshed(problem)
+                games.value
+            } else {
+                withFamily(rawFresh, familyGames.value).map { it.withCanonicalIdentity() }.also { merged ->
+                    games.value = merged
+                    flush()
+                    settings.recordLibrarySyncComplete(clock(), prefs.includeFreeGames)
+                    _libraryStale.value = false
+                    _libraryStaleReason.value = null
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Steam down or offline: keep going with the cached library so ratings still refresh.
             if (games.value.isEmpty() && imported.isEmpty()) throw e
+            settings.recordLibraryStale(LibraryRepositoryReason.FETCH_FAILED.name)
+            _libraryStale.value = true
+            _libraryStaleReason.value = LibraryRepositoryReason.FETCH_FAILED.name
             problems += SyncProblem.LibraryNotRefreshed(e)
             games.value
         } finally {
@@ -1045,6 +1361,8 @@ class LibraryRepository(
             }
         }
         syncStore(owned, imported, refreshBefore, language)?.let(problems::add)
+        syncNonSteamStore(imported, refreshBefore, language)
+        onLibrarySynced(currentItems().map { it.game })
         if (prefs.autoProtonDb) syncProton(owned + imported, refreshBefore)?.let(problems::add)
         if (prefs.autoHltb) syncHltb(owned + imported, refreshBefore)?.let(problems::add)
         return true
@@ -1075,8 +1393,12 @@ class LibraryRepository(
                     applyRemoteSnapshot(fetch.snapshot, updateProfile = true, markPulled = fresh)
                     rememberPull(current, fetch.etag)
                 } else {
-                    // Same library, but the server may have checked Steam again since.
                     fetch.lastLibrarySync?.let { settings.setLastLibrarySync(it) }
+                    fetch.libraryStale?.let { stale ->
+                        settings.setLibraryStaleFlag(stale, fetch.libraryStaleReason)
+                        _libraryStale.value = stale
+                        _libraryStaleReason.value = if (stale) fetch.libraryStaleReason else null
+                    }
                     lastRemotePull = clock()
                 }
             }
@@ -1120,6 +1442,10 @@ class LibraryRepository(
             ratings = content.ratings,
             lastLibrarySync = lastSync,
             shelf = content.shelf,
+            libraryStale = content.libraryStale,
+            libraryStaleReason = content.libraryStaleReason,
+            artworkOverrides = content.artworkOverrides,
+            artworkOverridesRevision = artworkOverridesManager?.revision?.value ?: 0L,
         )
         if (!withEtag) return VersionedSnapshot(snapshot, etag = "")
         val known = servedEtag?.takeIf {
@@ -1319,6 +1645,12 @@ class LibraryRepository(
                 importedById[id]?.let { rematchAfterTitleChange(it) }
             }
         }
+        if (overrides.artworkOverrides.isNotEmpty()) {
+            artworkOverridesManager?.mergeFromServer(
+                ArtworkOverridesSnapshot(overrides.artworkOverrides.associateBy { it.appId }),
+                mergeLocalMissing = true,
+            )
+        }
         return true
     }
 
@@ -1355,6 +1687,7 @@ class LibraryRepository(
         // goes along only when it holds media (so pairing with a server too old for media still works).
         val media = shelf.value.takeIf { shelf ->
             everything || shelf.entries.isNotEmpty() || shelf.history.isNotEmpty() || shelf.gameLogs.isNotEmpty() || shelf.views.isNotEmpty() ||
+                shelf.souvenirs.isNotEmpty() || shelf.activeSessions.isNotEmpty() || shelf.sessionHistory.isNotEmpty() ||
                 shelf.lists.any { list -> list.keys.any { UnifiedLists.appIdOf(it) == null } }
         }
         val refs = (media?.lists.orEmpty().flatMap { it.keys } + media?.gameLogs.orEmpty().keys).distinct().mapNotNull { key ->
@@ -1365,7 +1698,10 @@ class LibraryRepository(
         val importedGamesList = importedById.values.map { game ->
             ImportedGameEntry(game.source, game.name, if (game.playtimeKnown) game.playtimeForever else null)
         }
-        return UserOverridesImport(steamStatuses, steamHltb, importedOverrides, listOverrides, steamRatings, media, refs, importedGamesList)
+        return UserOverridesImport(
+            steamStatuses, steamHltb, importedOverrides, listOverrides, steamRatings, media, refs, importedGamesList,
+            artworkOverrides = artworkOverridesManager?.overrides?.value?.values?.toList().orEmpty(),
+        )
     }
 
     /**
@@ -1563,7 +1899,14 @@ class LibraryRepository(
             _persistenceWarning.value = null
         }
         snapshot.shelf?.let { storeShelf(it) }
-        games.value = snapshot.games.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, OwnedGame::name))
+        artworkOverridesManager?.mergeFromServer(
+            ArtworkOverridesSnapshot(snapshot.artworkOverrides, snapshot.artworkOverridesRevision),
+            mergeLocalMissing = _pendingEdits.value.any { it.conflict == null },
+        )
+        games.value = snapshot.games.map { it.withCanonicalIdentity() }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, OwnedGame::name))
+        _libraryStale.value = snapshot.libraryStale
+        _libraryStaleReason.value = snapshot.libraryStaleReason
+        settings.setLibraryStaleFlag(snapshot.libraryStale, snapshot.libraryStaleReason)
         synchronized(enrichmentLock) {
             store.value = snapshot.store.associateBy(StoreInfo::appId)
             proton.value = snapshot.proton.associateBy(ProtonInfo::appId)
@@ -2350,8 +2693,9 @@ class LibraryRepository(
         stopSync()
         remoteSyncLock.withLock {
             catalog.clear()
-            artwork?.clear()
+            artwork?.clearCacheKeepUploads()
             artwork?.pin(shelf.value)
+            artworkOverridesManager?.repin()
         }
         synchronized(enrichmentLock) {
             store.value = store.value.mapNotNull { (id, info) ->
@@ -2379,6 +2723,8 @@ class LibraryRepository(
                 lastShelfRefresh = 0L
                 persistLock.withLock {
                     games.value = emptyList()
+                    _libraryStale.value = false
+                    _libraryStaleReason.value = null
                     familyGames.value = emptyList()
                     synchronized(enrichmentLock) {
                         store.value = emptyMap()
@@ -2400,7 +2746,9 @@ class LibraryRepository(
                     _shelf.value = Shelf()
                     _pendingEdits.value = emptyList()
                     catalog.clear()
+                    artworkOverrideClearInternal()
                     artwork?.clear()
+                    imageBlobs?.clear()
                     cache.clear()
                 }
             }
@@ -2473,6 +2821,7 @@ class LibraryRepository(
         val searchTargets = mutableListOf<OwnedGame>()
         imported.forEach { game ->
             val existing = store.value[game.appId]
+            if (refreshBefore == null && existing?.fromNonSteamCatalog == true) return@forEach
             if (existing?.manual == true) {
                 if (!existing.found) return@forEach
                 val knownSteamId = existing.steamAppId?.takeIf { it > 0 } ?: return@forEach
@@ -2597,6 +2946,54 @@ class LibraryRepository(
         }
 
         return if (failures.get() > 0) SyncProblem.StoreIncomplete else null
+    }
+
+    private suspend fun syncNonSteamStore(imported: List<OwnedGame>, refreshBefore: Long?, language: String) {
+        val provider = nonSteamStoreProvider ?: return
+        if (imported.isEmpty()) return
+        val now = clock()
+        val due = imported.filter { game ->
+            val current = store.value[game.appId]
+            current?.manual != true && !(current?.found == true && current.steamAppId != null) && (
+                current == null || !current.fromNonSteamCatalog || refreshBefore != null ||
+                    now - current.fetchedAt > NON_STEAM_TTL_MS
+            )
+        }.sortedBy { store.value[it.appId]?.fetchedAt ?: 0L }.take(NON_STEAM_MAX_PER_PASS)
+        if (due.isEmpty()) return
+        val next = AtomicInteger(0)
+        val done = AtomicInteger(0)
+        coroutineScope {
+            repeat(minOf(2, due.size)) {
+                launch {
+                    while (true) {
+                        val index = next.getAndIncrement()
+                        if (index >= due.size) break
+                        val game = due[index]
+                        val found = try {
+                            provider(game)?.takeIf { it.found }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val entry = found?.copy(
+                            appId = game.appId, fetchedAt = now,
+                            steamAppId = store.value[game.appId]?.takeIf { it.manual == true }?.steamAppId,
+                            fromNonSteamCatalog = true, language = language,
+                        ) ?: StoreInfo(
+                            appId = game.appId, fetchedAt = now, found = false, language = language, fromNonSteamCatalog = true,
+                        )
+                        synchronized(enrichmentLock) {
+                            val current = store.value[game.appId]
+                            if (current?.manual != true && !(current?.found == true && current.steamAppId != null)) {
+                                store.value = store.value + (game.appId to entry)
+                            }
+                        }
+                        advancePhase(SyncPhase.STORE, done.incrementAndGet(), due.size)
+                    }
+                }
+            }
+        }
     }
 
     private fun effectiveTitle(game: OwnedGame): String = customTitles.value[game.appId] ?: game.name
@@ -3138,8 +3535,11 @@ class LibraryRepository(
         mediaVal?.let { _shelf.value = if (settings.serverConnection.first() == null) it.withDatesFromHistory() else it }
         (loadedPending.await().second as? CacheReadResult.Ok)?.let { _pendingEdits.value = it.value }
         artwork?.pin(_shelf.value)
-        gamesVal?.let { games.value = it }
-        familyVal?.let { familyGames.value = it }
+        gamesVal?.let { loadedGames -> games.value = loadedGames.map { it.withCanonicalIdentity() } }
+        familyVal?.let { loadedFamily -> familyGames.value = loadedFamily.map { it.withCanonicalIdentity() } }
+        val initialPrefs = settings.syncPrefs.first()
+        _libraryStale.value = initialPrefs.libraryStale
+        _libraryStaleReason.value = initialPrefs.libraryStaleReason
         synchronized(enrichmentLock) {
             initialStore?.let { list -> store.value = list.associateBy { it.appId } }
             initialProton?.let { list -> proton.value = list.associateBy { it.appId } }
@@ -3326,3 +3726,8 @@ class LibraryRepository(
         }
     }
 }
+
+
+private enum class LibraryRepositoryReason { IMPLAUSIBLE_DROP, FETCH_FAILED, INCOMPLETE_COUNT }
+private const val NON_STEAM_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+private const val NON_STEAM_MAX_PER_PASS = 80

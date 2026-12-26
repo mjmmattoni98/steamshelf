@@ -35,6 +35,7 @@ import androidx.lifecycle.viewModelScope
 import dev.steamshelf.AppContainer
 import dev.steamshelf.R
 import dev.steamshelf.data.Backup
+import dev.steamshelf.data.BackupBundle
 import dev.steamshelf.data.MAX_BACKUP_BYTES
 import dev.steamshelf.media.Change
 import dev.steamshelf.media.Operation
@@ -85,24 +86,37 @@ class DataViewModel(private val container: AppContainer) : ViewModel() {
         null
     }
 
-    fun saveBackup(resolver: ContentResolver, target: Uri) = run {
+    fun saveBackup(resolver: ContentResolver, target: Uri, includeImages: Boolean = false) = run {
         val connection = container.settings.serverConnection.first()
-        val backup = if (connection != null) container.serverApi.backup(connection) else repository.backup()
+        val bytes = if (includeImages) {
+            if (connection != null) container.serverApi.backupBytes(connection, includeImages = true)
+            else repository.backupArchive(container.json)
+        } else {
+            val backup = if (connection != null) container.serverApi.backup(connection) else repository.backup()
+            container.json.encodeToString(Backup.serializer(), backup).toByteArray()
+        }
         withContext(Dispatchers.IO) {
             val out = resolver.openOutputStream(target, "wt") ?: throw IOException("The file can't be written.")
-            out.use { it.write(container.json.encodeToString(Backup.serializer(), backup).toByteArray()) }
+            out.use { it.write(bytes) }
         }
         UiText.Res(R.string.settings_backup_saved)
     }
 
     fun restore(resolver: ContentResolver, source: Uri, replace: Boolean) = run {
-        val backup = withContext(Dispatchers.IO) {
-            val bytes = resolver.openInputStream(source)?.use { it.readUpTo(MAX_BACKUP_BYTES.toInt()) } ?: throw IOException("The file can't be read.")
-            runCatching { container.json.decodeFromString(Backup.serializer(), bytes.decodeToString()) }.getOrNull()?.takeIf { it.app == "OmniShelf" }
-        } ?: return@run UiText.Res(R.string.settings_backup_invalid)
+        val bytes = withContext(Dispatchers.IO) {
+            resolver.openInputStream(source)?.use { it.readUpTo(BackupBundle.MAX_ARCHIVE_BYTES.toInt()) }
+                ?: throw IOException("The file can't be read.")
+        }
         val connection = container.settings.serverConnection.first()
-        val done = if (connection != null) container.serverApi.restore(connection, backup, replace).also { if (it) repository.triggerServerSync() }
-            else repository.restore(backup, replace)
+        val done = try {
+            if (connection != null) {
+                container.serverApi.restoreBackupBytes(connection, bytes, replace).also { if (it) repository.triggerServerSync() }
+            } else {
+                repository.restoreBytes(bytes, replace, container.json)
+            }
+        } catch (_: IllegalArgumentException) {
+            return@run UiText.Res(R.string.settings_backup_invalid)
+        }
         UiText.Res(if (done) R.string.settings_backup_restored else R.string.settings_backup_wait)
     }
 
@@ -136,6 +150,9 @@ fun DataSections(vm: DataViewModel, onImport: () -> Unit) {
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) vm.saveBackup(resolver, uri)
     }
+    val saveImages = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.saveBackup(resolver, uri, includeImages = true)
+    }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoring = uri }
 
     SectionCard(stringResource(R.string.settings_pace)) {
@@ -160,6 +177,7 @@ fun DataSections(vm: DataViewModel, onImport: () -> Unit) {
         Hint(stringResource(R.string.settings_backup_hint))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { save.launch("omnishelf-${LocalDate.now()}.json") }, enabled = !busy) { Text(stringResource(R.string.settings_backup_save)) }
+            OutlinedButton(onClick = { saveImages.launch("omnishelf-${LocalDate.now()}.zip") }, enabled = !busy) { Text(stringResource(R.string.pf_images_backup)) }
             // File managers disagree on the type of a .json file, so its content decides.
             OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }, enabled = !busy) { Text(stringResource(R.string.settings_backup_restore)) }
             OutlinedButton(onClick = onImport) { Text(stringResource(R.string.settings_import_history)) }

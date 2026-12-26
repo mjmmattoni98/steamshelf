@@ -16,6 +16,20 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.HexFormat
 
+/** Public metadata for a scoped desktop-agent token (never contains the hash or raw secret). */
+data class AgentTokenInfo(
+    val id: String,
+    val label: String,
+    val createdAt: Long,
+    val lastUsedAt: Long = 0,
+)
+
+@kotlinx.serialization.Serializable
+private data class StoredAgentTokens(val entries: Map<String, Entry> = emptyMap()) {
+    @kotlinx.serialization.Serializable
+    data class Entry(val id: String, val label: String, val createdAt: Long, val lastUsedAt: Long = 0)
+}
+
 data class ServerPrefs(
     /** Steam language code for store text and tag names (on the phone this follows the device language). */
     val storeLanguage: String = SteamLanguage.ENGLISH,
@@ -40,7 +54,78 @@ class ServerSettings private constructor(
         val INTEGRATIONS = stringPreferencesKey("media_integrations_v1")
         val API_TOKEN_HASH = stringPreferencesKey("api_token_hash")
         val SHELF_VIEW = stringPreferencesKey("shelf_view_v1")
+        val AGENT_TOKENS = stringPreferencesKey("agent_tokens_v1")
     }
+
+    /** Creates a token that can ONLY submit desktop session reports; shown once to the owner. */
+    suspend fun generateAgentToken(label: String): Pair<AgentTokenInfo, String> {
+        val cleanLabel = label.trim().replace(Regex("\\s+"), " ").take(60).ifBlank { "Agente de sesiones" }
+        val bytes = ByteArray(32).also(SecureRandom()::nextBytes)
+        val token = "osag_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val hashHex = sha256Hex(token)
+        val id = java.util.UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        store.edit { p ->
+            val current = decodeAgentTokens(p[Keys.AGENT_TOKENS])
+            p[Keys.AGENT_TOKENS] = tokenJson.encodeToString(
+                StoredAgentTokens.serializer(),
+                StoredAgentTokens(current.entries + (hashHex to StoredAgentTokens.Entry(id, cleanLabel, now, 0))),
+            )
+        }
+        return AgentTokenInfo(id, cleanLabel, now, 0) to token
+    }
+
+    suspend fun revokeAgentToken(id: String): Boolean {
+        var removed = false
+        store.edit { p ->
+            val current = decodeAgentTokens(p[Keys.AGENT_TOKENS])
+            val filtered = current.entries.filterValues { it.id != id }
+            removed = filtered.size != current.entries.size
+            if (removed) {
+                if (filtered.isEmpty()) p.remove(Keys.AGENT_TOKENS)
+                else p[Keys.AGENT_TOKENS] = tokenJson.encodeToString(StoredAgentTokens.serializer(), StoredAgentTokens(filtered))
+            }
+        }
+        return removed
+    }
+
+    suspend fun revokeAllAgentTokens() = store.edit { it.remove(Keys.AGENT_TOKENS) }
+
+    suspend fun listAgentTokens(): List<AgentTokenInfo> =
+        decodeAgentTokens(store.data.first()[Keys.AGENT_TOKENS]).entries.values
+            .map { AgentTokenInfo(it.id, it.label, it.createdAt, it.lastUsedAt) }
+            .sortedByDescending { it.createdAt }
+
+    /** Constant-time hash comparison; returns the token ID on success so callers can scope authorization. */
+    suspend fun agentTokenIdFor(candidate: String): String? {
+        if (!candidate.startsWith("osag_") || candidate.length > 128) return null
+        val actual = sha256(candidate)
+        val entries = decodeAgentTokens(store.data.first()[Keys.AGENT_TOKENS]).entries
+        val entry = entries.entries.firstOrNull { (hashHex, _) ->
+            val expected = runCatching { HexFormat.of().parseHex(hashHex) }.getOrNull() ?: return@firstOrNull false
+            MessageDigest.isEqual(expected, actual)
+        }?.value ?: return null
+        return entry.id
+    }
+
+    suspend fun verifyAgentToken(candidate: String): Boolean = agentTokenIdFor(candidate) != null
+
+    suspend fun noteAgentTokenUsed(tokenId: String, epochMillis: Long = System.currentTimeMillis()) {
+        store.edit { p ->
+            val current = decodeAgentTokens(p[Keys.AGENT_TOKENS])
+            val updated = current.entries.mapValues { (_, entry) ->
+                if (entry.id == tokenId && epochMillis - entry.lastUsedAt >= AGENT_TOUCH_INTERVAL_MS)
+                    entry.copy(lastUsedAt = epochMillis) else entry
+            }
+            if (updated != current.entries) {
+                p[Keys.AGENT_TOKENS] = tokenJson.encodeToString(StoredAgentTokens.serializer(), StoredAgentTokens(updated))
+            }
+        }
+    }
+
+    private fun decodeAgentTokens(raw: String?): StoredAgentTokens =
+        raw?.let { runCatching { tokenJson.decodeFromString(StoredAgentTokens.serializer(), it) }.getOrNull() }
+            ?: StoredAgentTokens()
 
     /** The Library's last view as its canonical query string; a bare /library opens it again. */
     suspend fun shelfView(): String? = store.data.first()[Keys.SHELF_VIEW]
@@ -99,6 +184,8 @@ class ServerSettings private constructor(
             MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
 
         private fun sha256Hex(value: String): String = HexFormat.of().formatHex(sha256(value))
+        private const val AGENT_TOUCH_INTERVAL_MS = 15L * 60 * 1000
+        private val tokenJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
         /** Opens the settings and waits for the first read, so [prefs] never shows defaults over stored values. */
         suspend fun open(store: DataStore<Preferences>, scope: CoroutineScope): ServerSettings {

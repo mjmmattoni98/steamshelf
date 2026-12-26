@@ -6,8 +6,12 @@ import dev.steamshelf.model.GameRating
 import dev.steamshelf.model.PlayStatus
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -104,7 +108,14 @@ private fun Entry.filledFrom(other: Entry): Entry {
     val base = if (untouched && other.stage != Stage.PENDING)
         copy(stage = other.stage, progress = other.progress, season = other.season, percent = other.percent) else this
     val (from, to) = if (base.stage == other.stage) joinDates(base.started, base.finished, other.started, other.finished) else base.started to base.finished
-    return base.copy(rating = rating ?: other.rating, notes = notes.ifBlank { other.notes },
+    val mergedWork = work.copy(
+        platforms = (work.platforms + other.work.platforms).distinct().take(16),
+        externalIds = (other.work.externalIds + work.externalIds).entries.take(16).associate { it.key to it.value },
+        gameUuid = work.gameUuid.ifBlank { other.work.gameUuid },
+        addedAt = work.addedAt ?: other.work.addedAt,
+        steamId = work.steamId ?: other.work.steamId,
+    )
+    return base.copy(work = mergedWork, rating = rating ?: other.rating, notes = notes.ifBlank { other.notes },
         started = from, finished = to, runs = runs.ifEmpty { other.runs })
 }
 
@@ -128,6 +139,14 @@ data class Work(
     val ownLength: Boolean = false,
     /** Only the minutes are the owner's: which episodes exist still comes from the catalog. */
     val ownMinutes: Boolean = false,
+    /** Non-Steam platforms for games imported from retro or multi-store catalogs. */
+    val platforms: List<String> = emptyList(),
+    /** External catalog IDs (`igdb`, `gog`, …) independent of [steamId]. */
+    val externalIds: Map<String, String> = emptyMap(),
+    /** Canonical game identity for non-Steam game works. */
+    val gameUuid: String = "",
+    /** When the game was added to a platform library, epoch milliseconds. */
+    val addedAt: Long? = null,
 ) {
     /** Episodes, or pages, that can be watched or read today. */
     val available: Int? get() = when {
@@ -190,6 +209,14 @@ data class Work(
         require(seasons.size <= 200 && seasons.all { it in 0..5000 }) { "Season lengths are out of range." }
         require(imdb == null || imdb.matches(IMDB_REGEX)) { "Invalid IMDb identifier." }
         require(isbn == null || isbn.matches(ISBN_REGEX)) { "ISBN must be 13 digits." }
+        require(platforms.size <= 16 && platforms.all { it.isNotBlank() && it.length <= 80 && it.none(Char::isISOControl) }) {
+            "Platforms are invalid."
+        }
+        require(externalIds.size <= 16 && externalIds.all { (k, v) ->
+            k.matches(Regex("[a-z0-9_]{1,24}")) && v.isNotBlank() && v.length <= 100 && v.none(Char::isISOControl)
+        }) { "External IDs are invalid." }
+        require(gameUuid.length <= 64 && gameUuid.none(Char::isISOControl)) { "Game identifier is invalid." }
+        require(addedAt == null || addedAt in 0..MAX_DATE) { "Added date is out of range." }
         fun validHttps(url: String?) = url == null || (url.length <= 1024 && url.toHttpUrlOrNull()?.isHttps == true)
         require(validHttps(link) && validHttps(image) && validHttps(article)) {
             "External links must be valid HTTPS URLs."
@@ -348,7 +375,7 @@ data class Entry(
 const val MAX_NOTES = 2000
 const val MAX_RUNS = 50
 
-private fun validateDates(started: Long?, finished: Long?, runs: List<Run>) {
+internal fun validateDates(started: Long?, finished: Long?, runs: List<Run>) {
     require(runs.size <= MAX_RUNS) { "Too many earlier times." }
     (runs.flatMap { listOf(it.started, it.finished) } + started + finished).forEach {
         require(it == null || it in 0..MAX_DATE) { "The date is out of range." }
@@ -411,7 +438,10 @@ fun GameItem.asEntry(tags: Map<Int, String>): Entry = Entry(
         store?.tagIds.orEmpty().mapNotNull { tags[it] }.take(12), capsuleUrls.firstOrNull { it.startsWith("https://") },
         steamAppId?.let { "https://store.steampowered.com/app/$it/" }, store?.shortDescription.orEmpty().take(1500),
         beatHours?.let { (it * 60).toInt() }, score = store?.reviewPercent?.let { Score("Steam", it.toDouble(), 100, store.reviewCount, percent = true) },
-        steamId = steamAppId),
+        steamId = steamAppId,
+        platforms = game.platforms,
+        externalIds = (store?.externalIds.orEmpty() + (steamAppId?.let { mapOf("steam" to it.toString()) } ?: emptyMap())).entries.take(16).associate { it.key to it.value },
+        gameUuid = game.gameUuid),
     when { dropped -> Stage.DROPPED; beaten -> Stage.DONE; playing || game.playtimeForever > 0 -> Stage.ACTIVE; else -> Stage.PENDING },
     game.playtimeForever, rating = rating, changed = game.lastPlayed * 1000,
 )
@@ -452,10 +482,24 @@ enum class Operation {
      * [Change.status], and the history forgets it. Refused when the title has changed since [Change.revision].
      */
     UNDO,
+    /** Resolves field conflicts stored in [Shelf.conflicts] using [Change.resolutions]. */
+    RESOLVE_CONFLICT,
+    /** Starts a cross-media session timer on [Change.deviceId] for [Change.key]. */
+    SESSION_START,
+    /** Pauses the session [Change.sessionId]. */
+    SESSION_PAUSE,
+    /** Resumes (or extends past the cap and resumes) the session [Change.sessionId]. */
+    SESSION_RESUME,
+    /** Extends the cap of session [Change.sessionId] by [SESSION_EXTEND_SECONDS] and resumes it. */
+    SESSION_EXTEND,
+    /** Stops session [Change.sessionId], recording [Change.durationMinutes] or the settled seconds. */
+    SESSION_STOP,
+    SOUVENIR_SAVE,
+    SOUVENIR_DELETE,
 }
 
 /** What this version writes in [Change.schema]. */
-const val CHANGE_SCHEMA = 2
+const val CHANGE_SCHEMA = 3
 const val MAX_HISTORY = 2000
 const val MAX_VIEWS = 30
 const val MAX_ENTRIES = 5000
@@ -473,7 +517,7 @@ data class ShelfChangeAck(
     val deltaAck: Boolean = true,
 )
 
-@Serializable
+@Serializable(with = ChangeSerializer::class)
 data class Change(
     val op: Operation, val key: String = "", val entry: Entry? = null, val list: String = "",
     val name: String = "", val revision: Long,
@@ -483,14 +527,121 @@ data class Change(
     val at: Long? = null,
     /** 0 in what older apps send. They drop the fields they don't know, see [upgraded]. */
     val schema: Int = 0,
+    /** Idempotency key. Fresh changes get a UUID; legacy JSON without it decodes to "". */
+    val opId: String = UUID.randomUUID().toString(),
+    /** Snapshot the client edited, used only for three-way merging when the target changed since [revision]. */
+    val baseEntry: Entry? = null,
+    val baseGame: GameLog? = null,
+    val baseListKeys: List<String>? = null,
+    val baseListName: String? = null,
+    val conflictId: String = "",
+    val resolutions: Map<String, ConflictChoice> = emptyMap(),
+    val deviceId: String = "",
+    val sessionKind: Kind = Kind.GAME,
+    val durationMinutes: Int? = null,
+    /** Target session id for SESSION_PAUSE / SESSION_RESUME / SESSION_EXTEND / SESSION_STOP. */
+    val sessionId: String = "",
+    val souvenir: Souvenir? = null,
 ) {
     /** An older app sends a title back without its dates and length. Those are kept rather than erased. */
     fun upgraded(shelf: Shelf): Change {
-        if (schema >= CHANGE_SCHEMA || op != Operation.SAVE || entry == null) return this
+        if (schema >= CHANGE_SCHEMA || baseEntry != null || op != Operation.SAVE || entry == null) return this
         val before = shelf.entries[key] ?: return this
         return copy(entry = entry.copy(work = entry.work.withLengthOf(before.work),
             started = before.started, finished = before.finished, runs = before.runs))
     }
+}
+
+/** Surrogate so legacy payloads missing `opId` decode to `""`, while fresh in-memory changes carry a UUID. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+private data class ChangeSurrogate(
+    val op: Operation, val key: String = "", val entry: Entry? = null, val list: String = "",
+    val name: String = "", val revision: Long,
+    val game: GameLog? = null, val view: SavedView? = null, val value: Int? = null,
+    val status: PlayStatus? = null, val at: Long? = null, val schema: Int = 0,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val opId: String? = null,
+    val baseEntry: Entry? = null, val baseGame: GameLog? = null,
+    val baseListKeys: List<String>? = null, val baseListName: String? = null,
+    val conflictId: String = "", val resolutions: Map<String, ConflictChoice> = emptyMap(),
+    val deviceId: String = "", val sessionKind: Kind = Kind.GAME, val durationMinutes: Int? = null,
+    val sessionId: String = "",
+    val souvenir: Souvenir? = null,
+)
+
+object ChangeSerializer : KSerializer<Change> {
+    override val descriptor: SerialDescriptor = ChangeSurrogate.serializer().descriptor
+
+    override fun serialize(encoder: Encoder, value: Change) {
+        encoder.encodeSerializableValue(
+            ChangeSurrogate.serializer(),
+            ChangeSurrogate(
+                op = value.op, key = value.key, entry = value.entry, list = value.list, name = value.name,
+                revision = value.revision, game = value.game, view = value.view, value = value.value,
+                status = value.status, at = value.at, schema = value.schema, opId = value.opId,
+                baseEntry = value.baseEntry, baseGame = value.baseGame, baseListKeys = value.baseListKeys,
+                baseListName = value.baseListName, conflictId = value.conflictId, resolutions = value.resolutions,
+                deviceId = value.deviceId, sessionKind = value.sessionKind, durationMinutes = value.durationMinutes,
+                sessionId = value.sessionId, souvenir = value.souvenir,
+            ),
+        )
+    }
+
+    override fun deserialize(decoder: Decoder): Change {
+        val s = decoder.decodeSerializableValue(ChangeSurrogate.serializer())
+        return Change(
+            op = s.op, key = s.key, entry = s.entry, list = s.list, name = s.name, revision = s.revision,
+            game = s.game, view = s.view, value = s.value, status = s.status, at = s.at, schema = s.schema,
+            opId = s.opId.orEmpty(), baseEntry = s.baseEntry, baseGame = s.baseGame,
+            baseListKeys = s.baseListKeys, baseListName = s.baseListName, conflictId = s.conflictId,
+            resolutions = s.resolutions, deviceId = s.deviceId, sessionKind = s.sessionKind,
+            durationMinutes = s.durationMinutes, sessionId = s.sessionId, souvenir = s.souvenir,
+        )
+    }
+}
+
+private val LIST_CONCURRENCY_OPS = setOf(
+    Operation.CREATE, Operation.RENAME, Operation.DELETE,
+    Operation.ADD, Operation.UNLINK, Operation.UP, Operation.DOWN,
+)
+private const val LIST_TOMBSTONE_TTL_MS = 30L * 86_400_000L
+private const val MAX_LIST_TOMBSTONES = 5_000
+internal const val MAX_APPLIED_OPERATION_IDS = 4_000
+
+internal fun recordAppliedOperation(existing: List<String>, opId: String): List<String> =
+    if (opId.isBlank()) existing else (existing + opId).takeLast(MAX_APPLIED_OPERATION_IDS)
+
+private fun validateChangeEnvelope(change: Change) {
+    require(change.opId.isEmpty() || (change.opId.length <= 80 && change.opId.matches(SAFE_ID_CHARS))) {
+        "Invalid operation identifier."
+    }
+    require(change.deviceId.length <= 64 && (change.deviceId.isEmpty() || change.deviceId.matches(SAFE_ID_CHARS))) {
+        "Invalid device identifier."
+    }
+    require(change.sessionId.isEmpty() || (change.sessionId.length <= 80 && change.sessionId.matches(SAFE_ID_CHARS))) {
+        "Invalid session identifier."
+    }
+    require(change.conflictId.length <= 160 && change.conflictId.none(Char::isISOControl)) { "Invalid conflict identifier." }
+    require(change.resolutions.size <= 16 && change.resolutions.keys.all { it in KNOWN_CONFLICT_GROUPS }) {
+        "Too many or unknown conflict groups."
+    }
+    require(change.baseListKeys == null || (change.baseListKeys.size <= 5_000 && change.baseListKeys.all { it.length <= 64 })) {
+        "Invalid base list keys."
+    }
+    require(change.baseListName == null || change.baseListName.length <= 120) { "Invalid base list name." }
+}
+
+private fun pruneListTombstones(
+    tombstones: Map<String, Map<String, Long>>, listIds: Set<String>, now: Long,
+): Map<String, Map<String, Long>> {
+    val cutoff = now - LIST_TOMBSTONE_TTL_MS
+    return tombstones.mapNotNull { (listId, items) ->
+        if (listId !in listIds) return@mapNotNull null
+        val kept = items.filterValues { it >= cutoff }
+            .entries.sortedByDescending { it.value }.take(MAX_LIST_TOMBSTONES)
+            .associate { it.key to it.value }
+        if (kept.isEmpty()) null else listId to kept
+    }.toMap()
 }
 
 @Serializable
@@ -509,10 +660,24 @@ data class Shelf(
     val dismissed: List<String> = emptyList(),
     /** 1 once finish dates were recovered from the history older versions kept. */
     val version: Int = 0,
+    /** Unresolved field-level merge conflicts, newest first, at most 100. */
+    val conflicts: List<FieldConflict> = emptyList(),
+    /** Cross-media session timers, at most one per device and at most 32 overall. */
+    val activeSessions: List<ActiveSession> = emptyList(),
+    /** Completed session timers, newest first, at most 5,000. Kept separate from Diary [history]. */
+    val sessionHistory: List<SessionRecord> = emptyList(),
+    /** Internal dedupe ring (never part of [etag]), max 4,000. */
+    val appliedOperationIds: List<String> = emptyList(),
+    val listTombstones: Map<String, Map<String, Long>> = emptyMap(),
+    val listItemTimestamps: Map<String, Map<String, Long>> = emptyMap(),
+    val listOrderTimestamps: Map<String, Long> = emptyMap(),
+    val listNameTimestamps: Map<String, Long> = emptyMap(),
+    /** Private achievement/journal screenshots; metadata syncs with the shelf, binary stays opt-in for backups. */
+    val souvenirs: List<Souvenir> = emptyList(),
 ) {
     @Transient @Volatile private var cachedEtag: String? = null
 
-    /** Full content fingerprint covering all mutable entries, works, lists, history, and target revisions. */
+    /** Full content fingerprint covering visible state, conflicts and sessions (never internal dedupe rings). */
     val etag: String get() = cachedEtag ?: computeEtag().also { cachedEtag = it }
 
     private fun computeEtag(): String {
@@ -539,39 +704,89 @@ data class Shelf(
         h = h * 31 + upNext.hashCode()
         h = h * 31 + dismissed.hashCode()
         h = h * 31 + version
+        h = h * 31 + conflicts.hashCode()
+        h = h * 31 + activeSessions.hashCode()
+        h = h * 31 + sessionHistory.hashCode()
+        h = h * 31 + souvenirs.hashCode()
         return "\"shelf-$revision-${java.lang.Long.toHexString(h)}\""
     }
+
+    private fun isRelaxedList(change: Change): Boolean =
+        change.schema >= CHANGE_SCHEMA || change.baseListKeys != null || change.baseListName != null
 
     private fun checkTargetConflict(change: Change) {
         require(change.revision in 0..revision) { "The shelf has changed. Refresh before saving." }
         if (change.revision == revision) return
+        val relaxedList = change.op in LIST_CONCURRENCY_OPS && isRelaxedList(change)
+        val mergeableSave = change.op == Operation.SAVE && change.baseEntry != null
+        val mergeableGame = change.op == Operation.GAME && change.baseGame != null
         val hasTrackedRevs = entryRevisions.isNotEmpty() || listRevisions.isNotEmpty()
-        if (!hasTrackedRevs) {
-            require(false) { "The shelf has changed. Refresh before saving." }
+        require(hasTrackedRevs || relaxedList || mergeableSave || mergeableGame) {
+            "The shelf has changed. Refresh before saving."
         }
         when (change.op) {
             Operation.VIEW, Operation.VIEW_DELETE, Operation.PACE, Operation.DISMISS -> Unit
-            Operation.SAVE, Operation.REMOVE, Operation.GAME, Operation.UNDO -> {
+            Operation.SAVE -> {
+                if (!mergeableSave) {
+                    val lastMod = entryRevisions[change.key] ?: 0L
+                    require(lastMod <= change.revision) { "This title was updated elsewhere. Refresh before saving." }
+                }
+            }
+            Operation.GAME -> {
+                if (!mergeableGame) {
+                    val lastMod = entryRevisions[change.key] ?: 0L
+                    require(lastMod <= change.revision) { "This title was updated elsewhere. Refresh before saving." }
+                }
+            }
+            Operation.REMOVE, Operation.UNDO -> {
                 val lastMod = entryRevisions[change.key] ?: 0L
                 require(lastMod <= change.revision) { "This title was updated elsewhere. Refresh before saving." }
             }
             Operation.CREATE -> {
-                val normalized = runCatching { GameList.normalizeName(change.name) }.getOrNull()
-                if (normalized != null) {
-                    require(lists.none { it.name.equals(normalized, ignoreCase = true) }) { "A list with that name already exists." }
+                val proposedExisting = change.list.matches(LIST_ID_REGEX) && lists.any { it.id == change.list }
+                if (!relaxedList && !proposedExisting) {
+                    val normalized = runCatching { GameList.normalizeName(change.name) }.getOrNull()
+                    if (normalized != null) {
+                        require(lists.none { it.name.equals(normalized, ignoreCase = true) }) { "A list with that name already exists." }
+                    }
                 }
             }
             else -> {
-                val lastMod = listRevisions[change.list] ?: 0L
-                require(lastMod <= change.revision) { "This list was updated elsewhere. Refresh before saving." }
+                if (!relaxedList) {
+                    val lastMod = listRevisions[change.list] ?: 0L
+                    require(lastMod <= change.revision) { "This list was updated elsewhere. Refresh before saving." }
+                }
             }
         }
     }
 
     fun apply(change: Change, games: Set<String>, now: Long, createdListId: String? = null): Shelf {
+        validateChangeEnvelope(change)
+        if (change.opId.isNotBlank() && change.opId in appliedOperationIds) return this
+        if (isSessionOperation(change.op)) return applySessionChange(change, now, games)
+        if (change.op == Operation.SOUVENIR_SAVE || change.op == Operation.SOUVENIR_DELETE) {
+            return applySouvenirChange(change)
+        }
+        if (change.op == Operation.RESOLVE_CONFLICT) return applyResolveConflict(change, now)
+
         checkTargetConflict(change)
         val nextRev = revision + 1
         val key = change.key
+        val opTime = (change.at ?: now).coerceIn(0L, now + 60_000L)
+        val lastMod = entryRevisions[key] ?: 0L
+
+        if (change.op == Operation.SAVE && lastMod > change.revision) {
+            if (change.baseEntry == null) throw IllegalArgumentException("This title was updated elsewhere. Refresh before saving.")
+            return applyEntryMerge(change, now)
+        }
+        if (change.op == Operation.GAME && lastMod > change.revision) {
+            if (change.baseGame == null) throw IllegalArgumentException("This title was updated elsewhere. Refresh before saving.")
+            return applyGameMerge(change, games, now)
+        }
+        if (change.op in LIST_CONCURRENCY_OPS && change.op != Operation.CREATE && isRelaxedList(change)) {
+            return applyRelaxedListChange(change, games, now, opTime, nextRev)
+        }
+
         val updated = when (change.op) {
             Operation.SAVE -> {
                 val before = entries[key]
@@ -582,10 +797,7 @@ data class Shelf(
                     "Entry key or media category does not match."
                 }
                 require(entries.size < MAX_ENTRIES || key in entries) { "Shelf limit reached (5,000 works)." }
-                // Editing notes, dates or the length isn't progress.
-                val progressed = before == null || before.stage != entry.stage || before.progress != entry.progress ||
-                    before.season != entry.season || before.percent != entry.percent || before.rating != entry.rating ||
-                    before.runs != entry.runs
+                val progressed = isProgressChange(before, entry)
                 copy(
                     entries = entries + (key to entry),
                     history = if (progressed) (listOf(Activity.of(entry, now)) + history).take(MAX_HISTORY) else history,
@@ -596,18 +808,29 @@ data class Shelf(
             Operation.REMOVE -> {
                 require(key in entries) { "Work is not in your shelf." }
                 val touchedLists = lists.filter { key in it.keys }.associate { it.id to nextRev }
+                val updatedTombs = lists.associate { list ->
+                    list.id to ((listTombstones[list.id].orEmpty()) + (key to opTime))
+                }.filterValues { it.isNotEmpty() }
+                val updatedItemTs = listItemTimestamps.mapValues { (_, m) -> m - key }.filterValues { it.isNotEmpty() }
+                val listIds = lists.mapTo(HashSet()) { it.id }
                 copy(
                     entries = entries - key,
                     lists = lists.map { it.copy(keys = it.keys - key) },
                     entryRevisions = entryRevisions + (key to nextRev),
                     listRevisions = listRevisions + touchedLists,
+                    listTombstones = pruneListTombstones(updatedTombs, listIds, now),
+                    listItemTimestamps = updatedItemTs,
+                    conflicts = conflicts.filterNot { it.targetKey == key },
                 )
             }
             Operation.CREATE -> {
+                val proposedId = change.list.takeIf { id -> id.matches(LIST_ID_REGEX) }
+                if (proposedId != null && lists.any { it.id == proposedId }) {
+                    return finishAccepted(this, change, bumpRevision = false)
+                }
                 require(lists.size < 100) { "List limit reached (100 lists)." }
                 // A list made offline already has an ID, which other waiting changes use.
-                val proposed = change.list.takeIf { id -> id.matches(LIST_ID_REGEX) && lists.none { it.id == id } }
-                val created = CollectionList(createdListId ?: proposed ?: UUID.randomUUID().toString(), newName(change.name))
+                val created = CollectionList(createdListId ?: proposedId ?: UUID.randomUUID().toString(), newName(change.name))
                 copy(
                     lists = lists + created,
                     listRevisions = listRevisions + (created.id to nextRev),
@@ -667,21 +890,303 @@ data class Shelf(
                         require(index >= 0 && to in target.keys.indices) { "Cannot move item further in that direction." }
                         target.copy(keys = target.keys.toMutableList().apply { add(to, removeAt(index)) })
                     }
-                    else -> error("Unhandled list change.")
+                    else -> throw IllegalArgumentException("Unhandled list change.")
                 }
                 copy(
                     lists = lists.mapNotNull { if (it.id == target.id) next else it },
                     listRevisions = listRevisions + (target.id to nextRev),
+                    listTombstones = if (next == null) listTombstones - target.id else listTombstones,
+                    listItemTimestamps = if (next == null) listItemTimestamps - target.id else listItemTimestamps,
+                    listOrderTimestamps = if (next == null) listOrderTimestamps - target.id else listOrderTimestamps,
+                    listNameTimestamps = if (next == null) listNameTimestamps - target.id else listNameTimestamps,
                 )
             }
         }
-        return updated.copy(revision = nextRev)
+        return finishAccepted(updated, change, bumpRevision = true)
+    }
+
+    private fun finishAccepted(next: Shelf, change: Change, bumpRevision: Boolean): Shelf = next.copy(
+        revision = if (bumpRevision) revision + 1 else revision,
+        appliedOperationIds = recordAppliedOperation(appliedOperationIds, change.opId),
+    )
+
+    private fun applyEntryMerge(change: Change, now: Long): Shelf {
+        val key = change.key
+        val before = entries[key] ?: throw IllegalArgumentException("This title was removed elsewhere. Refresh before saving.")
+        val base = requireNotNull(change.baseEntry) { "Missing base entry snapshot." }
+        val client = requireNotNull(change.entry) { "Missing entry payload." }.also { it.validate() }
+        require(before.work.key == key && base.work.key == key && client.work.key == key &&
+            before.work.kind == base.work.kind && before.work.kind == client.work.kind) {
+            "Entry key or media category does not match."
+        }
+        require(entries.size < MAX_ENTRIES || key in entries) { "Shelf limit reached (5,000 works)." }
+        val outcome = mergeEntryThreeWay(base, before, client, key, now, now)
+        val entryChanged = outcome.entry != before
+        val finalEntry = if (entryChanged) outcome.entry.copy(changed = now).also { it.validate() } else before
+        val nextConflicts = mergeConflicts(conflicts, outcome.conflicts)
+        val entryRevisionsNext = if (entryChanged) entryRevisions + (key to (revision + 1)) else entryRevisions
+        val next = copy(
+            entries = if (entryChanged) entries + (key to finalEntry) else entries,
+            history = if (entryChanged && isProgressChange(before, finalEntry)) {
+                (listOf(Activity.of(finalEntry, now)) + history).take(MAX_HISTORY)
+            } else history,
+            upNext = if (entryChanged) upNext.filterNot { it.work.key == key } else upNext,
+            entryRevisions = entryRevisionsNext,
+            conflicts = nextConflicts,
+        )
+        val visibleChanged = entryChanged || nextConflicts != conflicts
+        return finishAccepted(next, change, bumpRevision = visibleChanged)
+    }
+
+    private fun applyGameMerge(change: Change, games: Set<String>, now: Long): Shelf {
+        val key = change.key
+        require(key in games) { "Game not found." }
+        val client = requireNotNull(change.game) { "Missing game notes." }.also { it.validate() }
+        val base = requireNotNull(change.baseGame) { "Missing base game log." }
+        val before = gameLogs[key] ?: GameLog.EMPTY
+        val outcome = mergeGameLogThreeWay(base, before, client, key, now, now)
+        val nextLogs = if (outcome.game.isEmpty) gameLogs - key else gameLogs + (key to outcome.game)
+        val logChanged = nextLogs != gameLogs
+        val nextConflicts = mergeConflicts(conflicts, outcome.conflicts)
+        val next = copy(
+            gameLogs = nextLogs,
+            entryRevisions = if (logChanged) entryRevisions + (key to (revision + 1)) else entryRevisions,
+            conflicts = nextConflicts,
+        )
+        return finishAccepted(next, change, bumpRevision = logChanged || nextConflicts != conflicts)
+    }
+
+    private fun applyResolveConflict(change: Change, now: Long): Shelf {
+        val choices = change.resolutions
+        require(choices.isNotEmpty()) { "Choose MINE or SERVER for at least one conflict group." }
+        val groupName = change.name.trim().uppercase()
+        val byId = if (change.conflictId.isNotBlank()) conflicts.firstOrNull { it.id == change.conflictId } else null
+        val matches = when {
+            byId != null -> conflicts.filter {
+                it.targetKey == byId.targetKey && (it.id == byId.id || it.group in choices.keys)
+            }
+            change.conflictId.isNotBlank() -> emptyList()
+            change.key.isNotBlank() && groupName.isNotBlank() -> conflicts.filter {
+                it.targetKey == change.key && it.group == groupName
+            }
+            change.key.isNotBlank() -> conflicts.filter { it.targetKey == change.key && it.group in choices.keys }
+            else -> emptyList()
+        }
+        // Already resolved elsewhere: idempotent no-op, keep outbox retries from duplicating work.
+        if (matches.isEmpty()) return finishAccepted(this, change, bumpRevision = false)
+
+        val nextRev = revision + 1
+        var nextEntries = entries
+        var nextGameLogs = gameLogs
+        var nextEntryRevisions = entryRevisions
+        var nextHistory = history
+        val resolvedGroups = HashSet<Pair<String, String>>()
+
+        for (fc in matches) {
+            val validGroups = choices.keys.filter { g ->
+                if (fc.targetKind == ConflictTargetKind.ENTRY) g in ENTRY_CONFLICT_GROUPS else g in GAME_LOG_CONFLICT_GROUPS
+            }
+            if (validGroups.isEmpty()) continue
+            when (fc.targetKind) {
+                ConflictTargetKind.ENTRY -> {
+                    val current = nextEntries[fc.targetKey] ?: continue
+                    val serverSnap = fc.serverEntry ?: current
+                    val clientSnap = fc.clientEntry ?: serverSnap
+                    var updated = current
+                    for (group in validGroups) {
+                        val source = if (choices[group] == ConflictChoice.MINE) clientSnap else serverSnap
+                        updated = applyEntryGroupValue(updated, group, source)
+                        resolvedGroups += (fc.targetKey to group)
+                    }
+                    updated = finalizeMergedEntry(updated, current, now)
+                    if (updated != current) {
+                        updated = updated.copy(changed = now)
+                        updated.validate()
+                        nextEntries = nextEntries + (fc.targetKey to updated)
+                        nextEntryRevisions = nextEntryRevisions + (fc.targetKey to nextRev)
+                        if (isProgressChange(current, updated)) {
+                            nextHistory = (listOf(Activity.of(updated, now)) + nextHistory).take(MAX_HISTORY)
+                        }
+                    }
+                }
+                ConflictTargetKind.GAME_LOG -> {
+                    val current = nextGameLogs[fc.targetKey] ?: GameLog.EMPTY
+                    val serverSnap = fc.serverGame ?: current
+                    val clientSnap = fc.clientGame ?: serverSnap
+                    var updated = current
+                    for (group in validGroups) {
+                        val source = if (choices[group] == ConflictChoice.MINE) clientSnap else serverSnap
+                        updated = applyGameGroupValue(updated, group, source)
+                        resolvedGroups += (fc.targetKey to group)
+                    }
+                    if (runCatching { updated.validate() }.isFailure) updated = current
+                    val candidateMap = if (updated.isEmpty) nextGameLogs - fc.targetKey else nextGameLogs + (fc.targetKey to updated)
+                    if (candidateMap != nextGameLogs) {
+                        nextGameLogs = candidateMap
+                        nextEntryRevisions = nextEntryRevisions + (fc.targetKey to nextRev)
+                    }
+                }
+            }
+        }
+
+        val nextConflicts = conflicts.filterNot { (it.targetKey to it.group) in resolvedGroups }
+        val next = copy(
+            entries = nextEntries, gameLogs = nextGameLogs, entryRevisions = nextEntryRevisions,
+            history = nextHistory, conflicts = nextConflicts,
+        )
+        val visibleChanged = next != this
+        return finishAccepted(next, change, bumpRevision = visibleChanged)
+    }
+
+    private fun applyRelaxedListChange(
+        change: Change, games: Set<String>, now: Long, opTime: Long, nextRev: Long,
+    ): Shelf {
+        val key = change.key
+        if (change.op == Operation.DELETE) {
+            val exists = lists.any { it.id == change.list }
+            if (!exists && change.list !in listRevisions) {
+                throw IllegalArgumentException("That list no longer exists.")
+            }
+            val nextLists = if (exists) lists.filterNot { it.id == change.list } else lists
+            val remainingIds = nextLists.mapTo(HashSet()) { it.id }
+            val next = copy(
+                lists = nextLists,
+                listRevisions = if (exists) listRevisions + (change.list to nextRev) else listRevisions,
+                listTombstones = pruneListTombstones(listTombstones - change.list, remainingIds, now),
+                listItemTimestamps = (listItemTimestamps - change.list).filterKeys { it in remainingIds },
+                listOrderTimestamps = (listOrderTimestamps - change.list).filterKeys { it in remainingIds },
+                listNameTimestamps = (listNameTimestamps - change.list).filterKeys { it in remainingIds },
+            )
+            return finishAccepted(next, change, bumpRevision = exists)
+        }
+
+        val target = lists.firstOrNull { it.id == change.list }
+            ?: return finishAccepted(this, change, bumpRevision = false)
+        val listIds = lists.mapTo(HashSet()) { it.id }
+        val currentTombs = listTombstones[target.id].orEmpty()
+        val currentItemTs = listItemTimestamps[target.id].orEmpty()
+
+        fun withoutListTomb(item: String): Map<String, Map<String, Long>> {
+            val inner = currentTombs - item
+            val outer = listTombstones.toMutableMap().apply {
+                if (inner.isEmpty()) remove(target.id) else put(target.id, inner)
+            }
+            return pruneListTombstones(outer, listIds, now)
+        }
+
+        return when (change.op) {
+            Operation.ADD -> {
+                val tombTime = currentTombs[key]
+                when {
+                    key in target.keys -> {
+                        val innerItems = if (currentItemTs[key] != null) currentItemTs else currentItemTs + (key to opTime)
+                        val outerItems = listItemTimestamps.toMutableMap().apply { put(target.id, innerItems) }
+                        finishAccepted(
+                            copy(listTombstones = withoutListTomb(key), listItemTimestamps = outerItems),
+                            change, bumpRevision = false,
+                        )
+                    }
+                    tombTime != null && tombTime > opTime -> {
+                        finishAccepted(copy(listTombstones = pruneListTombstones(listTombstones, listIds, now)), change, bumpRevision = false)
+                    }
+                    key !in entries && key !in games -> {
+                        // The title is no longer available; ignore a stale add without poisoning the outbox.
+                        finishAccepted(copy(listTombstones = pruneListTombstones(listTombstones, listIds, now)), change, bumpRevision = false)
+                    }
+                    else -> {
+                        require(target.keys.size < 5_000) { "List item limit reached (5,000 items)." }
+                        val newKeys = (target.keys + key).distinct()
+                        val innerItems = (currentItemTs + (key to opTime)).filterKeys { it in newKeys }
+                        val outerItems = listItemTimestamps.toMutableMap().apply { put(target.id, innerItems) }
+                        finishAccepted(
+                            copy(
+                                lists = lists.map { if (it.id == target.id) it.copy(keys = newKeys) else it },
+                                listRevisions = listRevisions + (target.id to nextRev),
+                                listTombstones = withoutListTomb(key),
+                                listItemTimestamps = outerItems,
+                            ),
+                            change, bumpRevision = true,
+                        )
+                    }
+                }
+            }
+            Operation.UNLINK -> {
+                val tombTime = currentTombs[key]
+                val keptTomb = if (tombTime != null && tombTime >= opTime) tombTime else opTime
+                val outerTombs = listTombstones.toMutableMap().apply { put(target.id, currentTombs + (key to keptTomb)) }
+                val innerItems = currentItemTs - key
+                val outerItems = listItemTimestamps.toMutableMap().apply {
+                    if (innerItems.isEmpty()) remove(target.id) else put(target.id, innerItems)
+                }
+                val newKeys = target.keys - key
+                val changedVisible = newKeys != target.keys
+                finishAccepted(
+                    copy(
+                        lists = if (changedVisible) lists.map { if (it.id == target.id) it.copy(keys = newKeys) else it } else lists,
+                        listRevisions = if (changedVisible) listRevisions + (target.id to nextRev) else listRevisions,
+                        listTombstones = pruneListTombstones(outerTombs, listIds, now),
+                        listItemTimestamps = outerItems,
+                    ),
+                    change, bumpRevision = changedVisible,
+                )
+            }
+            Operation.UP, Operation.DOWN -> {
+                val lastOrder = listOrderTimestamps[target.id] ?: Long.MIN_VALUE
+                if (opTime < lastOrder) return finishAccepted(this, change, bumpRevision = false)
+                val index = target.keys.indexOf(key)
+                val to = index + if (change.op == Operation.UP) -1 else 1
+                if (index < 0 || to !in target.keys.indices) return finishAccepted(this, change, bumpRevision = false)
+                val moved = target.keys.toMutableList().apply { add(to, removeAt(index)) }
+                finishAccepted(
+                    copy(
+                        lists = lists.map { if (it.id == target.id) it.copy(keys = moved) else it },
+                        listRevisions = listRevisions + (target.id to nextRev),
+                        listOrderTimestamps = listOrderTimestamps + (target.id to opTime),
+                    ),
+                    change, bumpRevision = true,
+                )
+            }
+            Operation.RENAME -> {
+                val lastName = listNameTimestamps[target.id] ?: Long.MIN_VALUE
+                if (opTime < lastName) return finishAccepted(this, change, bumpRevision = false)
+                val normalized = newName(change.name, target.id)
+                val nameChanged = normalized != target.name
+                finishAccepted(
+                    copy(
+                        lists = if (nameChanged) lists.map { if (it.id == target.id) it.copy(name = normalized) else it } else lists,
+                        listRevisions = if (nameChanged) listRevisions + (target.id to nextRev) else listRevisions,
+                        listNameTimestamps = listNameTimestamps + (target.id to opTime),
+                    ),
+                    change, bumpRevision = nameChanged,
+                )
+            }
+            else -> throw IllegalArgumentException("Unhandled list change.")
+        }
     }
 
     private fun newName(raw: String, except: String? = null): String {
         val name = GameList.normalizeName(raw)
         require(lists.none { it.id != except && it.name.equals(name, true) }) { "A list with that name already exists." }
         return name
+    }
+
+    private fun applySouvenirChange(change: Change): Shelf {
+        val nextOps = recordAppliedOperation(appliedOperationIds, change.opId)
+        if (change.op == Operation.SOUVENIR_DELETE) {
+            val id = change.souvenir?.id?.takeIf { it.isNotBlank() } ?: change.key
+            if (id.isBlank()) return this
+            val next = souvenirs.filterNot { it.id == id }
+            if (next.size == souvenirs.size) return copy(appliedOperationIds = nextOps)
+            return copy(souvenirs = next, revision = revision + 1, appliedOperationIds = nextOps)
+        }
+        val item = requireNotNull(change.souvenir) { "Missing souvenir payload." }
+        item.validate()
+        val existing = souvenirs.firstOrNull { it.id == item.id }
+        if (existing != null && existing.updatedAt > item.updatedAt) {
+            return copy(appliedOperationIds = nextOps)
+        }
+        val next = (listOf(item) + souvenirs.filterNot { it.id == item.id }).take(MAX_SOUVENIRS)
+        return copy(souvenirs = next, revision = revision + 1, appliedOperationIds = nextOps)
     }
 
     /** Merge a standalone phone once. Never displace the owner's progress or negative game IDs. */
@@ -727,6 +1232,9 @@ data class Shelf(
             views = (views + other.views).distinctBy { it.name.lowercase() }.take(MAX_VIEWS),
             pagesPerHour = pagesPerHour ?: other.pagesPerHour?.takeIf { it in PACE_RANGE },
             dismissed = (dismissed + other.dismissed).distinct().takeLast(300),
+            souvenirs = (souvenirs + other.souvenirs).groupBy { it.id }.values.mapNotNull { group ->
+                group.maxByOrNull { it.updatedAt }?.takeIf { s -> runCatching { s.validate() }.isSuccess }
+            }.sortedByDescending { it.updatedAt }.take(MAX_SOUVENIRS),
         )
     }
 

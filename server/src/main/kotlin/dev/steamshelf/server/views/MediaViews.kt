@@ -84,7 +84,12 @@ private fun FlowContent.manualForm(v: View, locale: MediaLocale) {
     }
 }
 
-fun FlowContent.opinionPanel(v: View, filters: Filters, locale: MediaLocale = MediaLocale.ES, showAllReviews: Boolean = false) {
+data class TranslationViewData(val reviewId: String, val sourceLabel: String, val text: String)
+
+fun FlowContent.opinionPanel(
+    v: View, filters: Filters, locale: MediaLocale = MediaLocale.ES, showAllReviews: Boolean = false,
+    translation: TranslationViewData? = null,
+) {
     val es = locale == MediaLocale.ES
     val w = requireNotNull(v.detail).work
     val sources = "/settings/integrations?work=${v.browse.key.encodeURLParameter()}"
@@ -187,7 +192,7 @@ fun FlowContent.opinionPanel(v: View, filters: Filters, locale: MediaLocale = Me
                         p { +it }
                     }
                 }
-                reviewList(v.results.reviews, filters, v.browse.key, locale, showAllReviews)
+                reviewList(v.results.reviews, filters, v.browse.key, locale, showAllReviews, canTranslate = v.results.modelAvailable, translation = translation)
             }
         }
     }
@@ -242,6 +247,8 @@ private fun FlowContent.reviewList(
     key: String,
     locale: MediaLocale,
     showAll: Boolean = false,
+    canTranslate: Boolean = false,
+    translation: TranslationViewData? = null,
 ) {
     val es = locale == MediaLocale.ES
     form(action = "/media#opiniones", method = FormMethod.get, classes = "om-form om-box") {
@@ -286,7 +293,21 @@ private fun FlowContent.reviewList(
         article("om-box om-opinion") {
             a(r.link, target = "_blank") { rel = "noopener noreferrer"; +r.label(locale) }
             if (r.spoiler) strong { +" · Spoiler" }
+            if (translation != null && translation.reviewId == r.stableReviewId()) {
+                details {
+                    open = true
+                    summary { +(if (es) "Traducción · ${translation.sourceLabel} (el original sigue abajo)" else "Translation · ${translation.sourceLabel} (original below)") }
+                    p { +translation.text }
+                }
+            }
             expandableText(r.text, 640, Tx(locale))
+            if (canTranslate) {
+                form(action = "/titles/translate", method = FormMethod.post) {
+                    input(InputType.hidden, name = "key") { this.value = key }
+                    input(InputType.hidden, name = "review_id") { this.value = r.stableReviewId() }
+                    submit(if (es) "Traducir esta opinión" else "Translate this review", "ghost small")
+                }
+            }
         }
     }
     if (!showAll && shown.size > DEFAULT_REVIEW_PAGE_LIMIT) {

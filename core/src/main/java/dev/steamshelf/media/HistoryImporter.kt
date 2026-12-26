@@ -168,11 +168,46 @@ class HistoryImporter(
 }
 
 /** Always the same key for the same row, so importing the file again doesn't add it twice. */
-internal fun HistoryRow.manualWork() = Work("manual-${UUID.nameUUIDFromBytes("$kind:${title.titleWords()}:$year:${author.titleWords()}".toByteArray())}",
-    kind, title, year, by = author, total = total, isbn = isbn)
+internal fun HistoryRow.manualWork(): Work {
+    if (kind == Kind.GAME) {
+        val seed = externalIds["igdb"]?.let { "igdb:$it" }
+            ?: gameUuid.takeIf { it.isNotBlank() }
+            ?: "${dev.steamshelf.model.GameIdentity.normalizePart(title)}|${year ?: 0}|${platform.lowercase()}"
+        val uuid = GameIdentityUuid(seed)
+        val ids = (externalIds + ("igdb" to "")).filterValues { it.isNotBlank() }
+            .entries.filter { (k, _) -> k.matches(Regex("[a-z0-9_]{1,24}")) }.take(16).associate { it.key to it.value }
+        return Work(
+            "manual-$uuid", Kind.GAME, title.take(300), year, by = author.take(300),
+            platforms = (platforms + listOfNotNull(platform.takeIf { it.isNotBlank() })).distinct().take(16),
+            externalIds = ids, gameUuid = uuid, addedAt = addedAt,
+            steamId = ids["steam"]?.toIntOrNull()?.takeIf { it > 0 },
+        ).also { it.validate() }
+    }
+    return Work("manual-${UUID.nameUUIDFromBytes("$kind:${title.titleWords()}:$year:${author.titleWords()}".toByteArray())}",
+        kind, title, year, by = author, total = total, isbn = isbn, addedAt = addedAt)
+}
+
+private fun GameIdentityUuid(seed: String): String =
+    UUID.nameUUIDFromBytes("omnishelf-game:$seed".toByteArray(Charsets.UTF_8)).toString()
 
 internal fun HistoryRow.entry(work: Work): Entry {
     val end = work.total
-    return Entry(work, stage, progress = if (kind == Kind.ANIME && end != null) progress.coerceAtMost(end) else if (stage == Stage.DONE && kind == Kind.BOOK) end ?: progress else progress,
+    val resolved = if (kind == Kind.GAME) {
+        val mergedIds = (externalIds + work.externalIds).filterValues { it.isNotBlank() }.entries
+            .filter { (k, v) -> k.matches(Regex("[a-z0-9_]{1,24}")) && v.length <= 100 }.take(16).associate { it.key to it.value }
+        work.copy(
+            steamId = work.steamId ?: mergedIds["steam"]?.toIntOrNull()?.takeIf { it > 0 },
+            platforms = (work.platforms + platforms + listOfNotNull(platform.takeIf { it.isNotBlank() })).distinct().take(16),
+            externalIds = mergedIds,
+            gameUuid = work.gameUuid.ifBlank { gameUuid }.ifBlank { GameIdentityUuid("${title}|$platform") },
+            addedAt = work.addedAt ?: addedAt,
+        )
+    } else work
+    val resolvedProgress = if (kind == Kind.GAME) {
+        (if (minutesPlayed > 0) minutesPlayed else progress).coerceIn(0, 10_000_000)
+    } else if (kind == Kind.ANIME && end != null) progress.coerceAtMost(end)
+    else if (stage == Stage.DONE && kind == Kind.BOOK) end ?: progress else progress
+    val resolvedStage = if (kind == Kind.GAME && stage == Stage.PENDING && resolvedProgress > 0) Stage.ACTIVE else stage
+    return Entry(resolved, resolvedStage, progress = resolvedProgress,
         rating = rating, notes = notes, started = started, finished = finished, runs = runs)
 }

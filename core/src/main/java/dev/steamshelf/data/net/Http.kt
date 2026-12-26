@@ -20,6 +20,8 @@ data class HttpResult(
     val etag: String? = null,
     val mediaDelta: Boolean = false,
     val lastSync: Long? = null,
+    val libraryStale: Boolean? = null,
+    val libraryStaleReason: String? = null,
 ) {
     val isSuccessful: Boolean get() = code in 200..299
 }
@@ -58,6 +60,8 @@ suspend fun OkHttpClient.fetch(request: Request, maxBytes: Long = DEFAULT_MAX_HT
             HttpResult(
                 res.code, text, res.header("ETag"), res.header("X-OmniShelf-Media-Delta") == "1",
                 res.header(LAST_SYNC_HEADER)?.toLongOrNull()?.takeIf { it > 0 },
+                res.header("X-OmniShelf-Library-Stale")?.let { it == "1" || it.equals("true", ignoreCase = true) },
+                res.header("X-OmniShelf-Library-Stale-Reason")?.takeIf { it.isNotBlank() },
             )
         }
     }

@@ -115,6 +115,7 @@ fun GameDetailScreen(
     onBack: () -> Unit,
     onOpinions: () -> Unit,
     onOpenTag: (Int) -> Unit = {},
+    onOpenRelated: (String) -> Unit = {},
 ) {
     val loadState by viewModel.loadState.collectAsStateWithLifecycle()
     val item = (loadState as? GameLoadState.Ready)?.item
@@ -234,6 +235,7 @@ fun GameDetailScreen(
                 UnmatchedSteamCard(game, loading, onSearchSteam = viewModel::openSteamMatchDialog)
                 AlternativeTitleCard(game, busy = titleBusy, onSave = viewModel::saveCustomTitle)
             }
+            dev.steamshelf.ui.personal.GamePersonalExtras(game, onOpenRelated = onOpenRelated)
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -315,14 +317,28 @@ private fun Header(game: GameItem) {
                 Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SteamImage(
-                    urls = game.headerUrls,
-                    contentDescription = game.name,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(460f / 215f)
-                        .clip(RoundedCornerShape(12.dp)),
-                )
+                Box(Modifier.fillMaxWidth()) {
+                    SteamImage(
+                        urls = game.headerUrls,
+                        contentDescription = game.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(460f / 215f)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                    game.logoUrl?.let { logo ->
+                        SteamImage(
+                            urls = listOf(logo),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(12.dp)
+                                .height(48.dp)
+                                .fillMaxWidth(0.55f),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        )
+                    }
+                }
                 Text(game.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (game.customTitle != null) {
                     Text(

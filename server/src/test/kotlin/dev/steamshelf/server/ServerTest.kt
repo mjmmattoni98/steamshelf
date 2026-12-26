@@ -247,7 +247,8 @@ class ServerTest {
         assertTrue(art.headers[HttpHeaders.CacheControl]!!.contains("private"))
         assertTrue(cover.contentEquals(art.bodyAsBytes()))
         assertTrue(cover.contentEquals(phone.get("/api/v1$url") { header(HttpHeaders.Authorization, token) }.bodyAsBytes()))
-        container.repository.changeShelf(change.copy(revision = 1, entry = Entry(work, progress = 42)))
+        // A new logical edit gets a new opId; reusing the previous opId would be treated as a transport retry.
+        container.repository.changeShelf(change.copy(opId = java.util.UUID.randomUUID().toString(), revision = 1, entry = Entry(work, progress = 42)))
         assertEquals(HttpStatusCode.OK, phone.get("/api/v1/media") {
             header(HttpHeaders.Authorization, token); header(HttpHeaders.IfNoneMatch, etag)
         }.status)
@@ -496,7 +497,10 @@ class ServerTest {
         val key = book.work.key
         val changed = Change(Operation.SAVE, key, book.copy(progress = 200, stage = Stage.ACTIVE, rating = 9.5), revision = 1)
         assertEquals(HttpStatusCode.OK, save(changed).status)
-        assertEquals(HttpStatusCode.UnprocessableEntity, save(changed).status)
+        // Replaying the exact same opId is a safe idempotent retry (e.g. lost response).
+        assertEquals(HttpStatusCode.OK, save(changed).status)
+        // A genuinely NEW operation with a stale revision is still refused with 422.
+        assertEquals(HttpStatusCode.UnprocessableEntity, save(changed.copy(opId = java.util.UUID.randomUUID().toString())).status)
         val html = web.get("/titles/$key") { header(HttpHeaders.AcceptLanguage, "es") }.bodyAsText()
         assertTrue(html, html.contains("p. 200"))
         assertTrue(html.contains("9.5"))

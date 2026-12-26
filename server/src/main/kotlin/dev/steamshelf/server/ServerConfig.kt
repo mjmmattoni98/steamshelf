@@ -26,6 +26,8 @@ data class ServerConfig(
     val trustProxy: Boolean = false,
     val heroicCache: File? = null,
     val sources: SourceConfig = SourceConfig(),
+    /** Optional environment fallback for SteamGridDB; a key saved in Integrations UI takes precedence. */
+    val steamGridDbKey: String = "",
 ) {
     companion object {
         fun fromEnvironment(env: Map<String, String> = System.getenv()): ServerConfig = ServerConfig(
@@ -38,6 +40,7 @@ data class ServerConfig(
             trustProxy = env["STEAMSHELF_TRUST_PROXY"]?.trim()?.lowercase() in setOf("1", "true", "yes"),
             heroicCache = env["STEAMSHELF_HEROIC_CACHE_DIR"]?.takeIf { it.isNotBlank() }?.let(::File)
                 ?: HeroicLibraries.findCache(env),
+            steamGridDbKey = env["OMNISHELF_STEAMGRIDDB_KEY"]?.trim().orEmpty(),
         )
     }
 }

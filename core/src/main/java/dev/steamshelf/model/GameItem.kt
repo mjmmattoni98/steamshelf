@@ -19,6 +19,8 @@ data class GameItem(
     val customTitle: String? = null,
     /** User's personal rating between 1.0 and 10.0 in 0.5 increments; null when unrated. */
     val rating: Double? = null,
+    /** User-chosen custom cover/hero/logo override, if any. */
+    val artwork: dev.steamshelf.media.ArtworkOverride? = null,
 ) {
     val appId: Int get() = game.appId
     val originalName: String get() = game.name
@@ -88,21 +90,27 @@ data class GameItem(
 
     private val hltbImageUrl: String? = hltb?.takeIf { it.found }?.resolvedImageUrl
 
+    val logoUrl: String? get() = artwork?.logoUrl?.takeIf { it.startsWith("https://") }
+
     val headerUrls: List<String> = listOfNotNull(
+        artwork?.heroUrl ?: artwork?.coverUrl,
         store?.headerImage,
         steamAsset("header.jpg"),
         hltbImageUrl,
-    ).distinct()
+    ).filter { it.isNotBlank() }.distinct()
 
     val capsuleUrls: List<String> = (listOfNotNull(
+        artwork?.coverUrl,
         store?.capsuleImage,
         steamAsset("library_600x900.jpg"),
-    ) + headerUrls).distinct()
+    ) + headerUrls).filter { it.isNotBlank() }.distinct()
 
     val heroUrls: List<String> = (listOfNotNull(
+        artwork?.heroUrl,
+        artwork?.coverUrl,
         store?.heroImage,
         steamAsset("library_hero.jpg"),
-    ) + headerUrls).distinct()
+    ) + headerUrls).filter { it.isNotBlank() }.distinct()
 
     private fun steamAsset(file: String): String? =
         steamAppId?.let { "$STEAM_ASSETS/$it/$file" }

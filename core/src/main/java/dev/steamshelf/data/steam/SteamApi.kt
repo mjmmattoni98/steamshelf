@@ -71,21 +71,40 @@ class SteamApi(
             .addQueryParameter("format", "json")
             .build()
         val body = get(url)
-        val response = json.decodeFromString<OwnedGamesEnvelope>(body).response
-        val games = response.games ?: throw SteamApiException(
-            SteamApiException.Reason.NO_GAMES,
-            "Steam returned no games. Make sure the API key belongs to this account, " +
-                "or set \"Game details\" to Public in your Steam privacy settings.",
-        )
+        val response = try {
+            json.decodeFromString<OwnedGamesEnvelope>(body).response
+        } catch (_: kotlinx.serialization.SerializationException) {
+            throw SteamApiException(
+                SteamApiException.Reason.HTTP_ERROR,
+                "Steam returned an unreadable library response.",
+                "200",
+            )
+        }
+        val games = response.games
+        if (games == null) {
+            if (response.gameCount != null && response.gameCount != 0) {
+                throw incompleteLibraryException(response.gameCount, 0)
+            }
+            throw SteamApiException(
+                SteamApiException.Reason.NO_GAMES,
+                "Steam returned no games. Make sure the API key belongs to this account, " +
+                    "or set \"Game details\" to Public in your Steam privacy settings.",
+            )
+        }
+        // Never save a truncated HTTP 200 library over a complete cache.
+        if (response.gameCount != null && response.gameCount != games.size) {
+            throw incompleteLibraryException(response.gameCount, games.size)
+        }
         return games.map {
             OwnedGame(
                 appId = it.appid,
                 name = it.name ?: "App ${it.appid}",
-                playtimeForever = it.playtimeForever,
+                playtimeForever = effectivePlaytimeMinutes(it.playtimeForever, it.playtimeDisconnected),
                 playtime2Weeks = it.playtime2Weeks,
                 lastPlayed = it.lastPlayed,
                 playtimeLinux = it.playtimeLinux,
                 playtimeDeck = it.playtimeDeck,
+                playtimeDisconnected = it.playtimeDisconnected,
             )
         }
     }
@@ -285,7 +304,17 @@ class SteamApi(
         }
     }
 
-    private fun api(path: String): HttpUrl.Builder = "$baseUrl/$path".toHttpUrl().newBuilder()
+    private fun api(path: String): HttpUrl.Builder = "${baseUrl.trimEnd('/')}/$path".toHttpUrl().newBuilder()
+
+    private fun incompleteLibraryException(expected: Int, actual: Int) = SteamApiException(
+        // Reuses HTTP_ERROR so exhaustive Reason `when`s in app/server don't need new branches.
+        SteamApiException.Reason.HTTP_ERROR,
+        "Steam returned an incomplete game list (expected $expected games, received $actual). Please try again.",
+        "200",
+    )
+
+    private fun effectivePlaytimeMinutes(forever: Int, disconnected: Int): Int =
+        (forever.toLong() + disconnected.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     private fun StoreItemDto.toStoreInfo(appId: Int, now: Long, language: String): StoreInfo {
         fun asset(file: String?): String? {
@@ -349,7 +378,10 @@ class SteamApi(
 private data class OwnedGamesEnvelope(val response: OwnedGamesResponse = OwnedGamesResponse())
 
 @Serializable
-private data class OwnedGamesResponse(val games: List<OwnedGameDto>? = null)
+private data class OwnedGamesResponse(
+    val games: List<OwnedGameDto>? = null,
+    @SerialName("game_count") val gameCount: Int? = null,
+)
 
 @Serializable
 private data class OwnedGameDto(
@@ -360,6 +392,7 @@ private data class OwnedGameDto(
     @SerialName("playtime_linux_forever") val playtimeLinux: Int = 0,
     @SerialName("playtime_deck_forever") val playtimeDeck: Int = 0,
     @SerialName("rtime_last_played") val lastPlayed: Long = 0,
+    @SerialName("playtime_disconnected") val playtimeDisconnected: Int = 0,
 )
 
 @Serializable

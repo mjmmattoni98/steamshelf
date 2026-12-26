@@ -128,25 +128,46 @@ class OfflineEditsTest {
         assertEquals(saved, reopened.shelf.value)
     }
 
-    @Test fun `a title changed on both sides waits for the owner and other edits go through`() = runTest {
+    @Test fun `overlapping edits on the same group merge other groups and wait as field conflict on the shelf`() = runTest {
         val phone = pair()
         phone.save(Entry(book, Stage.ACTIVE, 10))
         phone.save(Entry(film))
         down = true
-        phone.save(phone.shelf.value.entries.getValue(book.key).copy(progress = 99))
+        phone.save(phone.shelf.value.entries.getValue(book.key).copy(progress = 99, notes = "offline note"))
         phone.save(phone.shelf.value.entries.getValue(film.key).copy(rating = 7.0))
-        home.save(home.shelf.value.entries.getValue(book.key).copy(progress = 50))
+        home.save(home.shelf.value.entries.getValue(book.key).copy(progress = 50, rating = 8.0))
         down = false
         phone.refreshShelf()
-        val conflict = phone.pendingEdits.value.single()
-        assertEquals("Piranesi", conflict.title)
-        assertNotNull(conflict.conflict)
+        // Outbox is NOT blocked: conflict is recorded on Shelf.conflicts with both snapshots, non-conflicting rating applied.
+        assertTrue(phone.pendingEdits.value.isEmpty())
+        val conflict = phone.shelf.value.conflicts.single()
+        assertEquals("Piranesi", phone.shelf.value.entries.getValue(book.key).work.title)
         assertEquals(50, phone.shelf.value.entries.getValue(book.key).progress)
+        assertEquals(8.0, phone.shelf.value.entries.getValue(book.key).rating!!, .0)
+        assertTrue(conflict.diffs.isNotEmpty())
         assertEquals(7.0, home.shelf.value.entries.getValue(film.key).rating!!, .0)
-        phone.resolveConflict(conflict.id, mine = true)
+        // Choosing MINE resolves ONLY the conflicting progress group, keeping server-side merged fields as expected.
+        phone.resolveShelfConflict(conflict.id, mapOf("PROGRESS" to ConflictChoice.MINE))
         assertEquals(99, home.shelf.value.entries.getValue(book.key).progress)
         assertEquals(99, phone.shelf.value.entries.getValue(book.key).progress)
+        assertTrue(home.shelf.value.conflicts.isEmpty())
+        assertTrue(phone.shelf.value.conflicts.isEmpty())
         assertTrue(phone.pendingEdits.value.isEmpty())
+    }
+
+    @Test fun `disjoint offline edits auto-merge without producing a conflict`() = runTest {
+        val phone = pair()
+        phone.save(Entry(book, Stage.ACTIVE, 10, rating = 6.0))
+        down = true
+        phone.save(phone.shelf.value.entries.getValue(book.key).copy(notes = "notas en el móvil"))
+        home.save(home.shelf.value.entries.getValue(book.key).copy(rating = 9.0))
+        down = false
+        phone.refreshShelf()
+        assertTrue(phone.pendingEdits.value.isEmpty())
+        assertTrue(home.shelf.value.conflicts.isEmpty())
+        assertEquals("notas en el móvil", home.shelf.value.entries.getValue(book.key).notes)
+        assertEquals(9.0, home.shelf.value.entries.getValue(book.key).rating!!, .0)
+        assertEquals(home.shelf.value.entries, phone.shelf.value.entries)
     }
 
     @Test fun `an edit whose answer was lost isn't made twice nor called a conflict`() = runTest {

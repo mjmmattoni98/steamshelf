@@ -193,6 +193,13 @@ data class SettingsModel(
     /** Null for the default pace. */
     val pagesPerHour: Int? = null,
     val importing: Boolean = false,
+    val agentTokens: List<dev.steamshelf.server.AgentTokenInfo> = emptyList(),
+    val newAgentToken: String? = null,
+    val newAgentTokenLabel: String? = null,
+    val buildCommit: String = "",
+    val imageTag: String = "latest",
+    val imageRef: String = "",
+    val libraryStale: Boolean = false,
 )
 
 fun HTML.settingsPage(model: SettingsModel, chrome: PageChrome) {
@@ -236,7 +243,8 @@ private fun FlowContent.dataSections(model: SettingsModel) {
         h2 { +"Backup and import" }
         p("hint") { +"The backup has your titles, notes, lists, ratings, dates, game statuses and saved views. It has no Steam key, tokens or connected services, but it does have your private notes." }
         div("actions") {
-            a(href = "/settings/backup", classes = "btn primary") { attributes["download"] = ""; +"Download backup" }
+            a(href = "/settings/backup", classes = "btn primary") { attributes["download"] = ""; +"Download backup (.json)" }
+            a(href = "/settings/backup?includeImages=1", classes = "btn") { attributes["download"] = ""; +"Backup with private images (.zip)" }
             a(href = "/settings/library.csv", classes = "btn") { attributes["download"] = ""; +"Export as a spreadsheet (CSV)" }
             a(href = "/settings/import", classes = "btn") { +(if (model.importing) "Continue importing" else "Import Goodreads, Letterboxd or MyAnimeList") }
         }
@@ -245,8 +253,8 @@ private fun FlowContent.dataSections(model: SettingsModel) {
             form(action = "/settings/restore", method = FormMethod.post, encType = FormEncType.multipartFormData, classes = "inline-form") {
                 attributes["aria-label"] = "Restore a backup"
                 label("field") {
-                    span { +"Backup file (.json)" }
-                    input(type = InputType.file, name = "file") { required = true; accept = ".json,application/json" }
+                    span { +"Backup file (.json or .zip with images)" }
+                    input(type = InputType.file, name = "file") { required = true; accept = ".json,.zip,application/json,application/zip" }
                 }
                 fieldSet("s-check") {
                     legend { +"What to do with what is here now" }
@@ -277,7 +285,15 @@ fun FlowContent.settingsContent(model: SettingsModel) {
         h1 { +"Settings" }
         a("/settings/integrations", classes = "btn primary") {
             icon("sparkles")
-            +"AI & reviews · OpenRouter, TMDB, Trakt & Hardcover"
+            +"AI, reviews & art · OpenRouter, TMDB, Trakt, Hardcover & SteamGridDB"
+        }
+        settingsPersonalSections(model)
+        if (model.libraryStale) {
+            section("card") {
+                attributes["role"] = "status"
+                h2 { +"Library out of date" }
+                p { +"Steam didn't return a complete library in the last sync. The last complete library is still shown and sync will retry automatically." }
+            }
         }
 
         section("card") {
@@ -708,6 +724,83 @@ fun HTML.libraryImportPage(chrome: PageChrome, source: LibrarySource, games: Str
                     }
                 }
             }
+        }
+    }
+}
+
+
+private fun FlowContent.settingsPersonalSections(model: SettingsModel) {
+    section("card") {
+        h2 { +"Steam achievements and milestones" }
+        p("hint") {
+            +"Uses official Steam Web API endpoints (no DLL hooks or overlays). Only played games fetch unlock history; schemas for unplayed games load lazily on their page. A 429 pauses the batch and resumes later."
+        }
+        form(classes = "switch-list") {
+            attributes["hx-post"] = "/settings/sources"
+            attributes["hx-trigger"] = "change"
+            settingsTarget()
+            input(type = InputType.hidden, name = "achievements_form") { value = "1" }
+            settingSwitch("Auto-fetch achievements", "Fetch Steam achievements for played games in the background sync.", "auto_achievements", model.syncPrefs.autoAchievements)
+            p("hint") { +"Diary milestones (date of the exact unlock crossing each threshold):" }
+            for (threshold in listOf(25, 50, 75, 100)) {
+                label {
+                    input(type = InputType.checkBox, name = "ms_$threshold") { value = "1"; checked = threshold in model.syncPrefs.achievementMilestones }
+                    span { +"$threshold %" }
+                }
+            }
+        }
+    }
+
+    section("card") {
+        id = "session-agents"
+        h2 { +"Desktop session agents" }
+        p("hint") {
+            +"Optional local helper for PC executables you choose. Uses its own scoped token that can ONLY submit session intervals — it cannot read your library, notes or settings."
+        }
+        form(action = "/settings/agent-tokens", method = FormMethod.post, classes = "inline-form") {
+            label("field") {
+                span { +"Agent label (e.g. Gaming PC)" }
+                input(type = InputType.text, name = "label") { maxLength = "60"; placeholder = "Gaming PC" }
+            }
+            button(type = ButtonType.submit, classes = "btn primary") { +"Create agent token" }
+        }
+        val oneTime = model.newAgentToken
+        if (oneTime != null) {
+            div("om-feedback") {
+                attributes["role"] = "status"
+                p { +"Token for ${model.newAgentTokenLabel.orEmpty()} (shown only once — copy it now):" }
+                p { code { id = "agent-token-value"; +oneTime } }
+            }
+        }
+        if (model.agentTokens.isNotEmpty()) {
+            div {
+                model.agentTokens.forEach { t ->
+                    div("inline-form") {
+                        strong { +t.label }
+                        span("hint") { +(" · created ${Format.date(t.createdAt / 1000)}" + if (t.lastUsedAt > 0) " · used ${Format.relativeTime(t.lastUsedAt, model.now)}" else " · never used yet") }
+                        form(action = "/settings/agent-tokens/revoke", method = FormMethod.post) {
+                            input(type = InputType.hidden, name = "id") { value = t.id }
+                            button(type = ButtonType.submit, classes = "btn danger ghost") { +"Revoke" }
+                        }
+                    }
+                }
+            }
+        }
+        details {
+            summary { +"How to run the desktop agent" }
+            p("hint") { +"Build or download the agent package, create its config with --init, put the token above in token or env STEAMSHELF_AGENT_TOKEN, list only the executables you want to watch, and run it:" }
+            p { code { +"./gradlew :session-agent:distZip  →  bin/steamshelf-session-agent --config session-agent.json" } }
+        }
+    }
+
+    section("card") {
+        id = "build-info"
+        h2 { +"Server version and rollback" }
+        p { +"Version ${model.version} · commit" }
+        p { code { +model.buildCommit } }
+        p("hint") { +("Requested image tag: ${model.imageTag}" + if (model.imageRef.isNotBlank()) " · pinned ref: ${model.imageRef}" else "") }
+        p("hint") {
+            +"Rollback to an exact tested commit by setting STEAMSHELF_IMAGE_TAG=<full-commit-sha> in .env and running docker compose pull && docker compose up -d. Or pin an immutable digest with STEAMSHELF_IMAGE_REF=ghcr.io/mjmmattoni98/steamshelf-server@sha256:… (images are signed with Cosign and have SBOM and provenance attestations)."
         }
     }
 }

@@ -1,5 +1,7 @@
 package dev.steamshelf.server.views.shelf
 
+import dev.steamshelf.server.views.completionPromptCard
+
 import dev.steamshelf.media.MediaLocale
 import dev.steamshelf.model.SyncStatus
 import dev.steamshelf.server.views.ICON_SPRITE
@@ -53,6 +55,11 @@ class Tx(val locale: MediaLocale) {
     val es: Boolean get() = locale == MediaLocale.ES
 
     operator fun invoke(es: String, en: String): String = if (this.es) es else en
+
+    /** Shared string by key from i18n/shared_strings.json (same source as Android strings.xml). */
+    fun shared(key: String): String = dev.steamshelf.i18n.SharedStrings.text(key, locale)
+
+    fun sharedPlural(name: String, count: Long): String = dev.steamshelf.i18n.SharedStrings.formatPlural(name, count, locale)
 }
 
 /** A whole page in the direction C look; [title] goes before " · OmniShelf" in the browser tab. */
@@ -103,6 +110,15 @@ fun HTML.shelfPage(
                     icon("warning")
                     span { +warning }
                 }
+            }
+            if (chrome.libraryStale) {
+                div("om-feedback error s-stale-banner") {
+                    attributes["role"] = "status"
+                    span { +t("Biblioteca desactualizada: Steam no devolvió una copia completa o falló la última consulta. Se conserva tu última biblioteca buena.", "Library may be out of date: Steam did not return a complete response or the last check failed. Showing your last complete library.") }
+                }
+            }
+            if (chrome.finishPromptShelf != null && chrome.finishPrompts.isNotEmpty()) {
+                div("s-wrap") { completionPromptCard(chrome.finishPrompts, chrome.finishPromptShelf, t) }
             }
             content(t)
         }

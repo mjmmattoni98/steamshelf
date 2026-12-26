@@ -24,6 +24,11 @@ data class SyncPrefs(
     val autoHltb: Boolean = true,
     val includeFreeGames: Boolean = true,
     val lastLibrarySync: Long = 0,
+    val autoAchievements: Boolean = true,
+    val achievementMilestones: Set<Int> = setOf(50, 100),
+    val libraryStale: Boolean = false,
+    val libraryStaleReason: String? = null,
+    val lastSyncedIncludeFree: Boolean = true,
 )
 
 /** Account, sync options and library view preferences, persisted with DataStore. */
@@ -44,6 +49,23 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
         val SERVER_URL = stringPreferencesKey("server_url")
         val SERVER_TOKEN = stringPreferencesKey("server_token")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val AUTO_ACHIEVEMENTS = booleanPreferencesKey("auto_achievements")
+        val ACHIEVEMENT_MILESTONES = stringPreferencesKey("achievement_milestones")
+        val STEAMGRIDDB_KEY = stringPreferencesKey("steamgriddb_api_key")
+        val LIBRARY_STALE = booleanPreferencesKey("library_stale")
+        val LIBRARY_STALE_REASON = stringPreferencesKey("library_stale_reason")
+        val LAST_SYNC_INCLUDE_FREE = booleanPreferencesKey("last_sync_include_free")
+    }
+
+    val steamGridDbApiKey: Flow<String> = store.data.map { it[Keys.STEAMGRIDDB_KEY].orEmpty() }.distinctUntilChanged()
+
+    suspend fun steamGridDbKeyNow(): String = store.data.first()[Keys.STEAMGRIDDB_KEY].orEmpty()
+
+    /** Stored locally like the Steam key: excluded from backups and cleared on sign-out. */
+    suspend fun saveSteamGridDbApiKey(raw: String) = store.edit { p ->
+        val key = raw.trim()
+        require(key.length <= 512 && key.none(Char::isWhitespace)) { "Invalid SteamGridDB API key." }
+        if (key.isEmpty()) p.remove(Keys.STEAMGRIDDB_KEY) else p[Keys.STEAMGRIDDB_KEY] = key
     }
 
     val serverConnection: Flow<ServerConnection?> = store.data.map { p ->
@@ -66,6 +88,11 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
             autoHltb = p[Keys.AUTO_HLTB] ?: true,
             includeFreeGames = p[Keys.INCLUDE_FREE] ?: true,
             lastLibrarySync = p[Keys.LAST_SYNC] ?: 0,
+            autoAchievements = p[Keys.AUTO_ACHIEVEMENTS] ?: true,
+            achievementMilestones = decodeMilestones(p[Keys.ACHIEVEMENT_MILESTONES]),
+            libraryStale = p[Keys.LIBRARY_STALE] ?: false,
+            libraryStaleReason = p[Keys.LIBRARY_STALE_REASON],
+            lastSyncedIncludeFree = p[Keys.LAST_SYNC_INCLUDE_FREE] ?: true,
         )
     }.distinctUntilChanged()
 
@@ -154,6 +181,9 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
             Keys.IMPORTED_LIBRARIES,
             Keys.SERVER_URL,
             Keys.SERVER_TOKEN,
+            Keys.STEAMGRIDDB_KEY,
+            Keys.LIBRARY_STALE,
+            Keys.LIBRARY_STALE_REASON,
         ).forEach { p.remove(it) }
     }
 
@@ -186,7 +216,35 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
     suspend fun setAutoProtonDb(enabled: Boolean) = store.edit { it[Keys.AUTO_PROTON] = enabled }
     suspend fun setAutoHltb(enabled: Boolean) = store.edit { it[Keys.AUTO_HLTB] = enabled }
     suspend fun setIncludeFreeGames(enabled: Boolean) = store.edit { it[Keys.INCLUDE_FREE] = enabled }
+    suspend fun setAutoAchievements(enabled: Boolean) = store.edit { it[Keys.AUTO_ACHIEVEMENTS] = enabled }
+    suspend fun setAchievementMilestones(thresholds: Set<Int>) = store.edit {
+        require(thresholds.all { it in ALLOWED_MILESTONE_THRESHOLDS }) { "Invalid achievement milestone." }
+        it[Keys.ACHIEVEMENT_MILESTONES] = thresholds.sorted().joinToString(",")
+    }
     suspend fun setLastLibrarySync(epochMillis: Long) = store.edit { it[Keys.LAST_SYNC] = epochMillis }
+
+    suspend fun recordLibrarySyncComplete(epochMillis: Long, includeFreeGames: Boolean) = store.edit { p ->
+        p[Keys.LAST_SYNC] = epochMillis
+        p[Keys.LAST_SYNC_INCLUDE_FREE] = includeFreeGames
+        p[Keys.LIBRARY_STALE] = false
+        p.remove(Keys.LIBRARY_STALE_REASON)
+    }
+
+    suspend fun recordLibraryStale(reason: String, includeFreeGames: Boolean? = null) = store.edit { p ->
+        p[Keys.LIBRARY_STALE] = true
+        p[Keys.LIBRARY_STALE_REASON] = reason.take(120)
+        includeFreeGames?.let { p[Keys.LAST_SYNC_INCLUDE_FREE] = it }
+    }
+
+    suspend fun setLibraryStaleFlag(stale: Boolean, reason: String?) = store.edit { p ->
+        p[Keys.LIBRARY_STALE] = stale
+        if (stale) p[Keys.LIBRARY_STALE_REASON] = reason.orEmpty().take(120) else p.remove(Keys.LIBRARY_STALE_REASON)
+    }
+
+    private fun decodeMilestones(raw: String?): Set<Int> {
+        if (raw == null) return setOf(50, 100)
+        return raw.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in ALLOWED_MILESTONE_THRESHOLDS }.toSet()
+    }
 
     suspend fun saveLibraryPrefs(prefs: LibraryPrefs) = store.edit {
         it[Keys.LIBRARY_PREFS] = json.encodeToString(LibraryPrefs.serializer(), prefs)
@@ -194,6 +252,10 @@ class SettingsStore(private val store: DataStore<Preferences>, private val json:
 
     suspend fun setThemeMode(mode: ThemeMode) = store.edit {
         if (mode == ThemeMode.DEFAULT) it.remove(Keys.THEME_MODE) else it[Keys.THEME_MODE] = mode.name
+    }
+
+    companion object {
+        val ALLOWED_MILESTONE_THRESHOLDS = setOf(25, 50, 75, 100)
     }
 
     private fun androidx.datastore.preferences.core.MutablePreferences.setOrRemove(

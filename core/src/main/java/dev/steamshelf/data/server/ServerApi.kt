@@ -1,9 +1,14 @@
 package dev.steamshelf.data.server
 
 import dev.steamshelf.data.Backup
+import dev.steamshelf.data.BackupBundle
+import dev.steamshelf.data.MAX_BACKUP_BYTES
 import dev.steamshelf.data.hltb.HltbGame
 import dev.steamshelf.data.hltb.HltbRateLimitedException
 import dev.steamshelf.data.net.fetch
+import dev.steamshelf.data.net.await
+import kotlinx.coroutines.withContext
+import dev.steamshelf.data.achievements.GameAchievementDetails
 import dev.steamshelf.data.steam.SteamApiException
 import dev.steamshelf.data.steam.SteamStoreMatch
 import dev.steamshelf.media.*
@@ -68,6 +73,25 @@ data class LibrarySnapshot(
     val ratings: Map<Int, Double> = emptyMap(),
     val lastLibrarySync: Long = 0,
     val shelf: Shelf? = null,
+    /** True when Steam refresh failed or looked incomplete and the last complete snapshot was kept. */
+    val libraryStale: Boolean = false,
+    /** Machine-readable reason code (`INCOMPLETE_COUNT`, `IMPLAUSIBLE_DROP`, `FETCH_FAILED`), never secrets. */
+    val libraryStaleReason: String? = null,
+    val artworkOverrides: Map<Int, ArtworkOverride> = emptyMap(),
+    val artworkOverridesRevision: Long = 0,
+)
+
+@Serializable
+data class AchievementsOverview(
+    val summaries: List<dev.steamshelf.data.achievements.GameAchievementSummary> = emptyList(),
+    val stats: dev.steamshelf.data.achievements.AchievementStats = dev.steamshelf.data.achievements.AchievementStats(),
+    val milestones: List<dev.steamshelf.data.achievements.AchievementMilestone> = emptyList(),
+    val syncing: Boolean = false,
+)
+
+@Serializable
+data class AchievementDetailsResponse(
+    val details: dev.steamshelf.data.achievements.GameAchievementDetails? = null,
 )
 
 @Serializable
@@ -179,13 +203,19 @@ data class UserOverridesImport(
     val shelf: Shelf? = null,
     val importedKeys: Map<String, ListEntryOverride> = emptyMap(),
     val importedGames: List<ImportedGameEntry> = emptyList(),
+    val artworkOverrides: List<ArtworkOverride> = emptyList(),
 )
+
+const val LIBRARY_STALE_HEADER = "X-OmniShelf-Library-Stale"
+const val LIBRARY_STALE_REASON_HEADER = "X-OmniShelf-Library-Stale-Reason"
 
 data class LibraryFetch(
     val snapshot: LibrarySnapshot?,
     val etag: String?,
     /** When the server last read the library from Steam; also sent when the library itself hasn't changed. */
     val lastLibrarySync: Long? = null,
+    val libraryStale: Boolean? = null,
+    val libraryStaleReason: String? = null,
 )
 
 object ServerUrl {
@@ -245,7 +275,7 @@ class ServerApi(
         local: Shelf,
         ownedGameKeys: Set<String>,
     ): Shelf {
-        val body = json.encodeToString(Change.serializer(), change.copy(schema = CHANGE_SCHEMA)).toRequestBody(JSON_MEDIA_TYPE)
+        val body = json.encodeToString(Change.serializer(), change).toRequestBody(JSON_MEDIA_TYPE)
         val req = request(connection, "api/v1/media/change")
             .header(MEDIA_DELTA_HEADER, "1")
             .post(body)
@@ -313,8 +343,16 @@ class ServerApi(
             .callTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
             .build()
         val result = client.fetch(builder.get().build())
-        if (result.code == 304) return LibraryFetch(snapshot = null, etag = result.etag ?: ifNoneMatch, lastLibrarySync = result.lastSync)
-        return LibraryFetch(decode(result, LibrarySnapshot.serializer()), result.etag, result.lastSync)
+        if (result.code == 304) {
+            return LibraryFetch(
+                snapshot = null, etag = result.etag ?: ifNoneMatch, lastLibrarySync = result.lastSync,
+                libraryStale = result.libraryStale, libraryStaleReason = result.libraryStaleReason,
+            )
+        }
+        return LibraryFetch(
+            decode(result, LibrarySnapshot.serializer()), result.etag, result.lastSync,
+            libraryStale = result.libraryStale, libraryStaleReason = result.libraryStaleReason,
+        )
     }
 
     suspend fun setPlayStatus(connection: ServerConnection, appId: Int, status: PlayStatus?, at: Long? = null) {
@@ -522,6 +560,136 @@ class ServerApi(
         return executeJson(request, GameList.serializer())
     }
 
+    suspend fun agentTokens(connection: ServerConnection): AgentTokenList =
+        executeJson(request(connection, "api/v1/agent-tokens").get().build(), AgentTokenList.serializer())
+
+    suspend fun createAgentToken(connection: ServerConnection, label: String): AgentTokenCreated {
+        val body = json.encodeToString(AgentTokenCreateRequest.serializer(), AgentTokenCreateRequest(label))
+            .toRequestBody(JSON_MEDIA_TYPE)
+        return executeJson(request(connection, "api/v1/agent-tokens").post(body).build(), AgentTokenCreated.serializer())
+    }
+
+    suspend fun revokeAgentToken(connection: ServerConnection, id: String) {
+        executeEmpty(request(connection, "api/v1/agent-tokens/$id").delete().build())
+    }
+
+    suspend fun translateReview(connection: ServerConnection, body: dev.steamshelf.media.ReviewTranslateRequest): dev.steamshelf.media.ReviewTranslateResponse {
+        val payload = json.encodeToString(dev.steamshelf.media.ReviewTranslateRequest.serializer(), body)
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val client = http.newBuilder().callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build()
+        return executeJson(request(connection, "api/v1/translate-review").post(payload).build(),
+            dev.steamshelf.media.ReviewTranslateResponse.serializer(), client = client)
+    }
+
+    suspend fun serverBuildInfo(connection: ServerConnection): dev.steamshelf.data.server.ServerBuildInfo =
+        executeJson(request(connection, "api/v1/meta").get().build(), dev.steamshelf.data.server.ServerBuildInfo.serializer())
+
+    suspend fun achievements(connection: ServerConnection, forceSync: Boolean = false): AchievementsOverview {
+        val url = endpoint(connection, "api/v1/achievements").newBuilder()
+            .apply { if (forceSync) addQueryParameter("sync", "1") }.build()
+        val client = if (forceSync) slow else http
+        val req = Request.Builder().url(url).header("Authorization", "Bearer ${connection.token}").get().build()
+        return executeJson(req, AchievementsOverview.serializer(), client = client)
+    }
+
+    suspend fun achievementDetails(connection: ServerConnection, appId: Int, refresh: Boolean = false): GameAchievementDetails {
+        val url = endpoint(connection, "api/v1/achievements/$appId").newBuilder()
+            .addQueryParameter("refresh", refresh.toString()).build()
+        val req = Request.Builder().url(url).header("Authorization", "Bearer ${connection.token}").get().build()
+        return executeJson(req, AchievementDetailsResponse.serializer(), client = slow).details
+            ?: GameAchievementDetails(appId = appId)
+    }
+
+    suspend fun artworkOverrides(connection: ServerConnection): ArtworkOverridesSnapshot =
+        executeJson(request(connection, "api/v1/artwork-overrides").get().build(), ArtworkOverridesSnapshot.serializer())
+
+    suspend fun updateArtwork(connection: ServerConnection, edit: ArtworkOverrideEdit): ArtworkOverridesSnapshot {
+        val body = json.encodeToString(ArtworkOverrideEdit.serializer(), edit).toRequestBody(JSON_MEDIA_TYPE)
+        val request = request(connection, "api/v1/games/${edit.appId}/artwork").put(body).build()
+        return executeJson(request, ArtworkOverridesSnapshot.serializer())
+    }
+
+    suspend fun clearArtwork(connection: ServerConnection, appId: Int): ArtworkOverridesSnapshot {
+        val request = request(connection, "api/v1/games/$appId/artwork").delete().build()
+        return executeJson(request, ArtworkOverridesSnapshot.serializer())
+    }
+
+    suspend fun uploadArtwork(
+        connection: ServerConnection, appId: Int, slot: ArtworkSlot, bytes: ByteArray,
+    ): ArtworkOverridesSnapshot {
+        val url = endpoint(connection, "api/v1/games/$appId/artwork/upload").newBuilder()
+            .addQueryParameter("slot", slot.name).build()
+        val req = Request.Builder().url(url).header("Authorization", "Bearer ${connection.token}")
+            .header("Content-Type", OCTET_STREAM_TYPE)
+            .put(bytes.toRequestBody("application/octet-stream".toMediaType())).build()
+        return executeJson(req, ArtworkOverridesSnapshot.serializer(), client = slow)
+    }
+
+    suspend fun searchSteamGridDb(connection: ServerConnection, appId: Int, type: SgdbAssetType): List<SgdbAsset> {
+        val url = endpoint(connection, "api/v1/sgdb/$appId").newBuilder()
+            .addQueryParameter("type", type.name).build()
+        val req = Request.Builder().url(url).header("Authorization", "Bearer ${connection.token}").get().build()
+        return executeJson(req, ListSerializer(SgdbAsset.serializer()))
+    }
+
+    suspend fun putSouvenirImage(connection: ServerConnection, imageId: String, bytes: ByteArray) {
+        val req = request(connection, "api/v1/souvenirs/$imageId/image")
+            .put(bytes.toRequestBody("application/octet-stream".toMediaType())).build()
+        executeEmpty(req)
+    }
+
+    suspend fun getSouvenirImage(connection: ServerConnection, imageId: String): ByteArray? {
+        val result = fetchBinary(request(connection, "api/v1/souvenirs/$imageId/image").get().build(), 4L * 1024 * 1024)
+        if (result.code == 404) return null
+        if (result.code !in 200..299) {
+            checkStatus(result.code, result.body.decodeToString().take(200))
+        }
+        return result.body
+    }
+
+    suspend fun backupBytes(connection: ServerConnection, includeImages: Boolean = false): ByteArray {
+        val url = endpoint(connection, "api/v1/backup").newBuilder()
+            .addQueryParameter("includeImages", includeImages.toString()).build()
+        val result = fetchBinary(request(connection, "api/v1/backup").get().url(url).build(), BackupBundle.MAX_ARCHIVE_BYTES)
+        checkStatus(result.code, result.body.decodeToString().take(200))
+        return result.body
+    }
+
+    suspend fun restoreBackupBytes(connection: ServerConnection, bytes: ByteArray, replace: Boolean): Boolean {
+        val url = endpoint(connection, "api/v1/backup/restore").newBuilder()
+            .addQueryParameter("replace", replace.toString()).build()
+        val req = Request.Builder().url(url).header("Authorization", "Bearer ${connection.token}")
+            .header("Content-Type", "application/octet-stream")
+            .post(bytes.toRequestBody("application/octet-stream".toMediaType())).build()
+        val result = fetchBinary(req, MAX_BACKUP_BYTES)
+        if (result.code == 503) return false
+        checkStatus(result.code, result.body.decodeToString().take(200))
+        return true
+    }
+
+    private class BinaryBody(val code: Int, val body: ByteArray)
+
+    private suspend fun fetchBinary(request: Request, maxBytes: Long): BinaryBody {
+        val response = http.newBuilder().callTimeout(120, java.util.concurrent.TimeUnit.SECONDS).build()
+            .newCall(request).await()
+        return withContext(kotlinx.coroutines.Dispatchers.IO) {
+            response.use { res ->
+                val raw = res.body.byteStream()
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = raw.read(buf)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) throw java.io.IOException("Binary response exceeded size limit")
+                    out.write(buf, 0, read)
+                }
+                BinaryBody(res.code, out.toByteArray())
+            }
+        }
+    }
+
     private fun endpoint(connection: ServerConnection, pathSegments: String) =
         connection.url.toHttpUrl().newBuilder()
             .addPathSegments(pathSegments)
@@ -589,5 +757,6 @@ class ServerApi(
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val EMPTY_BODY = ByteArray(0).toRequestBody(null)
+        val OCTET_STREAM_TYPE = "application/octet-stream"
     }
 }

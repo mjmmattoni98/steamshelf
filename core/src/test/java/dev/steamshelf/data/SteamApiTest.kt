@@ -53,6 +53,27 @@ class SteamApiTest {
     }
 
     @Test
+    fun `a truncated library is refused when game_count does not match`() {
+        server.enqueue(jsonResponse("""{"response":{"game_count":4,"games":[{"appid":620,"name":"Portal 2"}]}}"""))
+        val error = assertThrows(SteamApiException::class.java) {
+            runBlocking { api.getOwnedGames("KEY", "76561197960287930", includeFreeGames = true) }
+        }
+        assertTrue(error.message!!.contains("4"))
+    }
+
+    @Test
+    fun `offline disconnected minutes are added to forever playtime`() = runTest {
+        server.enqueue(
+            jsonResponse(
+                """{"response":{"game_count":1,"games":[{"appid":620,"name":"Portal 2","playtime_forever":100,"playtime_disconnected":25}]}}""",
+            ),
+        )
+        val game = api.getOwnedGames("KEY", "76561197960287930", includeFreeGames = true).single()
+        assertEquals(125, game.playtimeForever)
+        assertEquals(25, game.playtimeDisconnected)
+    }
+
+    @Test
     fun `a response without games means the profile is private`() {
         server.enqueue(jsonResponse(fixture("steam/owned_games_private.json")))
 
