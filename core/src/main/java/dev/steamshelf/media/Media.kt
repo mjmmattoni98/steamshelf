@@ -447,7 +447,23 @@ fun GameItem.asEntry(tags: Map<Int, String>): Entry = Entry(
 )
 
 @Serializable
-data class CollectionList(val id: String, val name: String, val keys: List<String> = emptyList())
+data class CollectionList(val id: String, val name: String, val keys: List<String> = emptyList()) {
+    /**
+     * The order after an [Operation.UP], [Operation.DOWN] or [Operation.MOVE]; null when the title isn't in the list or
+     * can't go further. A MOVE past the end goes to the end, because the list may be shorter than when it was made.
+     */
+    internal fun keysAfter(change: Change): List<String>? {
+        val from = keys.indexOf(change.key).takeIf { it >= 0 } ?: return null
+        val to = when (change.op) {
+            Operation.UP -> from - 1
+            Operation.DOWN -> from + 1
+            Operation.MOVE -> requireNotNull(change.value?.takeIf { it >= 0 }) { "Missing list position." }.coerceAtMost(keys.lastIndex)
+            else -> return null
+        }
+        if (to !in keys.indices) return null
+        return keys.toMutableList().apply { add(to, removeAt(from)) }
+    }
+}
 
 @Serializable
 data class Activity(
@@ -469,6 +485,8 @@ data class Activity(
 @Serializable
 enum class Operation {
     SAVE, REMOVE, CREATE, RENAME, DELETE, ADD, UNLINK, UP, DOWN,
+    /** Puts [Change.key] at the position [Change.value] of its list, counting from 0. */
+    MOVE,
     /** Notes and dates of an owned game ([Change.game]). */
     GAME,
     /** Keeps [Change.view], replacing the one with its name; and takes the one with id [Change.list] away. */
@@ -602,7 +620,7 @@ object ChangeSerializer : KSerializer<Change> {
 
 private val LIST_CONCURRENCY_OPS = setOf(
     Operation.CREATE, Operation.RENAME, Operation.DELETE,
-    Operation.ADD, Operation.UNLINK, Operation.UP, Operation.DOWN,
+    Operation.ADD, Operation.UNLINK, Operation.UP, Operation.DOWN, Operation.MOVE,
 )
 private const val LIST_TOMBSTONE_TTL_MS = 30L * 86_400_000L
 private const val MAX_LIST_TOMBSTONES = 5_000
@@ -884,12 +902,8 @@ data class Shelf(
                         target.copy(keys = target.keys + key)
                     }
                     Operation.UNLINK -> target.copy(keys = target.keys - key)
-                    Operation.UP, Operation.DOWN -> {
-                        val index = target.keys.indexOf(key)
-                        val to = index + if (change.op == Operation.UP) -1 else 1
-                        require(index >= 0 && to in target.keys.indices) { "Cannot move item further in that direction." }
-                        target.copy(keys = target.keys.toMutableList().apply { add(to, removeAt(index)) })
-                    }
+                    Operation.UP, Operation.DOWN, Operation.MOVE ->
+                        target.copy(keys = requireNotNull(target.keysAfter(change)) { "Cannot move item further in that direction." })
                     else -> throw IllegalArgumentException("Unhandled list change.")
                 }
                 copy(
@@ -1130,13 +1144,11 @@ data class Shelf(
                     change, bumpRevision = changedVisible,
                 )
             }
-            Operation.UP, Operation.DOWN -> {
+            Operation.UP, Operation.DOWN, Operation.MOVE -> {
                 val lastOrder = listOrderTimestamps[target.id] ?: Long.MIN_VALUE
                 if (opTime < lastOrder) return finishAccepted(this, change, bumpRevision = false)
-                val index = target.keys.indexOf(key)
-                val to = index + if (change.op == Operation.UP) -1 else 1
-                if (index < 0 || to !in target.keys.indices) return finishAccepted(this, change, bumpRevision = false)
-                val moved = target.keys.toMutableList().apply { add(to, removeAt(index)) }
+                val moved = target.keysAfter(change)
+                if (moved == null || moved == target.keys) return finishAccepted(this, change, bumpRevision = false)
                 finishAccepted(
                     copy(
                         lists = lists.map { if (it.id == target.id) it.copy(keys = moved) else it },

@@ -1050,9 +1050,10 @@
     <string name="lists_edit_done">Done</string>
     <string name="lists_empty_message">Add titles from their own pages.</string>
     <string name="lists_empty_title">This list is empty</string>
-    <string name="lists_move_title_down">Move %1$s down</string>
-    <string name="lists_move_title_up">Move %1$s up</string>
     <string name="lists_none_title">No lists yet</string>
     <string name="lists_options">Options for %1$s</string>
     <string name="lists_remove_title">Remove %1$s from the list</string>
+    <string name="lists_move_first">Move to the top</string>
+    <string name="lists_move_last">Move to the bottom</string>
+    <string name="lists_move_title">Move %1$s</string>
 </resources>

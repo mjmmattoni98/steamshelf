@@ -1076,6 +1076,22 @@ class ServerTest {
         assertTrue(listsHtml.contains("""href="/library?list=$listId&amp;visit=1""""))
         assertTrue(listsHtml.contains("""<a href="/lists" aria-current="page">"""))
 
+        // Dragging a row sends its new position in one go.
+        assertTrue(listsHtml.contains("""data-reorder="list-move""""))
+        assertTrue(listsHtml.contains("""name="op" value="MOVE""""))
+        suspend fun drag(to: String) = web.submitForm("/media/change", parameters {
+            append("op", "MOVE")
+            append("list", listId)
+            append("key", "owned-620")
+            append("value", to)
+            append("revision", container.repository.shelf.value.revision.toString())
+        })
+        assertEquals(HttpStatusCode.Found, drag("0").status)
+        assertEquals(listOf(620, 367520), container.repository.lists.value.single().appIds)
+        assertFalse(drag("").status == HttpStatusCode.Found)
+        assertEquals(HttpStatusCode.Found, drag("1").status)
+        assertEquals(listOf(367520, 620), container.repository.lists.value.single().appIds)
+
         // Game-list form posts go back to the Lists page (htmx ones too), behind the CSRF guard.
         assertEquals(
             HttpStatusCode.Forbidden,

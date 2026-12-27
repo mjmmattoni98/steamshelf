@@ -111,6 +111,7 @@ fun MediaScreen(
     var reviewFilters by remember(b.key) { mutableStateOf(Filters()) }
     var showAllReviews by remember(b.key) { mutableStateOf(false) }
 
+    val listOrder = rememberListOrder(vm, listState)
     var editingList by rememberSaveable { mutableStateOf(false) }
 
     val awayFromBase = b.key.isEmpty() && b.section != vm.baseSection
@@ -331,7 +332,7 @@ fun MediaScreen(
                             }
                         }
                     }
-                    Section.LISTS -> lists(v, vm, index, editingList, { editingList = it }, onOpen, onOpenListInLibrary)
+                    Section.LISTS -> lists(v, vm, index, listOrder, editingList, { editingList = it }, onOpen, onOpenListInLibrary)
                     Section.STATS -> item(key = "stats") { stats(v) }
                 }
             }

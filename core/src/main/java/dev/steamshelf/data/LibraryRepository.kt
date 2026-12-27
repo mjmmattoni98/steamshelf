@@ -493,11 +493,11 @@ class LibraryRepository(
         }
         val concurrencyOps = setOf(
             Operation.SAVE, Operation.GAME, Operation.ADD, Operation.UNLINK,
-            Operation.RENAME, Operation.UP, Operation.DOWN,
+            Operation.RENAME, Operation.UP, Operation.DOWN, Operation.MOVE,
         )
         val replay = if (change.op in concurrencyOps) {
             fillBases(change, server).copy(
-                revision = if (change.op in setOf(Operation.ADD, Operation.UNLINK, Operation.RENAME, Operation.UP, Operation.DOWN))
+                revision = if (change.op in setOf(Operation.ADD, Operation.UNLINK, Operation.RENAME, Operation.UP, Operation.DOWN, Operation.MOVE))
                     minOf(change.revision, server.revision) else revision,
                 at = edit.at,
                 schema = CHANGE_SCHEMA,

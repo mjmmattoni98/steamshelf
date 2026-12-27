@@ -1,5 +1,7 @@
 package dev.steamshelf.ui.media
 
+import androidx.annotation.StringRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,16 +16,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -43,14 +45,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -71,6 +79,9 @@ import dev.steamshelf.ui.lists.ListNameDialog
 import dev.steamshelf.ui.shelf.ShelfCover
 import dev.steamshelf.ui.shelf.formatDuration
 import dev.steamshelf.ui.shelf.kindLine
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.ReorderableLazyListState
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /**
  * The Lists tab: pick a list, then open its titles. Moving and removing them only shows while [editing], so
@@ -80,6 +91,7 @@ internal fun LazyListScope.lists(
     v: View,
     vm: MediaViewModel,
     index: ShelfIndex?,
+    order: ListOrder,
     editing: Boolean,
     onEditing: (Boolean) -> Unit,
     onOpen: (String) -> Unit,
@@ -148,22 +160,133 @@ internal fun LazyListScope.lists(
             EmptyLists(stringResource(R.string.lists_empty_title), stringResource(R.string.lists_empty_message))
         }
     }
-    itemsIndexed(list.keys, key = { _, key -> "lists-item-${list.id}-$key" }) { i, key ->
-        fun change(op: Operation) = vm.change({ Change(op, key, list = list.id, revision = revision) })
-        ListRow(
-            position = i + 1,
-            item = item(key),
-            editing = editing,
-            // The buttons stay lit while a move is saved; the view model ignores taps until it is.
-            canMoveUp = i > 0,
-            canMoveDown = i < list.keys.lastIndex,
-            onOpen = { onOpen(key) },
-            onMoveUp = { change(Operation.UP) },
-            onMoveDown = { change(Operation.DOWN) },
-            onRemove = { change(Operation.UNLINK) },
-            modifier = Modifier.animateItem(),
-        )
+    val keys = order.shown(list)
+    itemsIndexed(keys, key = { _, key -> ListItemKey(list.id, key).toString() }) { i, key ->
+        val rowKey = ListItemKey(list.id, key).toString()
+        ReorderableItem(order.lazy, key = rowKey, enabled = editing) { dragging ->
+            val haptics = LocalHapticFeedback.current
+            ListRow(
+                position = i + 1,
+                item = item(key),
+                dragging = dragging,
+                onOpen = { onOpen(key) }.takeUnless { editing },
+                actions = {
+                    if (editing) {
+                        RowAction(Icons.Default.Close, R.string.lists_remove_title, item(key)?.title) {
+                            vm.change({ Change(Operation.UNLINK, key, list = list.id, revision = revision) })
+                        }
+                        MoveHandle(
+                            title = item(key)?.title,
+                            position = i,
+                            last = keys.lastIndex,
+                            onMove = { order.moveTo(list, key, it) },
+                            modifier = Modifier.draggableHandle(
+                                onDragStarted = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                    order.start(list, key)
+                                },
+                                onDragStopped = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                    order.drop()
+                                },
+                            ),
+                        )
+                    }
+                },
+            )
+        }
     }
+}
+
+/** What a row is called in the page's lazy list; saved with its scroll position, so it has to be a string there. */
+private data class ListItemKey(val list: String, val title: String) {
+    override fun toString() = "$PREFIX$list-$title"
+
+    companion object {
+        private const val PREFIX = "lists-item-"
+        fun title(list: String, rowKey: Any): String? = (rowKey as? String)?.removePrefix("$PREFIX$list-")?.takeIf { it != rowKey }
+    }
+}
+
+/**
+ * The order of the open list while a title is being dragged and until that move is saved, so the row stays where it
+ * was dropped. Moves made meanwhile wait their turn; if one can't be saved the list goes back to the saved order.
+ */
+@Stable
+internal class ListOrder {
+    lateinit var lazy: ReorderableLazyListState
+    private var list by mutableStateOf("")
+    private var keys by mutableStateOf<List<String>?>(null)
+    var dragged by mutableStateOf<String?>(null)
+        private set
+    private var from = 0
+
+    data class Move(val list: String, val key: String, val to: Int)
+
+    val waiting = mutableStateListOf<Move>()
+
+    /** Whether the last change was one of these moves, so an error is about it. */
+    var sending = false
+
+    /** Titles added or removed by a sync meanwhile win over the order being shown. */
+    fun shown(of: CollectionList): List<String> =
+        keys?.takeIf { list == of.id && it.size == of.keys.size && it.toSet() == of.keys.toSet() } ?: of.keys
+
+    fun start(of: CollectionList, key: String) {
+        keys = shown(of)
+        list = of.id
+        dragged = key
+        from = shown(of).indexOf(key)
+    }
+
+    fun over(fromKey: Any, toKey: Any) {
+        val now = keys ?: return
+        val a = now.indexOf(ListItemKey.title(list, fromKey))
+        val b = now.indexOf(ListItemKey.title(list, toKey))
+        if (a >= 0 && b >= 0) keys = now.toMutableList().apply { add(b, removeAt(a)) }
+    }
+
+    fun drop() {
+        val key = dragged ?: return
+        dragged = null
+        val to = keys?.indexOf(key) ?: return
+        if (to >= 0 && to != from) waiting += Move(list, key, to)
+    }
+
+    fun moveTo(of: CollectionList, key: String, to: Int) {
+        start(of, key)
+        keys = keys?.let { now -> (now - key).toMutableList().apply { add(to.coerceIn(0, size), key) } }
+        drop()
+    }
+
+    fun settle() {
+        if (dragged == null) keys = null
+        waiting.clear()
+    }
+}
+
+@Composable
+internal fun rememberListOrder(vm: MediaViewModel, listState: LazyListState): ListOrder {
+    val order = remember { ListOrder() }
+    val haptics = LocalHapticFeedback.current
+    order.lazy = rememberReorderableLazyListState(listState) { from, to ->
+        order.over(from.key, to.key)
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+    }
+    LaunchedEffect(vm.busy, order.waiting.size, order.dragged) {
+        if (vm.busy) return@LaunchedEffect
+        val move = order.waiting.firstOrNull()
+        val revision = vm.view?.shelf?.revision
+        if (move == null || revision == null || vm.error != null && order.sending) {
+            order.sending = false
+            order.settle()
+        } else {
+            order.sending = true
+            order.waiting.removeAt(0)
+            vm.change({ Change(Operation.MOVE, move.key, list = move.list, value = move.to, revision = revision) })
+        }
+    }
+    return order
 }
 
 @Composable
@@ -263,25 +386,23 @@ private fun ListHeader(
     }
 }
 
-/** One title: its place, cover, name and progress. Tapping opens it, except while editing. */
+/** One title: its place, cover, name and progress. */
 @Composable
 private fun ListRow(
     position: Int,
     item: ShelfItem?,
-    editing: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onOpen: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
+    dragging: Boolean,
+    /** Null while editing, when a tap would be a missed handle. */
+    onOpen: (() -> Unit)?,
+    actions: @Composable () -> Unit,
 ) {
-    val title = item?.title ?: stringResource(R.string.media_unavailable_work)
-    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    val container by animateColorAsState(
+        if (dragging) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
+    )
+    val colors = CardDefaults.cardColors(containerColor = container)
     val content: @Composable () -> Unit = {
         Row(
-            Modifier.heightIn(min = 76.dp).padding(start = 4.dp, top = 8.dp, bottom = 8.dp, end = if (editing) 0.dp else 12.dp),
+            Modifier.heightIn(min = 76.dp).padding(start = 4.dp, top = 8.dp, bottom = 8.dp, end = if (onOpen == null) 0.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -296,7 +417,13 @@ private fun ListRow(
                 ShelfCover(item, Modifier.width(40.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)))
             }
             Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    item?.title ?: stringResource(R.string.media_unavailable_work),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (item != null) {
                     Text(
                         kindLine(item),
@@ -307,23 +434,42 @@ private fun ListRow(
                     )
                 }
             }
-            if (editing) {
-                RowAction(Icons.Default.ArrowUpward, stringResource(R.string.lists_move_title_up, title), canMoveUp, onMoveUp)
-                RowAction(Icons.Default.ArrowDownward, stringResource(R.string.lists_move_title_down, title), canMoveDown, onMoveDown)
-                RowAction(Icons.Default.Close, stringResource(R.string.lists_remove_title, title), true, onRemove)
-            }
+            actions()
         }
     }
-    if (editing || item == null) {
-        Card(modifier.fillMaxWidth(), colors = colors) { content() }
+    if (onOpen == null || item == null) {
+        Card(Modifier.fillMaxWidth(), colors = colors) { content() }
     } else {
-        Card(onOpen, modifier.fillMaxWidth(), colors = colors) { content() }
+        Card(onOpen, Modifier.fillMaxWidth(), colors = colors) { content() }
     }
 }
 
 @Composable
-private fun RowAction(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label, Modifier.size(20.dp)) }
+private fun RowAction(icon: ImageVector, @StringRes label: Int, title: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = modifier) {
+        Icon(icon, contentDescription = stringResource(label, title ?: stringResource(R.string.media_unavailable_work)), Modifier.size(20.dp))
+    }
+}
+
+/** Drag it to move the title, or tap it to choose where to: the way without dragging, and the quick one in a long list. */
+@Composable
+private fun MoveHandle(title: String?, position: Int, last: Int, onMove: (Int) -> Unit, modifier: Modifier) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        RowAction(Icons.Default.DragHandle, R.string.lists_move_title, title, modifier) { menu = true }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            @Composable
+            fun option(@StringRes label: Int, to: Int, enabled: Boolean) = DropdownMenuItem(
+                text = { Text(stringResource(label)) },
+                onClick = { menu = false; onMove(to) },
+                enabled = enabled,
+            )
+            option(R.string.lists_move_first, 0, position > 0)
+            option(R.string.lists_move_up, position - 1, position > 0)
+            option(R.string.lists_move_down, position + 1, position < last)
+            option(R.string.lists_move_last, last, position < last)
+        }
+    }
 }
 
 @Composable

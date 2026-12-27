@@ -3,6 +3,7 @@
 (() => {
   'use strict';
 
+  document.documentElement.classList.add('js');
   const $ = (selector, root = document) => root.querySelector(selector);
   document.addEventListener('submit', event => {
     const form = event.target;
@@ -772,6 +773,91 @@
   }
 
   // Closed while the page is hidden in the back/forward cache, reopened when it comes back.
+  // ---- Lists: drag a row by its handle. The arrows next to it are the keyboard and screen reader way. ----
+
+  const EDGE = 72;
+  const KEPT_SCROLL = 'list-scroll';
+  // Saving a move loads the page again: stay where the title was dropped.
+  try {
+    const kept = sessionStorage.getItem(KEPT_SCROLL);
+    sessionStorage.removeItem(KEPT_SCROLL);
+    if (kept && $('[data-reorder]')) window.scrollTo({ top: Number(kept), behavior: 'instant' });
+  } catch { /* Storage is off. */ }
+
+  document.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest?.('[data-reorder] .s-grip');
+    if (!grip || e.button !== 0 || !e.isPrimary) return;
+    const row = grip.closest('li');
+    const list = row.parentElement;
+    if (list.dataset.busy) return;
+    e.preventDefault();
+    const next = row.nextElementSibling;
+    let pointerY = e.clientY;
+    // Where in the row it was grabbed, so the row stays under the pointer as others make room.
+    const grabbed = pointerY - row.getBoundingClientRect().top;
+    // The header stays on top of the page, so the upper zone starts below it.
+    const upper = EDGE + ($('.s-header')?.offsetHeight ?? 0);
+    let frame = 0;
+    grip.setPointerCapture(e.pointerId);
+    row.classList.add('dragging');
+
+    const place = () => {
+      row.style.transform = '';
+      const height = row.offsetHeight;
+      // The others move around the row: taking the row itself out of the page would end the drag.
+      for (;;) {
+        const top = pointerY - grabbed;
+        const before = row.previousElementSibling;
+        const after = row.nextElementSibling;
+        if (before && top < before.getBoundingClientRect().top + before.offsetHeight / 2) list.insertBefore(before, after);
+        else if (after && top + height > after.getBoundingClientRect().top + after.offsetHeight / 2) list.insertBefore(after, row);
+        else break;
+      }
+      row.style.transform = `translateY(${pointerY - grabbed - row.getBoundingClientRect().top}px)`;
+    };
+    const tick = () => {
+      const speed = pointerY < upper ? pointerY - upper : Math.max(0, pointerY - (window.innerHeight - EDGE));
+      if (speed) {
+        window.scrollBy({ top: speed / 5, behavior: 'instant' });
+        place();
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      pointerY = ev.clientY;
+      place();
+    };
+    const finish = (dropped) => {
+      cancelAnimationFrame(frame);
+      stop.abort();
+      row.classList.remove('dragging');
+      row.style.transform = '';
+      const from = Number(row.dataset.position);
+      const at = (el) => Number(el?.dataset.position ?? NaN);
+      // Positions count titles the page leaves out, so take them from the neighbours it landed between.
+      const above = at(row.previousElementSibling);
+      const position = above > from ? above : at(row.nextElementSibling) < from ? at(row.nextElementSibling) : from;
+      if (!dropped) list.insertBefore(row, next);
+      else if (position !== from) {
+        const form = document.getElementById(list.dataset.reorder);
+        form.elements.namedItem('key').value = row.dataset.key;
+        form.elements.namedItem('value').value = position;
+        list.dataset.busy = '1';
+        try { sessionStorage.setItem(KEPT_SCROLL, String(window.scrollY)); } catch { /* Storage is off. */ }
+        form.requestSubmit();
+      }
+    };
+    const stop = new AbortController();
+    const options = { signal: stop.signal };
+    grip.addEventListener('pointermove', move, options);
+    grip.addEventListener('pointerup', (ev) => { if (ev.pointerId === e.pointerId) finish(true); }, options);
+    grip.addEventListener('pointercancel', (ev) => { if (ev.pointerId === e.pointerId) finish(false); }, options);
+    grip.addEventListener('lostpointercapture', () => finish(false), options);
+    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') finish(false); }, options);
+    frame = requestAnimationFrame(tick);
+  });
+
   window.addEventListener('pagehide', disconnect);
   window.addEventListener('pageshow', connect);
   connect();

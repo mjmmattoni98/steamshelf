@@ -49,6 +49,27 @@ class MediaTest {
         }
     }
 
+    @Test fun moveATitleToAPositionInItsList() {
+        val keys = listOf("owned-1", "owned-2", "owned-3", "owned-4")
+        val shelf = Shelf(lists = listOf(CollectionList("l1", "Next", keys)), revision = 5, listRevisions = mapOf("l1" to 5))
+        fun move(on: Shelf, key: String, to: Int?, schema: Int = 0, at: Long = 100) =
+            on.apply(Change(Operation.MOVE, key, list = "l1", value = to, revision = on.revision, schema = schema), emptySet(), at)
+        for (schema in listOf(0, CHANGE_SCHEMA)) {
+            val down = move(shelf, "owned-1", 2, schema)
+            assertEquals(listOf("owned-2", "owned-3", "owned-1", "owned-4"), down.lists.single().keys)
+            assertEquals(6L, down.revision)
+            assertEquals(keys, move(down, "owned-1", 0, schema).lists.single().keys)
+            assertEquals(listOf("owned-1", "owned-3", "owned-4", "owned-2"), move(shelf, "owned-2", 99, schema).lists.single().keys)
+            for (bad in listOf(null, -1)) assertThrows(IllegalArgumentException::class.java) { move(shelf, "owned-1", bad, schema) }
+        }
+        // Replayed after a wait: a title since removed, or an order changed later elsewhere, stays as it is.
+        assertEquals(keys, move(shelf, "owned-9", 0, CHANGE_SCHEMA).lists.single().keys)
+        val later = move(shelf, "owned-4", 0, CHANGE_SCHEMA, at = 200)
+        assertEquals(later.lists, move(later, "owned-1", 3, CHANGE_SCHEMA, at = 150).lists)
+        val change = Change(Operation.MOVE, "owned-1", list = "l1", value = 2, revision = 5)
+        assertEquals(change, Json.decodeFromString(Change.serializer(), Json.encodeToString(Change.serializer(), change)))
+    }
+
     @Test fun rejectInvalidProgressAndExternalReferences() {
         for (invalid in listOf(Entry(book, progress = -1), Entry(anime, progress = 29), Entry(book, rating = 7.4),
             Entry(book, progress = 101, percent = true), Entry(anime, progress = 2, percent = true),

@@ -337,6 +337,11 @@ dialog.s-drawer[open] { display: flex; flex-direction: column; }
 .s-stack .s-piles img.missing { display: none; }
 .s-stack strong { font-family: var(--display); font-size: 20px; align-self: flex-start; }
 .s-stack[aria-current="page"] strong { border-bottom: 2px solid var(--primary); }
+/* The handle only works with app.js, which marks the list once it does. */
+.s-grip { display: none; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; margin: 0 -8px; color: var(--text-muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.js .s-grip { display: flex; }
+.s-rows > li.dragging { position: relative; z-index: 1; background: var(--surface-high); }
+.s-rows > li.dragging .s-grip { cursor: grabbing; }
 .s-rank { font-family: var(--display); font-size: 26px; font-weight: 600; width: 36px; color: var(--primary); }
 
 @media (prefers-reduced-motion: reduce) {

@@ -217,7 +217,8 @@ fun Route.mediaRoutes(c: ServerContainer, chrome: suspend ApplicationCall.() -> 
                     }
             } else null
             val change = Change(op, entry?.work?.key ?: rawKey, entry, p["list"].orEmpty(),
-                p["name"].orEmpty(), requireNotNull(p["revision"]?.toLongOrNull()) { "Missing shelf revision." })
+                p["name"].orEmpty(), requireNotNull(p["revision"]?.toLongOrNull()) { "Missing shelf revision." },
+                value = if (op == Operation.MOVE) p["value"]?.toIntOrNull() else null)
             c.repository.changeShelf(change)
             // Forms on the unified title page go back to it (or to the Library after a removal).
             val fromTitle = call.request.headers[HttpHeaders.Referrer]?.let { runCatching { Url(it).encodedPath }.getOrNull() }

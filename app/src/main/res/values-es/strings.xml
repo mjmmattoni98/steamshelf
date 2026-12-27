@@ -1070,9 +1070,10 @@
     <string name="lists_edit_done">Listo</string>
     <string name="lists_empty_message">Añade títulos desde sus fichas.</string>
     <string name="lists_empty_title">Esta lista está vacía</string>
-    <string name="lists_move_title_down">Bajar %1$s</string>
-    <string name="lists_move_title_up">Subir %1$s</string>
     <string name="lists_none_title">Aún no tienes listas</string>
     <string name="lists_options">Opciones de %1$s</string>
     <string name="lists_remove_title">Quitar %1$s de la lista</string>
+    <string name="lists_move_first">Mover al principio</string>
+    <string name="lists_move_last">Mover al final</string>
+    <string name="lists_move_title">Mover %1$s</string>
 </resources>

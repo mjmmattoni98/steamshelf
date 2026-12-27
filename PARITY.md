@@ -48,6 +48,7 @@ Leyenda: **A** = Android autónomo, **A+S** = Android vinculado al servidor, **W
 | Recap anual multimedia compartible | Sí (PNG local) | Sí (PNG local del dispositivo) | Sí (SVG y PNG por Canvas local) | No | Vista previa obligatoria; sin notas; ocultos excluidos por defecto; nada se sube para generar la imagen. |
 | Traducción individual de una reseña | Si hay IA configurada | Sí (proxy del servidor) | Sí | No | Ollama/local por clic explícito; OpenRouter solo si la fuente está autorizada. Caché solo en memoria, jamás en disco. |
 | Aviso de cierre al terminar (nota + mini reseña privada) | Sí | Sí (vía outbox) | Sí | No | Guarda en notas privadas/valoración existente; nunca publica en una red social. |
+| Ordenar listas arrastrando (`MOVE`) | Sí | Sí (una sola operación, también sin conexión) | Sí | No | Alternativa sin arrastrar: menú del asa en Android (principio, subir, bajar, final) y flechas en Web. |
 | Textos ES/EN y estados de las pantallas nuevas | Sí | Sí | Sí | Mensajes CLI ES/EN | `PARITY.md` + tests de strings; cualquier diferencia nueva debe anotarse aquí. |
 
 ## Diferencias de plataforma permitidas (cómo se hace, nunca qué se puede hacer)

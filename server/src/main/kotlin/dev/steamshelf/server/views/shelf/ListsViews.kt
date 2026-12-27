@@ -132,11 +132,21 @@ private fun FlowContent.selectedList(list: ShelfList, collection: Boolean, index
             p("s-sub") { +t("Añade títulos desde sus páginas, con el botón Listas.", "Add titles from their pages, with the Lists button.") }
             return@section
         }
+        if (collection && list.keys.size > 1) moveForm(list, revision)
         ol("s-rows") {
+            // Dragging a row by its handle (app.js) sends this form with the title and its new position.
+            if (collection && list.keys.size > 1) attributes["data-reorder"] = "list-move"
             list.keys.forEachIndexed { i, key ->
                 val item = index[key] ?: return@forEachIndexed
                 li {
                     attributes["data-kind"] = item.kind.name
+                    attributes["data-key"] = key
+                    attributes["data-position"] = i.toString()
+                    if (collection && list.keys.size > 1) span("s-grip") {
+                        attributes["aria-hidden"] = "true"
+                        attributes["title"] = t("Arrastra para ordenar", "Drag to reorder")
+                        icon("grip")
+                    }
                     span("s-rank") { +(i + 1).toString() }
                     row(item, t, lazy = i >= 8) {
                         div("s-row") {
@@ -163,6 +173,19 @@ private fun FlowContent.selectedList(list: ShelfList, collection: Boolean, index
                 }
             }
         }
+    }
+}
+
+/** The form a drag submits, filled in by app.js. Without JavaScript the arrows do the same a step at a time. */
+private fun FlowContent.moveForm(list: ShelfList, revision: Long) {
+    form(action = "/media/change", method = FormMethod.post) {
+        attributes["id"] = "list-move"
+        attributes["hidden"] = "hidden"
+        hidden("op", "MOVE")
+        hidden("list", list.id)
+        hidden("revision", revision.toString())
+        hidden("key", "")
+        hidden("value", "")
     }
 }
 
