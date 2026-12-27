@@ -5,6 +5,7 @@ import dev.steamshelf.ui.common.stepLabel
 import dev.steamshelf.ui.common.airsText
 import dev.steamshelf.ui.common.DateField
 import dev.steamshelf.shelf.logged
+import dev.steamshelf.shelf.ShelfIndex
 import dev.steamshelf.shelf.ShelfItem
 import dev.steamshelf.shelf.DEFAULT_PAGES_PER_HOUR
 import dev.steamshelf.shelf.LogStep
@@ -86,6 +87,8 @@ fun MediaScreen(
     /** Its own tab bar; off when the app's bottom navigation hosts the screen. */
     showSectionTabs: Boolean = true,
     onOpenListInLibrary: ((String) -> Unit)? = null,
+    /** The library's rows, for the covers and progress of the Lists section. */
+    index: ShelfIndex? = null,
     extraActions: @Composable RowScope.() -> Unit = {},
     /** Rows shown above the base section's content (Home's Tonight picker). */
     header: LazyListScope.() -> Unit = {},
@@ -108,10 +111,13 @@ fun MediaScreen(
     var reviewFilters by remember(b.key) { mutableStateOf(Filters()) }
     var showAllReviews by remember(b.key) { mutableStateOf(false) }
 
+    var editingList by rememberSaveable { mutableStateOf(false) }
+
     val awayFromBase = b.key.isEmpty() && b.section != vm.baseSection
     BackHandler(enabled = awayFromBase) {
         vm.show(Browse(vm.baseSection))
     }
+    BackHandler(enabled = editingList && b.key.isEmpty() && b.section == Section.LISTS) { editingList = false }
 
     LaunchedEffect(sync.errorId) {
         val syncErr = sync.error
@@ -164,7 +170,10 @@ fun MediaScreen(
                         }
                     },
                 )
-                if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                // Keeps its height, so the page doesn't jump under the finger with every change.
+                Box(Modifier.fillMaxWidth().height(4.dp)) {
+                    if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
                 MediaSyncBar(sync = sync, onCancel = vm::cancelSync)
                 persistenceWarning?.let { warning ->
                     Card(
@@ -322,7 +331,7 @@ fun MediaScreen(
                             }
                         }
                     }
-                    Section.LISTS -> mixed(v, vm, onOpen, onOpenListInLibrary)
+                    Section.LISTS -> lists(v, vm, index, editingList, { editingList = it }, onOpen, onOpenListInLibrary)
                     Section.STATS -> item(key = "stats") { stats(v) }
                 }
             }
@@ -995,93 +1004,6 @@ private fun LazyListScope.opinions(
         item(key = "opinions-show-all") {
             OutlinedButton(onClick = onShowAll, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.media_show_all_reviews, visible.size))
-            }
-        }
-    }
-}
-
-private fun LazyListScope.mixed(v: View, vm: MediaViewModel, onOpen: (String) -> Unit, onOpenInLibrary: ((String) -> Unit)?) {
-    val list = v.selectedList
-    val rev = v.shelf.revision
-    item(key = "mixed-header") {
-        Column(verticalArrangement = gap) {
-            Heading(stringResource(R.string.media_lists_heading))
-            Caption(stringResource(R.string.media_lists_caption))
-            var name by rememberSaveable { mutableStateOf("") }
-            Field(stringResource(R.string.media_list_name_label), name) { name = it.take(60) }
-            Button(
-                onClick = { vm.change({ Change(Operation.CREATE, name = name, revision = rev) }) { name = "" } },
-                enabled = name.isNotBlank() && !vm.busy,
-            ) { Text(stringResource(R.string.media_create_list)) }
-            Strip {
-                v.shelf.lists.forEach { item ->
-                    FilterChip(
-                        list == item,
-                        { vm.show(v.browse.copy(list = item.id)) },
-                        { Text("${item.name} · ${item.keys.size}") },
-                    )
-                }
-            }
-        }
-    }
-    if (list == null) return
-    item(key = "mixed-edit-${list.id}") {
-        var name by rememberSaveable(list.id, list.name) { mutableStateOf(list.name) }
-        var confirmDelete by rememberSaveable(list.id) { mutableStateOf(false) }
-        Column(verticalArrangement = gap) {
-            Field(stringResource(R.string.media_name_label), name) { name = it.take(60) }
-            Row(horizontalArrangement = gap) {
-                TextButton(
-                    onClick = { vm.change({ Change(Operation.RENAME, list = list.id, name = name, revision = rev) }) },
-                    enabled = name.isNotBlank() && !vm.busy,
-                ) { Text(stringResource(R.string.media_rename)) }
-                TextButton(onClick = { confirmDelete = true }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.media_delete_list), color = MaterialTheme.colorScheme.error)
-                }
-                if (onOpenInLibrary != null) {
-                    TextButton(onClick = { onOpenInLibrary(list.id) }) {
-                        Text(stringResource(R.string.tonight_open_in_library))
-                    }
-                }
-            }
-        }
-        if (confirmDelete) {
-            AlertDialog(
-                onDismissRequest = { confirmDelete = false },
-                title = { Text(stringResource(R.string.media_delete_list_title)) },
-                text = { Text(stringResource(R.string.media_delete_list_message, list.name)) },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            confirmDelete = false
-                            vm.change({ Change(Operation.DELETE, list = list.id, revision = rev) })
-                        },
-                    ) { Text(stringResource(R.string.lists_delete), color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = {
-                    TextButton({ confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
-                },
-            )
-        }
-    }
-    items(list.keys.size, key = { i -> "mixed-item-${list.id}-${list.keys[i]}" }) { i ->
-        val key = list.keys[i]
-        val entry = v.library.entries[key]
-        fun move(op: Operation) = vm.change({ Change(op, key, list = list.id, revision = rev) })
-        Card(Modifier.fillMaxWidth()) {
-            TextButton({ onOpen(key) }, enabled = entry != null) {
-                Text("${i + 1}. ${entry?.work?.title ?: stringResource(R.string.media_unavailable_work)}")
-            }
-            Row {
-                TextButton({ move(Operation.UP) }, enabled = i > 0 && !vm.busy) {
-                    Text(stringResource(R.string.media_move_up))
-                }
-                TextButton({ move(Operation.DOWN) }, enabled = i < list.keys.lastIndex && !vm.busy) {
-                    Text(stringResource(R.string.media_move_down))
-                }
-                TextButton({ move(Operation.UNLINK) }, enabled = !vm.busy) {
-                    Text(stringResource(R.string.media_remove))
-                }
             }
         }
     }

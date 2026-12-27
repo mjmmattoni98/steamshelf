@@ -592,18 +592,12 @@
     <string name="media_original">Original</string>
     <string name="media_show_all_reviews">Mostrar las %1$d opiniones</string>
 
-    <string name="media_lists_heading">Listas mixtas</string>
     <string name="media_lists_caption">Combina juegos, películas, series, anime y libros desde sus fichas.</string>
-    <string name="media_list_name_label">Nombre de la lista</string>
-    <string name="media_create_list">Crear lista</string>
-    <string name="media_name_label">Nombre</string>
     <string name="media_rename">Renombrar</string>
     <string name="media_delete_list">Eliminar lista</string>
     <string name="media_delete_list_title">¿Eliminar lista?</string>
     <string name="media_delete_list_message">¿Eliminar «%1$s»? Las obras siguen en tu biblioteca.</string>
     <string name="media_unavailable_work">Obra no disponible</string>
-    <string name="media_move_up">Subir</string>
-    <string name="media_move_down">Bajar</string>
 
     <string name="media_history_capped">Mostrando las %1$d entradas más recientes de %2$d.</string>
     <string name="media_sources_footer">Fuentes · %1$s</string>
@@ -1072,4 +1066,13 @@
     <string name="pf_agent_tokens_hint">Ayudante opcional que solo informa sesiones de los ejecutables que elijas. El token no puede leer tu biblioteca ni tus notas.</string>
     <string name="pf_sgdb_key_hint">Solo se usa en este móvil para buscar en SteamGridDB. Se guarda como la clave de Steam y no entra en las copias.</string>
     <string name="pf_sgdb_key_save">Guardar clave de SteamGridDB</string>
+    <string name="lists_edit">Editar</string>
+    <string name="lists_edit_done">Listo</string>
+    <string name="lists_empty_message">Añade títulos desde sus fichas.</string>
+    <string name="lists_empty_title">Esta lista está vacía</string>
+    <string name="lists_move_title_down">Bajar %1$s</string>
+    <string name="lists_move_title_up">Subir %1$s</string>
+    <string name="lists_none_title">Aún no tienes listas</string>
+    <string name="lists_options">Opciones de %1$s</string>
+    <string name="lists_remove_title">Quitar %1$s de la lista</string>
 </resources>

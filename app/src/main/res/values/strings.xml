@@ -592,18 +592,12 @@
     <string name="media_original">Original</string>
     <string name="media_show_all_reviews">Show all %1$d reviews</string>
 
-    <string name="media_lists_heading">Mixed lists</string>
     <string name="media_lists_caption">Combine games, movies, series, anime, and books from their detail pages.</string>
-    <string name="media_list_name_label">List name</string>
-    <string name="media_create_list">Create list</string>
-    <string name="media_name_label">Name</string>
     <string name="media_rename">Rename</string>
     <string name="media_delete_list">Delete list</string>
     <string name="media_delete_list_title">Delete list?</string>
     <string name="media_delete_list_message">Delete “%1$s”? Its items stay in your library.</string>
     <string name="media_unavailable_work">Unavailable title</string>
-    <string name="media_move_up">Move up</string>
-    <string name="media_move_down">Move down</string>
 
     <string name="media_history_capped">Showing the %1$d most recent of %2$d entries.</string>
     <string name="media_sources_footer">Sources · %1$s</string>
@@ -1052,4 +1046,13 @@
     <string name="pf_agent_tokens_hint">Optional helper that only reports play sessions for executables you choose. The token cannot read your library or notes.</string>
     <string name="pf_sgdb_key_hint">Used only on this phone to search SteamGridDB. Stored like your Steam key and left out of backups.</string>
     <string name="pf_sgdb_key_save">Save SteamGridDB key</string>
+    <string name="lists_edit">Edit</string>
+    <string name="lists_edit_done">Done</string>
+    <string name="lists_empty_message">Add titles from their own pages.</string>
+    <string name="lists_empty_title">This list is empty</string>
+    <string name="lists_move_title_down">Move %1$s down</string>
+    <string name="lists_move_title_up">Move %1$s up</string>
+    <string name="lists_none_title">No lists yet</string>
+    <string name="lists_options">Options for %1$s</string>
+    <string name="lists_remove_title">Remove %1$s from the list</string>
 </resources>

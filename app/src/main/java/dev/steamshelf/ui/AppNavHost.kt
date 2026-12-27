@@ -291,6 +291,7 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                 )
             }
             composable<ListsRoute> {
+                val index by container.shelfSource.index.collectAsStateWithLifecycle()
                 MediaScreen(
                     vm = viewModel { MediaViewModel(container, "", createSavedStateHandle(), Section.LISTS) },
                     onBack = {},
@@ -301,6 +302,7 @@ private fun NavGraph(container: AppContainer, signedIn: Boolean) {
                     onIntegrations = { nav.navigate(IntegrationRoute) },
                     title = stringResource(R.string.nav_lists),
                     showSectionTabs = false,
+                    index = index,
                     onOpenListInLibrary = { id -> openLibrary { showList(id) } },
                 )
             }
