@@ -109,6 +109,12 @@ class MediaTest {
         )
     }
 
+    @Test fun booksLinkToGoodreadsAndHardcover() {
+        val links = Work("ol-1", Kind.BOOK, "El día de la Trilla", link = "https://openlibrary.org/works/OL1W").links()
+        assertEquals(listOf("Open Library", "Goodreads", "Hardcover"), links.keys.toList())
+        assertEquals("https://hardcover.app/search?q=El+d%C3%ADa+de+la+Trilla", links["Hardcover"])
+    }
+
     @Test fun acrossCategories() {
         val games = listOf(GameItem(OwnedGame(620, "Portal 2"), StoreInfo(620, 1, tagIds = listOf(1)), null, null,
             status = PlayStatus.FINISHED, rating = 9.0))

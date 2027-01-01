@@ -299,7 +299,10 @@ fun Work.links(): Map<String, String> {
                 put("OpenCritic", "https://opencritic.com/search?q=$q")
                 put("Metacritic", "https://www.metacritic.com/search/$q/")
             }
-            Kind.BOOK -> put("Goodreads", "https://www.goodreads.com/search?q=$q")
+            Kind.BOOK -> {
+                put("Goodreads", "https://www.goodreads.com/search?q=$q")
+                put("Hardcover", "https://hardcover.app/search?q=$q")
+            }
             Kind.ANIME -> {
                 put("MyAnimeList", "https://myanimelist.net/anime.php?q=$q")
                 put("AniList", "https://anilist.co/search/anime?search=$q")

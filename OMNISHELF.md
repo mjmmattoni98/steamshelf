@@ -77,7 +77,7 @@ Steam y TMDB consultan **español e inglés a la vez**. Si falla un idioma se co
 | Anime | Kitsu, ficha, puntuación y reacciones | MDBList si hay correspondencia con MyAnimeList |
 | Libros | Open Library, autor, edición, extensión aproximada y valoraciones | Hardcover, reseñas y nota si coincide el ISBN |
 
-Las puntuaciones históricas de Wikidata pueden diferir de las actuales. En una obra sin correspondencia fiable o sin reseñas disponibles se muestran las fuentes que sí respondieron. Los accesos a FilmAffinity, Letterboxd, Goodreads, MyAnimeList, AniList, OpenCritic y otros sitios llevan a sus páginas externas. No se replica el contenido entero de esos sitios. Tampoco se importa automáticamente el historial personal de servicios de streaming.
+Las puntuaciones históricas de Wikidata pueden diferir de las actuales. En una obra sin correspondencia fiable o sin reseñas disponibles se muestran las fuentes que sí respondieron. Los accesos a FilmAffinity, Letterboxd, Goodreads, Hardcover, MyAnimeList, AniList, OpenCritic y otros sitios llevan a sus páginas externas. No se replica el contenido entero de esos sitios. Tampoco se importa automáticamente el historial personal de servicios de streaming.
 
 ### Portadas y lectura sin conexión
 
